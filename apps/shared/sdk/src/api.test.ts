@@ -251,6 +251,15 @@ describe("notifications", () => {
                         callback: { method: "palm://com.palm.applicationManager/launch", params: { id: "com.example.app", params: { sync: true } } } },
         });
     });
+
+    it("schedules an interval from a start time as precise, which the activity manager requires", async () => {
+        bus.handle(/activitymanager/, () => ({}));
+        const at = new Date(Date.UTC(2026, 10, 29, 8, 30, 0));
+        await activities.schedule({ name: "com.example.app.digest", every: "1d", at });
+        // An interval with a start is refused unless precise
+        // (webosose/activitymanager IntervalSchedule.cpp, ActivityExtractor.cpp:519-547).
+        expect(bus.calls[0].params).toMatchObject({ activity: { schedule: { interval: "1d", precise: true, start: expect.any(String) } } });
+    });
 });
 
 describe("Just Type and the Assistant", () => {

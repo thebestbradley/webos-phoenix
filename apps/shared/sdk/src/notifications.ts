@@ -219,7 +219,10 @@ export const activities = {
      * launches it with `params` (and {$activity}) at `at`, or every `every`.
      */
     async schedule(o: ScheduleOptions): Promise<void> {
-        const schedule = o.every ? { interval: o.every, ...(o.at !== undefined ? { start: activityDateString(+o.at) } : {}) }
+        // An interval counted from a start time must be precise: the activity
+        // manager refuses `start` on an interval without it (webosose/
+        // activitymanager ActivityExtractor.cpp:519-547, IntervalSchedule.cpp:179-244).
+        const schedule = o.every ? { interval: o.every, ...(o.at !== undefined ? { start: activityDateString(+o.at), precise: true } : {}) }
             : o.at !== undefined ? { start: activityDateString(+o.at) } : null;
         if (!schedule) throw new Error("activities.schedule: give `at` or `every`");
         await request("luna://com.palm.activitymanager/create", {
