@@ -360,6 +360,22 @@ def main():
     for pat in table.get("allow", {}):
         ok(pat.split(":", 1)[0] in ("missing-permission", "unknown-method", "outbound") and table["allow"][pat],
            "sim-bus-allowlist.json %s: a kind and a reason" % pat)
+    # Every app in apps/ is a client of the model, wherever its source keeps
+    # appinfo.json (a Flutter app's is web/appinfo.json, which flutter build
+    # web copies into dist/): one left out is in no table, so on a device and
+    # in the simulator it holds no group at all.
+    names = {c.name for c in model["clients"] if c.kind == "app"}
+    for d in sorted(os.listdir(os.path.join(REPO, "apps"))):
+        for p in ("appinfo.json", "public/appinfo.json", "web/appinfo.json"):
+            f = os.path.join(REPO, "apps", d, p)
+            if os.path.isfile(f):
+                with open(f, encoding="utf-8") as h:
+                    app_id = json.load(h).get("id")
+                ok(app_id in names and app_id in table["apps"], "apps/%s/%s (%s) is in the model and the table" % (d, p, app_id))
+    ok(table["apps"].get("org.webosphoenix.flutternotes", {}).get("groups") and
+       "database.operation" in table["apps"]["org.webosphoenix.flutternotes"]["groups"],
+       "the Flutter Notes demo holds database.operation (its notes are in db8: apps/flutter-notes/lib/src/store.dart)")
+
     # Each transport method Messaging calls itself (@phoenix/luna messaging.ts:
     # luna://${svc}/<method>, svc an IM_SERVICES service) is one Messaging
     # holds a group of, or one the simulator's allowlist names with why:
