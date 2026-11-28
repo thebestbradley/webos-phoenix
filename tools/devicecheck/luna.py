@@ -418,9 +418,10 @@ def app_dirs(root):
 
 def app_info(d):
     # public/: a Vite app's (copied into dist/); web/: a Flutter app's
-    # (flutter build web copies it into build/web, then dist/).
+    # (flutter build web copies it into build/web, then dist/); webos-meta/:
+    # an Enact app's (enact pack copies it into dist/).
     for p in (os.path.join(d, "appinfo.json"), os.path.join(d, "public", "appinfo.json"),
-              os.path.join(d, "web", "appinfo.json")):
+              os.path.join(d, "web", "appinfo.json"), os.path.join(d, "webos-meta", "appinfo.json")):
         if os.path.isfile(p):
             try:
                 return read_json(p), p

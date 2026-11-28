@@ -4933,6 +4933,20 @@
     "systemsettings.query"
    ]
   },
+  "org.webosphoenix.enactnotes.agate": {
+   "groups": [
+    "database.operation",
+    "service.communication",
+    "servicebus.communication"
+   ]
+  },
+  "org.webosphoenix.enactnotes.limestone": {
+   "groups": [
+    "database.operation",
+    "service.communication",
+    "servicebus.communication"
+   ]
+  },
   "org.webosphoenix.enyo2demo": {
    "groups": [
     "service.communication",
