@@ -43,9 +43,12 @@ function loadPlaywright() {
 }
 
 const REPO = path.resolve(__dirname, "..");
-// The bus permissions (docs/SIM-PARITY.md): it installs the drives' package through OSE's installer and lists the account templates from the Files page, as the Marketplace's service and Accounts would, calls that are
-// the test's, not the app's, so the app gets those groups for them here.
-const BUS_GRANTS = {busGrants: {"org.webosphoenix.files": ["applicationinstall.management", "phoenix.accounts.list"]}};
+// The bus permissions (docs/SIM-PARITY.md): from the Files page it lists the accounts, as Accounts would, asks the
+// drives' service for a drive's quota and files, as the file manager's service does (it holds drives.files), and
+// for the server's host key, as the sign-in page in Accounts' card does (phoenix.drives.signin): calls that are
+// the test's, not the app's, so the app gets those groups for them here. The drives' package comes from the
+// Phoenix catalog through the Marketplace's page (servers.startPhoenixDevice), which holds what that needs.
+const BUS_GRANTS = {busGrants: {"org.webosphoenix.files": ["phoenix.accounts.list", "drives.files", "phoenix.drives.signin"]}};
 const servers = require(path.join(REPO, "apps/marketplace/service/test/servers.cjs"));
 const args = process.argv.slice(2);
 const tablet = args.includes("--tablet");

@@ -38,9 +38,11 @@ function loadPlaywright() {
 }
 
 const REPO = path.resolve(__dirname, "..");
-// The bus permissions (docs/SIM-PARITY.md): it installs the connector's package through OSE's installer and lists the account templates from the Messaging page, as the Marketplace's service and Accounts would, calls that are
-// the test's, not the app's, so the app gets those groups for them here.
-const BUS_GRANTS = {busGrants: {"org.webosphoenix.messaging": ["applicationinstall.management", "phoenix.accounts.list"]}};
+// The bus permissions (docs/SIM-PARITY.md): it lists the accounts, reads its credentials and deletes the account from the
+// Messaging page, as Accounts would (Accounts holds phoenix.appservices.accounts), calls that are the test's, not the
+// app's, so the app gets that group for them here. The connector comes from the Phoenix catalog through the
+// Marketplace's page (servers.startPhoenixDevice), which holds what that needs.
+const BUS_GRANTS = {busGrants: {"org.webosphoenix.messaging": ["phoenix.appservices.accounts"]}};
 const servers = require(path.join(REPO, "apps/marketplace/service/test/servers.cjs"));
 const args = process.argv.slice(2);
 const tablet = args.includes("--tablet");
