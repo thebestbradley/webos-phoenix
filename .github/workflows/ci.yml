@@ -44,12 +44,14 @@ jobs:
 
       # ffmpeg: the feedback tones (MP3) are checked by decoding them.
       # rsync: the Mac's image build copies the checkout with it
-      # (tools/test-mac-build.py). qemu-utils (qemu-img) and libvirt-clients
-      # (libvirt's domain schema, virt-xml-validate): the other hypervisors'
-      # packages (tools/test-make-vm-packages.py).
+      # (tools/test-mac-build.py). qemu-utils (qemu-img), libvirt-clients
+      # (libvirt's domain schema, virt-xml-validate) and libxml2-utils (the
+      # xmllint that virt-xml-validate runs; libvirt-clients needs only the
+      # library): the other hypervisors' packages
+      # (tools/test-make-vm-packages.py).
       - uses: ./.github/actions/setup
         with:
-          apt: ffmpeg rsync qemu-utils libvirt-clients
+          apt: ffmpeg rsync qemu-utils libvirt-clients libxml2-utils
 
       # Each check's result and time is in its summary at the end; a failed
       # one is also an annotation.
