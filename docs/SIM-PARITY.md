@@ -155,9 +155,11 @@ Allowlisted, each with why (`tools/devicecheck/sim-bus-allowlist.json`):
   those groups: on a device the sheet comes up empty in them. **For the
   owner**: those groups for every app that shares or picks, or the sheet
   in a card of its own.
-- **Messaging's `markRead`** to a messaging connector is in each
-  connector's own account group (`telegram.account`, ...), which Messaging
-  does not hold. **For the owner**: a shared group for the transports'
+- **Messaging's `markRead`, `setPresence` and `chatState`** (read markers,
+  your status, typing) to a messaging connector are in each connector's own
+  groups (`telegram.account`, `phoenix.telegram.messaging`, ...), which
+  Messaging does not hold (`tools/test-devicecheck.py` checks each method
+  Messaging calls is held or listed). **For the owner**: a shared group for the transports'
   Messaging-facing methods.
 
 - **`getAccountInfo` and the connector kit's credentials**: the kit reads every account's info and credentials

@@ -12,8 +12,10 @@ repository with its allowlist and must pass, as CI runs them.
     python3 tools/test-devicecheck.py [--print]
 """
 
+import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -358,6 +360,27 @@ def main():
     for pat in table.get("allow", {}):
         ok(pat.split(":", 1)[0] in ("missing-permission", "unknown-method", "outbound") and table["allow"][pat],
            "sim-bus-allowlist.json %s: a kind and a reason" % pat)
+    # Each transport method Messaging calls itself (@phoenix/luna messaging.ts:
+    # luna://${svc}/<method>, svc an IM_SERVICES service) is one Messaging
+    # holds a group of, or one the simulator's allowlist names with why:
+    # never refused in the simulator unexplained (setPresence and chatState
+    # were, with only markRead listed).
+    with open(os.path.join(REPO, "apps/shared/luna/src/messaging.ts"), encoding="utf-8") as f:
+        src = f.read()
+    called = sorted(set(re.findall(r"luna://\$\{svc\}/(\w+)", src)))
+    transports = sorted(set(re.findall(r'service: "(org\.webosphoenix\.service\.\w+)"', src)))
+    ok({"markRead", "setPresence", "chatState"} <= set(called) and len(transports) >= 4,
+       "messaging.ts's transport calls are found (%s on %s)" % (", ".join(called), ", ".join(transports)))
+    held = set(table["apps"].get("org.webosphoenix.messaging", {}).get("groups", [])) | every
+    for svc in transports:
+        methods = (table["services"].get(svc) or {}).get("methods", {})
+        for m in called:
+            if m not in methods:
+                continue
+            why = [r for pat, r in table.get("allow", {}).items()
+                   if fnmatch.fnmatchcase("missing-permission:org.webosphoenix.messaging->%s/%s" % (svc, m), pat)]
+            ok(bool(set(methods[m]) & held) or bool(why),
+               "Messaging's %s/%s: held (%s) or allowlisted with why" % (svc, m, ", ".join(methods[m])))
 
     # This repository, with its allowlist, as CI runs it.
     for c in CHECKERS:
