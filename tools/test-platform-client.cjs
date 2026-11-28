@@ -163,10 +163,14 @@ function updates(serversFn, compatible) {
                                                                   slots: { "rootfs.0": { version: "1.0.0", build: 100 }, "rootfs.1": null } }));
     const osRelease = (b) => fs.writeFileSync(path.join(dir, "os-release"), `NAME="webOS Phoenix"\nVERSION_ID=${b.version}\nBUILD_ID=${b.build}\n`);
     osRelease({ version: "1.0.0", build: 100 });
+    // Booted from update slot A, as the A/B disk's GRUB starts it
+    // (services/updates/lib/node.js bootSlot): without rauc.slot= the
+    // service has no slot to update and refuses (NOT_AVAILABLE, f9453f29).
+    fs.writeFileSync(path.join(dir, "cmdline"), "root=PARTLABEL=phoenix-root-a rw panic=10 rauc.slot=A\n");
     const world = { state: null, calls: [] };
     const make = () => updatesLib.createUpdatesService({
         rauc: node.createRauc({ command: path.join(REPO, "services/updates/test/fake-rauc.cjs"), osRelease: path.join(dir, "os-release"),
-                                product: path.join(dir, "product.json") }),
+                                product: path.join(dir, "product.json"), cmdline: path.join(dir, "cmdline") }),
         request: node.request, requestBytes: node.requestBytes, download: node.download, crypto: cryptoDeps,
         files: { path: (n) => path.join(dir, "downloads", n), exists: (f) => fs.existsSync(f), remove: (f) => fs.rmSync(f, { force: true }) },
         power: async () => ({ percent: 90, charging: false }),
