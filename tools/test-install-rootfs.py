@@ -323,7 +323,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # The bbclass's own function, run as do_install:append runs it, over a
     # ${D} with them planted (and a folder named like one, which stays).
     bbclass = open(os.path.join(REPO, "meta-phoenix", "classes", "phoenix-no-macos-files.bbclass")).read()
-    func = re.search(r"^phoenix_strip_macos_files\(\) \{\n.*?^\}", bbclass, re.M | re.S).group(0)
+    func = re.search(r"^phoenix_drop_macos_files\(\) \{\n.*?^\}", bbclass, re.M | re.S).group(0)
     d = os.path.join(tmp, "image")
     keep = ["usr/palm/applications/a/index.html", "usr/share/phoenix/qml/._folder/Kept.qml", "etc/DS_Store.txt"]
     gone = [".DS_Store", "usr/.DS_Store", "usr/palm/applications/a/._index.html", "usr/share/.localized",
@@ -334,7 +334,7 @@ with tempfile.TemporaryDirectory() as tmp:
             f.write("x\n")
     os.symlink("nowhere", os.path.join(d, "usr", "._link"))
     gone.append("usr/._link")
-    sh = subprocess.run(["sh", "-ec", 'bbnote() { echo "$*"; }\n%s\nphoenix_strip_macos_files "$1"' % func, "sh", d],
+    sh = subprocess.run(["sh", "-ec", 'bbnote() { echo "$*"; }\n%s\nphoenix_drop_macos_files "$1"' % func, "sh", d],
                         capture_output=True, text=True)
     left = [n for n in gone if os.path.lexists(os.path.join(d, n))]
     check(sh.returncode == 0 and not left and all(os.path.isfile(os.path.join(d, n)) for n in keep),
