@@ -12975,7 +12975,9 @@
     // so the location service asks for the creator's permission. db8 watch
     // triggers (com.palm.db/watch) are not subscribed yet (syncTriggers):
     // those activities wait, as before.
-    // Activities with neither a schedule nor a trigger run when started (below).
+    // Activities with neither a schedule nor a trigger run when started (below);
+    // interval schedules run on their grid, again after each complete
+    // ("Interval schedules", below).
     // One requirement is honoured: requirements {charging: true} holds an
     // activity until the charger is connected (System Updates' "install at
     // next charge"); it fires then, or at once if it already is.
@@ -13027,6 +13029,92 @@
                                           : Date.UTC(f[0], f[1], f[2], f[3], f[4], f[5]);
         }
 
+        // ---- Interval schedules ----
+        // {interval, precise?, relative?, skip?, start?, end?}, as OSE's
+        // activitymanager runs them (webosose/activitymanager 4f8e10a,
+        // src/activitymanager/activity/):
+        //   - the interval "<n>d<n>h<n>m<n>s" (any letter case); without
+        //     precise only 5m, 10m, 15m, 20m, 30m, 1h, 3h, 6h, 12h or whole
+        //     days (schedule/IntervalSchedule.cpp:179-244); start and end
+        //     only with precise, relative only with precise
+        //     (ActivityExtractor.cpp:519-547);
+        //   - the next run is the first point of the interval's grid after
+        //     now: a plain interval's grid starts at the scheduler's "smart
+        //     base", a random time between 23:00 and 05:00 so that devices
+        //     spread out (AbstractScheduleManager.cpp:40), a precise one's at
+        //     its start (1970-01-02 without one, Schedule.cpp:27), a relative
+        //     one's at its last finish (IntervalSchedule.cpp:56-73, 95-98,
+        //     287-290, 312-319); in local time unless start or end is UTC
+        //     (ActivityExtractor.cpp:554-570; here a start or end is UTC
+        //     unless it says local: true, as parseStart reads it);
+        //   - one that slipped, its start (or its last finish) more than an
+        //     interval before the next point, runs at once, unless skip
+        //     (IntervalSchedule.cpp:74-88);
+        //   - when it is completed it is queued again for its next point,
+        //     with or without restart, until its end is less than an
+        //     interval away (Activity.cpp:1229-1238 shouldRestart,
+        //     IntervalSchedule.cpp:119-147).
+        var DAY_ONE = 24 * 3600 * 1000;
+        function intervalMs(str, smart) {
+            var m = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i.exec(String(str || ""));
+            if (!m) throw new Error("Failed to parse scheduling interval");
+            var secs = (+(m[4] || 0)) + (+(m[3] || 0)) * 60 + (+(m[2] || 0)) * 3600 + (+(m[1] || 0)) * 86400;
+            if (!secs) throw new Error("Duration must be non-zero");
+            if (!smart) return secs * 1000;
+            if (secs % 60) throw new Error("Only durations of even minutes may be specified");
+            var mins = secs / 60;
+            if ([5, 10, 15, 20, 30, 60, 180, 360, 720].indexOf(mins) >= 0 || mins % 1440 === 0) return secs * 1000;
+            throw new Error("Interval must be a number of days<n>d, or one of: 12h, 6h, 3h, 1h, 20m, 30m, 15m, 10m or 5m");
+        }
+        // Checks a schedule as the activity manager does: an error's text, or "".
+        function scheduleError(sc) {
+            if (!sc || sc.interval === undefined) return "";
+            if (typeof sc.interval !== "string") return "Interval must be specified as a string";
+            try { intervalMs(sc.interval, !sc.precise); } catch (e) { return e.message; }
+            if (!sc.precise && (sc.start || sc.end)) return "Unless precise time is specified, time intervals may not specify a start or end time";
+            if (!sc.precise && sc.relative) return "An interval schedule can be specified as normal, precise, or precise and relative.";
+            if (sc.start && parseStart(sc) === null) return "Invalid schedule start: " + sc.start;
+            if (sc.end && parseStart({ start: sc.end, local: sc.local }) === null) return "Invalid schedule end: " + sc.end;
+            return "";
+        }
+        // Local time is kept as if it were UTC (the activity manager's
+        // m_local times), so a grid in local time lands on local hours.
+        function frameOffset(sc, t) {
+            var given = String(sc.start || sc.end || "");
+            var local = !given || (!!sc.local && !/Z$/.test(given));
+            return local ? -new Date(t).getTimezoneOffset() * 60000 : 0;
+        }
+        function smartBase(st) {
+            if (typeof st.smartBase !== "number") st.smartBase = (23 * 3600 + Math.floor(Math.random() * 6 * 3600)) * 1000;
+            return st.smartBase;
+        }
+        // When a schedule is next due (ms), or null: a start time's, or an
+        // interval's next point.
+        function scheduleDue(st, a, now) {
+            var sc = a.schedule;
+            if (!sc) return null;
+            if (sc.interval === undefined) return parseStart(sc);
+            if (scheduleError(sc)) return null;     // stored before schedules were checked
+            now = now === undefined ? Date.now() : now;
+            var iv = intervalMs(sc.interval, !sc.precise), off = frameOffset(sc, now), cur = now + off;
+            var start = sc.start ? parseStart(sc) + off : DAY_ONE;
+            var last = typeof a.lastFinished === "number" ? a.lastFinished : null;   // in the frame
+            var base = !sc.precise ? smartBase(st) : sc.relative && last !== null ? last : start;
+            var next = cur > base ? base + (Math.floor((cur - base) / iv) + 1) * iv : base;
+            if (!sc.skip) {
+                if (last === null) {
+                    if (start !== DAY_ONE && next - start > iv) next = cur;
+                } else if (next - last > iv) next = cur;
+            }
+            return next - off;
+        }
+        // Whether a completed interval activity goes on (its end not reached).
+        function shouldReschedule(sc, due) {
+            if (!sc || sc.interval === undefined || scheduleError(sc) || due === null) return false;
+            if (!sc.end) return true;
+            return parseStart({ start: sc.end, local: sc.local }) - due > intervalMs(sc.interval, !sc.precise);
+        }
+
         function find(st, p) {
             if (p.activityName && st.byName[p.activityName]) return st.byName[p.activityName];
             for (var n in st.byName)
@@ -13048,13 +13136,18 @@
             var st = load();
             var old = st.byName[a.name];
             if (old && !p.replace) { reply(fail(17, "Activity with that name already exists")); return; }
-            var due = a.schedule ? parseStart(a.schedule) : null;
-            if (a.schedule && a.schedule.start && due === null) { reply(fail(22, "Invalid schedule start: " + a.schedule.start)); return; }
+            var bad = scheduleError(a.schedule);
+            if (bad) { reply(fail(22, bad)); return; }
+            if (a.schedule && a.schedule.interval === undefined && a.schedule.start && parseStart(a.schedule) === null) {
+                reply(fail(22, "Invalid schedule start: " + a.schedule.start));
+                return;
+            }
             var entry = {
                 activityId: st.nextId++, name: a.name, description: a.description, type: a.type,
                 schedule: a.schedule || null, callback: a.callback || null, creator: (ctx && ctx.caller) || PalmSystem.appIdentifier,
-                due: p.start === false ? null : due, fired: false
+                due: null, fired: false
             };
+            if (p.start !== false) entry.due = scheduleDue(st, entry);
             if (a.trigger) {
                 entry.trigger = a.trigger;
                 entry.started = p.start !== false;
@@ -13076,7 +13169,16 @@
         function complete(p, reply) {
             var st = load(), a = find(st, p);
             if (!a) { reply(fail(2, "Activity not found")); return; }
-            if (p.restart) {
+            if (a.schedule && a.schedule.interval !== undefined) {
+                // Finished now (informActivityFinished), in the schedule's frame.
+                var fin = Date.now();
+                a.lastFinished = fin + frameOffset(a.schedule, fin);
+            }
+            if (p.schedule) {
+                var bad = scheduleError(p.schedule);
+                if (bad) { reply(fail(22, bad)); return; }
+            }
+            if (p.restart || (a.callback && shouldReschedule(p.schedule || a.schedule, scheduleDue(st, a)))) {
                 if (p.schedule) a.schedule = p.schedule;
                 if (p.callback) a.callback = p.callback;
                 if (p.trigger) a.trigger = p.trigger;
@@ -13084,7 +13186,7 @@
                     a.started = true;
                     a.gen = (a.gen || 0) + 1;     // a new subscription
                 }
-                a.due = a.schedule ? parseStart(a.schedule) : null;
+                a.due = scheduleDue(st, a);
                 a.fired = false;
             } else {
                 delete st.byName[a.name];
@@ -15349,8 +15451,8 @@
     //
     // db8's internal/preBackup and internal/postRestore are in its block.
     // The daily activity has an interval schedule, which the simulated
-    // activity manager does not run (no background process); "scheduled"
-    // can be called directly.
+    // activity manager runs at its time ("Interval schedules"); "scheduled"
+    // can also be called directly.
     (function backupService() {
         var SERVICE = "org.webosphoenix.service.backup";
         var SERVICE_DIR = "/usr/palm/services/" + SERVICE + "/";

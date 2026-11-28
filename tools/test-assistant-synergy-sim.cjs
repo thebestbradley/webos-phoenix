@@ -9,8 +9,8 @@
 // (chat.example). Each connector package is packed and installed as the
 // Marketplace installs Phoenix's own, each account made in Accounts as its
 // sign-in page makes it (checkCredentials, then createAccount), each
-// connector's first sync the one its onEnabled starts, then in the
-// Assistant app:
+// connector's first sync the one its onEnabled starts and the next its
+// hourly activity's (the clock moved on), then in the Assistant app:
 //   1. "add oat milk to my todoist groceries list": the task in Todoist's
 //      kind, and on Todoist's server after a sync; Tasks shows it
 //   2. "what's on my todoist groceries list"
@@ -21,8 +21,8 @@
 // Screenshots of the whole simulator window after each. Every call goes
 // through the simulator's bus permissions as on a device (docs/SIM-PARITY.md,
 // "Bus permissions"): the accounts made and db8 read from Accounts' page,
-// whose app holds the groups for them; the first syncs called by the
-// connectors themselves.
+// whose app holds the groups for them; the syncs called by the connectors
+// themselves and by the activity manager.
 //
 // The pages are driven over Qt WebEngine's DevTools protocol
 // (QTWEBENGINE_REMOTE_DEBUGGING); the screen is captured from the X display.
@@ -206,11 +206,11 @@ async function main() {
         check(/Added “Oat milk” to your Groceries list in Todoist/.test(said), "1. the task, in Todoist's list");
         screenshot("1-todoist-add.png");
         check(!!(await until(async () => (await db("com.palm.task.todoist:1")).find((x) => x.summary === "Oat milk"), 5000)), "in Todoist's kind");
-        // The task pushed to Todoist: on a device the connector's hourly sync
-        // (connector-kit onEnabled's interval activity). The simulator's
-        // activity manager does not run interval schedules yet, and no app
-        // holds accounts.transport, so this call, the test's, is refused.
-        await luna(fresh, "luna://org.webosphoenix.service.todoist/sync", { accountId: todo._id });
+        // The task pushed to Todoist at the connector's own hourly sync
+        // (connector-kit onEnabled's interval activity), the clock moved on
+        // past its next point: the activity manager calls the connector's
+        // sync as it would (runtime.activities.fireDue; nothing else changes).
+        await accounts.evaluate("__phoenixRuntime.activities.fireDue(Date.now() + 3600 * 1000 + 1000)");
         check(!!(await until(async () => fake.todoist.tasks.find((x) => x.content === "Oat milk" && x.project_id === "220474323"), 15000)), "and on Todoist after a sync");
         said = await ask(fresh, "what's on my todoist groceries list", /Groceries \(Todoist\) list: “Buy milk” and “Oat milk”/);
         check(/Groceries \(Todoist\) list: “Buy milk” and “Oat milk”/.test(said), "2. Todoist's list read");

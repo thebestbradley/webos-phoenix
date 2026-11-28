@@ -14,7 +14,13 @@
 //      each fire once: when every page fired them, an activity due with its
 //      app closed fired from each page running (six here);
 //   3. --launch 'appId:{json}' starts an app with those launch params
-//      (Contacts' pseudo-card, from ContactsApp.js:102-105's own TEST line).
+//      (Contacts' pseudo-card, from ContactsApp.js:102-105's own TEST line);
+//   4. interval schedules, as OSE's activitymanager runs them: a precise
+//      3 s interval fires again after each complete (without restart, as a
+//      device reschedules it) on its grid, until cancelled; a plain 1h
+//      interval waits for its next point within the hour; an interval the
+//      activity manager does not allow (45m without precise, a start
+//      without precise) is refused.
 //
 // The pages are driven over Qt WebEngine's DevTools protocol
 // (QTWEBENGINE_REMOTE_DEBUGGING), the screen captured from the X display,
@@ -204,6 +210,51 @@ async function main() {
         await sleep(Math.max(2000, at.getTime() + 6000 - Date.now()));
         const counts = await firedCounts();
         check(counts.every((n) => n === 1), `six activities due together, ${pages} pages running: each fires once (${counts.join(", ")})`);
+
+        // 4. Interval schedules.
+        const stored = (name) => sys.evaluate(`(function () { var a = (JSON.parse(localStorage.getItem("phoenix:activities") || "{}").byName || {})[${JSON.stringify(name)}];
+            return a ? JSON.stringify({ activityId: a.activityId, due: a.due, fired: !!a.fired }) : "null"; })()`).then((x) => JSON.parse(x));
+        await luna(sys, "luna://com.palm.db/putKind", { id: "org.webosphoenix.test.interval:1", owner: "com.palm.systemui" });
+        const made = await luna(sys, "luna://com.palm.activitymanager/create", { start: true, replace: true, activity: {
+            name: "simInterval", description: "test", type: { background: true },
+            schedule: { interval: "3s", precise: true },
+            callback: { method: "luna://com.palm.db/put", params: { objects: [{ _kind: "org.webosphoenix.test.interval:1" }] } } } });
+        const first = await stored("simInterval");
+        check(made.returnValue && first && typeof first.due === "number" && first.due > Date.now() - 1000 && first.due <= Date.now() + 3000 && first.due % 3000 === 0,
+              "a precise 3 s interval is due at its grid's next point (" + JSON.stringify(first) + ")");
+        const runs = [];
+        const t0 = Date.now();
+        while (runs.length < 3 && Date.now() - t0 < 30000) {
+            const a = await stored("simInterval");
+            if (a && a.fired) {
+                runs.push(Date.now());
+                // The callback's service done, as a sync completes its activity.
+                await luna(sys, "luna://com.palm.activitymanager/complete", { activityId: a.activityId });
+            }
+            await sleep(200);
+        }
+        const gaps = runs.slice(1).map((t, i) => t - runs[i]);
+        check(runs.length === 3 && gaps.every((g) => g >= 2000 && g <= 5000), `it fires again after each complete, every 3 s (${gaps.join(", ")} ms apart)`);
+        const writes = async () => ((await luna(sys, "luna://com.palm.db/find", { query: { from: "org.webosphoenix.test.interval:1" } })).results || []).length;
+        check(await until(async () => (await writes()) >= 3, 5000), "... each run its callback (" + (await writes()) + " writes)");
+        const ran = (await stored("simInterval"));
+        if (ran && ran.fired) await luna(sys, "luna://com.palm.activitymanager/complete", { activityId: ran.activityId });
+        const cancelled = await luna(sys, "luna://com.palm.activitymanager/cancel", { activityName: "simInterval" });
+        const before = await writes();
+        await sleep(7000);
+        check(cancelled.returnValue && (await stored("simInterval")) === null && (await writes()) === before, `cancelled, it fires no more (${before} writes, then ${await writes()})`);
+        await luna(sys, "luna://com.palm.activitymanager/create", { start: true, replace: true, activity: {
+            name: "simHourly", description: "test", type: {}, schedule: { interval: "1h" },
+            callback: { method: "luna://com.palm.db/put", params: { objects: [{ _kind: "org.webosphoenix.test.interval:1" }] } } } });
+        const hourly = await stored("simHourly");
+        check(hourly && hourly.due > Date.now() && hourly.due <= Date.now() + 3600 * 1000, "a plain 1h interval waits for its next point within the hour (" + (hourly && new Date(hourly.due).toISOString()) + ")");
+        await luna(sys, "luna://com.palm.activitymanager/cancel", { activityName: "simHourly" });
+        const odd = await luna(sys, "luna://com.palm.activitymanager/create", { start: true, activity: { name: "simOdd", type: {}, schedule: { interval: "45m" },
+            callback: { method: "luna://com.palm.db/find", params: {} } } });
+        const startNotPrecise = await luna(sys, "luna://com.palm.activitymanager/create", { start: true, activity: { name: "simOdd2", type: {},
+            schedule: { interval: "1h", start: "2030-01-01 00:00:00Z" }, callback: { method: "luna://com.palm.db/find", params: {} } } });
+        check(odd.returnValue === false && /one of: 12h/.test(odd.errorText || "") && startNotPrecise.returnValue === false && /precise/.test(startNotPrecise.errorText || ""),
+              "intervals the activity manager does not allow are refused (" + odd.errorText + "; " + startNotPrecise.errorText + ")");
     } catch (e) {
         check(false, "ran to the end: " + e.message);
     } finally {
