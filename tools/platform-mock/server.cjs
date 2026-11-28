@@ -26,7 +26,12 @@
 // it, with its keys pinned; --seed publishes a sample catalog (a web app
 // package, a connector), an update for phoenix-sim and a revocation list.
 //
-// require("./server.cjs").start({port, token, interval}) -> Promise<mock>:
+// require("./server.cjs").start({port, token, interval, signInPage}) -> Promise<mock>:
+// signInPage: GET <api>/oauth/authorize shows a sign-in page (Allow, Deny:
+// a form that POSTs back) as the real platform's does, instead of
+// approving at once; a page in the device's sign-in sheet or card
+// (tools/test-signin-card-sim.cjs) is then the person's to answer.
+//
 // {url, feeds, api, servers(), keys, publishUpdate, publishCatalog,
 //  publishRevocations, approve, deny, rotate, state, close}; state.locations
 //  is the account's shared position (/v1/me/location, /v1/conformance/location).
@@ -365,6 +370,33 @@ function start(opts) {
                 return send(res, 200, issue(c.user, c.scope));
             }
             return send(res, 400, { error: "unsupported_grant_type" });
+        }
+        if (p === "oauth/authorize" && req.method === "GET" && opts.signInPage) {
+            // The sign-in page (signInPage): Allow or Deny, posted back below.
+            const q = url.searchParams;
+            if (q.get("code_challenge_method") !== "S256" || !q.get("code_challenge")) return error(res, 400, "PKCE (S256) is required", "BAD_REQUEST");
+            const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+            const fields = ["client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method"]
+                .map((k) => "<input type=\"hidden\" name=\"" + k + "\" value=\"" + esc(q.get(k) || "") + "\">").join("");
+            return send(res, 200, "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">" +
+                "<title>Sign in (mock)</title><style>body{font-family:sans-serif;margin:0}h1{background:#333;color:#fff;margin:0;padding:16px;font-size:20px}" +
+                "p{margin:16px}button{font-size:16px;padding:10px 18px;margin:0 0 0 16px}</style></head><body><h1>Mock Phoenix platform</h1>" +
+                "<p>Sign in to this device as test@example.org (" + esc(q.get("scope") || "") + ")?</p>" +
+                "<form method=\"post\" action=\"" + esc(apiUrl() + "oauth/authorize") + "\">" + fields +
+                "<button id=\"allow\" name=\"decision\" value=\"allow\" type=\"submit\">Allow</button>" +
+                "<button id=\"deny\" name=\"decision\" value=\"deny\" type=\"submit\">Deny</button></form></body></html>",
+                { "Content-Type": "text/html; charset=utf-8" });
+        }
+        if (p === "oauth/authorize" && req.method === "POST" && opts.signInPage) {
+            if (!b.redirect_uri || !b.code_challenge) return error(res, 400, "PKCE (S256) is required", "BAD_REQUEST");
+            const to = new URL(b.redirect_uri);
+            if (b.decision === "allow") {
+                const code = rand();
+                st.authCodes.set(code, { challenge: b.code_challenge, redirectUri: b.redirect_uri, user: "u_test", scope: b.scope || "" });
+                to.searchParams.set("code", code);
+            } else to.searchParams.set("error", "access_denied");
+            if (b.state) to.searchParams.set("state", b.state);
+            return send(res, 302, null, { Location: to.href });
         }
         if (p === "oauth/authorize" && req.method === "GET") {
             // The sign-in page: the mock approves at once for the test user.
