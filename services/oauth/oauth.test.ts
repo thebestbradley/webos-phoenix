@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 const require = createRequire(__filename);
 const { createDeviceOAuth, FIXED_PORT, SIGNIN_APP } = require("./device.js");
 const { createFakeProvider } = require("./test/fake-provider.cjs");
+const { freeFixedPort } = require("./test/fixed-port.cjs");
 const { createLoopback, isLoopback } = require("./loopback.js");
 const { createFileKeyStore } = require("./keystore.js");
 const synckit = require("../../apps/shared/synckit/src/index.js");
@@ -161,13 +162,14 @@ describe("the sign-in through the Sign In card", () => {
 
     it("listens on the fixed port when the redirect names it (providers that match exactly)", async () => {
         await provider.stop();
-        provider = await createFakeProvider({ redirectUris: ["http://127.0.0.1:" + 47999 + "/oauth/callback"], exactRedirect: true }).start(0);
-        world = makeWorld({ fixedPort: 47999 });
+        const port = await freeFixedPort(net);
+        provider = await createFakeProvider({ redirectUris: ["http://127.0.0.1:" + port + "/oauth/callback"], exactRedirect: true }).start(0);
+        world = makeWorld({ fixedPort: port });
         const ru = await world.m.redirectUri({}, OWNER);
-        expect(ru).toMatchObject({ redirectUri: "http://127.0.0.1/oauth/callback", fixedRedirectUri: "http://127.0.0.1:47999/oauth/callback" });
+        expect(ru).toMatchObject({ redirectUri: "http://127.0.0.1/oauth/callback", fixedRedirectUri: "http://127.0.0.1:" + port + "/oauth/callback" });
         const r = await world.m.authorize(authorizeParams({ redirectUri: ru.fixedRedirectUri }), OWNER);
         expect(r.returnValue, JSON.stringify(r)).toBe(true);
-        expect(new URL(world.seen[0]).searchParams.get("redirect_uri")).toBe("http://127.0.0.1:47999/oauth/callback");
+        expect(new URL(world.seen[0]).searchParams.get("redirect_uri")).toBe("http://127.0.0.1:" + port + "/oauth/callback");
         expect(FIXED_PORT).toBeGreaterThan(1024);
     });
 
