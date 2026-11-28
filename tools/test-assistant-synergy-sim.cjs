@@ -7,8 +7,9 @@
 // Todoist and Bluesky against their stand-ins (apps/connectors/testing/
 // fake-providers.cjs), Jabber against the simulator's demo server
 // (chat.example). Each connector package is packed and installed as the
-// Marketplace installs Phoenix's own, each account made as its sign-in
-// page makes it (checkCredentials, then createAccount), then in the
+// Marketplace installs Phoenix's own, each account made in Accounts as its
+// sign-in page makes it (checkCredentials, then createAccount), each
+// connector's first sync the one its onEnabled starts, then in the
 // Assistant app:
 //   1. "add oat milk to my todoist groceries list": the task in Todoist's
 //      kind, and on Todoist's server after a sync; Tasks shows it
@@ -17,7 +18,11 @@
 //      stand-in's server
 //   4. "message Ada on Jabber: ...": read back; Send; the demo server has it
 //   5. "what accounts do I have"
-// Screenshots of the whole simulator window after each.
+// Screenshots of the whole simulator window after each. Every call goes
+// through the simulator's bus permissions as on a device (docs/SIM-PARITY.md,
+// "Bus permissions"): the accounts made and db8 read from Accounts' page,
+// whose app holds the groups for them; the first syncs called by the
+// connectors themselves.
 //
 // The pages are driven over Qt WebEngine's DevTools protocol
 // (QTWEBENGINE_REMOTE_DEBUGGING); the screen is captured from the X display.
@@ -130,7 +135,7 @@ async function main() {
     const fake = await createFakeProviders().start(0);
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "phoenix-synergy-home-"));
     const sim = spawn(SIM, ["--" + form, "--stay-awake", "--no-boot-animation", "--quiet", "--no-marketplace", "--qml-dir", QML_DIR, "--repo-dir", REPO,
-                            "--launch", "org.webosphoenix.assistant"], {
+                            "--launch", "com.palm.app.accounts", "--launch", "org.webosphoenix.assistant"], {
         env: Object.assign({}, process.env, { HOME: home, QTWEBENGINE_REMOTE_DEBUGGING: String(DEBUG_PORT), QTWEBENGINE_DISABLE_SANDBOX: "1" }),
         stdio: ["ignore", "pipe", "pipe"]
     });
@@ -141,6 +146,9 @@ async function main() {
     try {
         const app = await pageMatching(/org\.webosphoenix\.assistant\/index\.html/, 90000);
         if (!check(!!app, form + ": phoenix-sim runs, the Assistant app is up")) throw new Error("no Assistant page");
+        // Accounts: where accounts are made (its sign-in pages), and it may read db8.
+        const accounts = await pageMatching(/com\.palm\.app\.accounts\/index\.html/, 60000);
+        if (!check(!!accounts, form + ": Accounts is up")) throw new Error("no Accounts page");
         // The system UI up and listening for its events (it hosts the
         // connectors' installs and accounts), as tools/test-activities-sim.cjs waits for it.
         const sys = await pageMatching(/com\.palm\.systemui\/index\.html/, 30000);
@@ -162,15 +170,15 @@ async function main() {
         }
         // Their account types, as Accounts lists them.
         const templateIds = ["com.webosphoenix.todoist", "com.webosphoenix.bluesky", "com.webosphoenix.xmpp"];
-        check(!!(await until(async () => { const t = ((await luna(app, "luna://com.palm.service.accounts/listAccountTemplates", {})).results || []).map((x) => x.templateId);
+        check(!!(await until(async () => { const t = ((await luna(accounts, "luna://com.palm.service.accounts/listAccountTemplates", {})).results || []).map((x) => x.templateId);
                                           return templateIds.every((id) => t.includes(id)); }, 15000)), "their account templates are listed");
 
         // ---- The accounts, as their sign-in pages make them ------------------------------------------------
         async function account(templateId, service, signIn) {
-            const v = await luna(app, "luna://" + service + "/checkCredentials", Object.assign({ templateId, config: {} }, signIn));
+            const v = await luna(accounts, "luna://" + service + "/checkCredentials", Object.assign({ templateId, config: {} }, signIn));
             if (!check(v && v.returnValue, templateId + ": signed in (" + (v && (v.errorText || v.username)) + ")")) return null;
-            const t = (await luna(app, "luna://com.palm.service.accounts/listAccountTemplates", {})).results.find((x) => x.templateId === templateId);
-            const c = await luna(app, "luna://com.palm.service.accounts/createAccount", { templateId, username: v.username, credentials: v.credentials, config: v.config,
+            const t = (await luna(accounts, "luna://com.palm.service.accounts/listAccountTemplates", {})).results.find((x) => x.templateId === templateId);
+            const c = await luna(accounts, "luna://com.palm.service.accounts/createAccount", { templateId, username: v.username, credentials: v.credentials, config: v.config,
                                                                                          capabilityProviders: t.capabilityProviders.map((p) => ({ id: p.id })) });
             check(c && c.returnValue, templateId + ": the account is made");
             return c && c.result;
@@ -184,9 +192,7 @@ async function main() {
         if (sky) await until(() => app.evaluate(`Object.keys(localStorage).filter((k) => k.startsWith("phoenix:db8:com.palm.db/obj/"))
             .map((k) => JSON.parse(localStorage.getItem(k))).some((o) => o && !o._del && o._kind === "org.webosphoenix.bluesky.state:1"
                 && o.accountId === ${JSON.stringify(sky._id)} && Object.keys(o.config || {}).length > 0)`), 15000);
-        if (todo) await luna(app, "luna://org.webosphoenix.service.todoist/sync", { accountId: todo._id });
-        if (sky) await luna(app, "luna://org.webosphoenix.service.bluesky/sync", { accountId: sky._id });
-        const db = (kind) => luna(app, "luna://com.palm.db/find", { query: { from: kind } }).then((r) => r.results || []);
+        const db = (kind) => luna(accounts, "luna://com.palm.db/find", { query: { from: kind } }).then((r) => r.results || []);
         check(!!(await until(async () => (await db("com.palm.tasklist.todoist:1")).find((l) => l.name === "Groceries"), 20000)), "Todoist's projects are lists");
         check(!!(await until(async () => (await db("com.palm.person:1")).find((p) => (p.ims || []).some((i) => i.type === "type_jabber" && i.value === "ada.palmer@chat.example")), 30000)),
               "the Jabber roster is linked to people");
@@ -200,6 +206,10 @@ async function main() {
         check(/Added “Oat milk” to your Groceries list in Todoist/.test(said), "1. the task, in Todoist's list");
         screenshot("1-todoist-add.png");
         check(!!(await until(async () => (await db("com.palm.task.todoist:1")).find((x) => x.summary === "Oat milk"), 5000)), "in Todoist's kind");
+        // The task pushed to Todoist: on a device the connector's hourly sync
+        // (connector-kit onEnabled's interval activity). The simulator's
+        // activity manager does not run interval schedules yet, and no app
+        // holds accounts.transport, so this call, the test's, is refused.
         await luna(fresh, "luna://org.webosphoenix.service.todoist/sync", { accountId: todo._id });
         check(!!(await until(async () => fake.todoist.tasks.find((x) => x.content === "Oat milk" && x.project_id === "220474323"), 15000)), "and on Todoist after a sync");
         said = await ask(fresh, "what's on my todoist groceries list", /Groceries \(Todoist\) list: “Buy milk” and “Oat milk”/);
@@ -219,7 +229,7 @@ async function main() {
         // ---- 4. Jabber ----------------------------------------------------------------------------------------
         said = await ask(fresh, "message Ada on Jabber: the mock-ups are ready", /Send "the mock-ups are ready" to Ada Palmer on Jabber\?/);
         if (!check(/Send "the mock-ups are ready" to Ada Palmer on Jabber\?/.test(said), "4. the message read back")) {
-            const all = await luna(fresh, "luna://com.palm.service.accounts/listAccounts", {});
+            const all = await luna(accounts, "luna://com.palm.service.accounts/listAccounts", {});
             console.log("     accounts: " + JSON.stringify((all.results || []).map((a) => [a.templateId, a.username, (a.capabilityProviders || []).map((c) => [c.capability, c.serviceName, c.dbkinds])])));
             console.log("     login states: " + JSON.stringify(await db("com.palm.imloginstate:1")));
         }
