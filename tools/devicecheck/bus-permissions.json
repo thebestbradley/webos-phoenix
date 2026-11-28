@@ -5432,6 +5432,7 @@
     "com.palm.activitymanager",
     "com.palm.connectionmanager",
     "com.palm.power",
+    "com.palm.update",
     "com.webos.applicationManager",
     "com.webos.notification",
     "com.webos.service.devmode",
