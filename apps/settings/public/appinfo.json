@@ -34,6 +34,7 @@
         "hardware.management",
         "hardware.query",
         "index.search",
+        "index.settings",
         "location.operation",
         "location.query",
         "networkconnection.management",
