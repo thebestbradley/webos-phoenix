@@ -383,14 +383,24 @@ Item {
         }
     }
 
-    // The back gesture. A page that can take it gets the webOS Back key,
-    // delivered to the card's surface, which forwards it to the app by its
-    // native scan code (WebOSSurfaceItem::processKeyEvent). webOS reads
-    // evdev 412 as Back; on the wire that is XKB keycode 412 + 8. Web apps
-    // get it as keyCode 461; one that does not take it says so through its
-    // phoenixBack window property (phoenix-runtime.js), and the card then
-    // returns to its caller or minimizes (cardReturnRequested /
-    // backUnhandled). A page that cannot take it (WebAppMgr's
+    // The back gesture. A page that can take it gets Escape, as LuneOS's
+    // CardView sent it (CardView.qml:297-301), delivered to the card's
+    // surface, which forwards it to the app by its native scan code
+    // (WebOSSurfaceItem::processKeyEvent): evdev 1, XKB keycode 1 + 8. The
+    // page's runtime takes that Escape as Back (phoenix-runtime.js,
+    // isBackKey: the shell takes the keyboard's own Esc for this gesture, so
+    // no other trusted Escape reaches the page) and gives it to the page as
+    // Back's Escape before its own handlers; one that does not take it says
+    // so through its phoenixBack window property, and the card then returns
+    // to its caller or minimizes (cardReturnRequested / backUnhandled).
+    // N22 (2.0's Revision 18, 2026-11-26, a PinePhone Pro VM): the webOS
+    // Back key sent before (evdev 412, XKB 420) has no symbol in the image's
+    // keymap (QtWayland's default, us/evdev), and WebAppMgr's Chromium gave
+    // the page nothing for it with a menu or the page focused (BrowserBack,
+    // keyCode 166, only in a text field): menus never closed on Back and Back
+    // at an app's top level did nothing. Sent as Escape, the same image
+    // closed the Browser's menus and Find, and minimized the card at the top
+    // level. A page that cannot take it (WebAppMgr's
     // _WEBOS_ACCESS_POLICY_KEYS_BACK "false": its history is at its start
     // and its app does not handle Back, "LSM should handle it",
     // web_app_wayland.cc:725-733) is not sent the key: the card returns to
@@ -398,8 +408,18 @@ Item {
     // did with a Back WebAppMgr handed back (SystemUiController::
     // slotKeyEventRejected, SystemUiController.cpp:941-954). Returns false
     // when the shell should minimize the card now.
-    // STATUS: written against WebAppMgr's source; not yet run on a device.
-    readonly property int backScanCode: 412 + 8
+    readonly property int backScanCode: 1 + 8
+    // The key goes to the surface that has the seat's keyboard
+    // (WebOSSurfaceItem::processKeyEvent: QWaylandSeat::sendFullKeyEvent),
+    // and that need not be the card's own: another surface may have taken
+    // it (in 2.0, a Browser page's renderer, after a press in the page; N22,
+    // Revision 15). Back is the card's app's, so its surface takes the
+    // keyboard first.
+    function _sendBack(item, key, scanCode) {
+        if (typeof item.takeFocus === "function")
+            item.takeFocus();
+        KeyInjector.sendKey(item, key, scanCode);
+    }
     function back(uid) {
         for (var i = 0; i < _surfaces.length; ++i) {
             if (_surfaces[i].uid !== uid)
@@ -414,7 +434,7 @@ Item {
             }
             if (action === "minimize")
                 return false;
-            KeyInjector.sendKey(item, WebOS.Key_webOS_Back, backScanCode);
+            _sendBack(item, Qt.Key_Escape, backScanCode);
             return true;
         }
         return false;

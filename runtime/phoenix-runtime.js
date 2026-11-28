@@ -481,10 +481,11 @@
     //     $caller (as off the device, /launch below); the app it opens says
     //     whom to go back to (phoenixReturnTo), at its start and on each
     //     relaunch (WebAppMgr's webOSRelaunch event).
-    //   - Back: the webOS Back key (keyCode 461) reaches the page; Mojo,
-    //     Enyo 1.0 and @phoenix/ui know Back as Escape (with keyIdentifier
-    //     U+1200001), so a 461 the page does not take goes on as that (as
-    //     runtime.back does off the device), and one it still does not take
+    //   - Back: the shell's back gesture (Escape, LsmWindowSource.back) or
+    //     the webOS Back key (keyCode 461) is turned into Escape (with
+    //     keyIdentifier U+1200001) before the page's own handlers, as
+    //     runtime.back gives it off the device: Mojo, Enyo 1.0 and
+    //     @phoenix/ui know Back as Escape. One the page does not take
     //     is said to the shell (phoenixBack, a new value each time), which
     //     minimizes the card or returns to the caller, as LunaSysMgr did with
     //     a Back WebAppMgr handed back (SystemUiController.cpp:941-954).
@@ -674,19 +675,47 @@
             });
             return handled;
         }
+        // The back gesture delivered to the card. An app that takes Back
+        // itself (disableBackHistoryAPI) gets it as Escape, before any of its
+        // own handlers, as phoenix-sim's runtime.back gives it: Enyo 1.0
+        // takes Escape for its "back" event on its keyup (enyo-1.0 dom/Gesture.js:32-43),
+        // Mojo Escape with keyIdentifier U+1200001, @phoenix/sdk's useBack
+        // and app menu Escape. A Back the page does not take then goes to the
+        // shell (phoenixBack). N22 (2.0's Revision 10): the key reached the
+        // page as itself, after its handlers, and a handler that took keys it
+        // did not know (Enact's Spotlight, as a 5-way key) stopped it, so a
+        // menu, the Find bar or a field never closed.
+        // The shell sends the gesture as Escape (LsmWindowSource.back, as
+        // LuneOS's CardView did): the webOS Back key it sent before reached
+        // the page as nothing at all on 2.0's Revision 18 image. Since the
+        // shell takes the keyboard's own Esc for the gesture (SystemKeys), a
+        // trusted Escape is the gesture; the Escape legacyBack makes is not
+        // trusted, so it goes on to the page's handlers. 461 and BrowserBack
+        // stay Back too.
         var backs = 0;
-        runtime.deviceBack = function (e) {
-            if (!takesBack || e.defaultPrevented || legacyBack())
+        function isBackKey(e) {
+            return (e.isTrusted === true && e.key === "Escape") || e.keyCode === 461 || e.key === "GoBack" || e.key === "BrowserBack";
+        }
+        runtime.deviceBack = function () {
+            if (!takesBack || legacyBack())
                 return true;
             setWindowProperty("phoenixBack", Date.now() + "-" + (++backs));
             return false;
         };
         global.addEventListener("keydown", function (e) {
-            if (e.keyCode !== 461 && e.key !== "GoBack" && e.key !== "BrowserBack")
+            if (!takesBack || !isBackKey(e))
                 return;
-            // After the page's own handlers (they may stop it).
-            global.setTimeout(function () { runtime.deviceBack(e); }, 0);
-        }, false);
+            e.preventDefault();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            runtime.deviceBack();
+        }, true);
+        // Its keyup is the gesture's too: the page never sees it.
+        global.addEventListener("keyup", function (e) {
+            if (!takesBack || !isBackKey(e))
+                return;
+            e.preventDefault();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        }, true);
 
         // The clipboard history: this page's copies go to the history's
         // service on the bus (services/clipboard runs this runtime's

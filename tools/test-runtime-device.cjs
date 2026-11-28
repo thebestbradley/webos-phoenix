@@ -9,8 +9,8 @@
 // the list): the launch's $caller for {returnToCaller}, phoenixReturnTo,
 // PalmSystem.setWindowOrientation / enableFullScreenMode /
 // setWindowProperties, appinfo's requestedWindowOrientation, and Back: the
-// webOS Back key (461) a page does not take goes on as Escape, and one it
-// still does not take is phoenixBack. Then what goes to the shell on the
+// shell's Escape or the webOS Back key (461) comes to the page as Escape
+// before its own handlers, and one it does not take is phoenixBack. Then what goes to the shell on the
 // bus (org.webosphoenix.shellhost: banners, sounds, the edit popup, ...)
 // and comes back from it (paste, card activation, the app menu), the
 // PalmSystem calls WebAppMgr drops (neva's injection defines them,
@@ -50,6 +50,8 @@ class FakeEvent {
         this.cancelable = init.cancelable !== false;
     }
     preventDefault() { if (this.cancelable) this.defaultPrevented = true; }
+    stopPropagation() { this.stopped = true; }
+    stopImmediatePropagation() { this.stopped = true; this.stoppedNow = true; }
 }
 
 class Target {
@@ -72,14 +74,30 @@ class Target {
         return null;
     }
     focus() {}
-    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+    // Capture listeners (a true or {capture: true} third argument) run from the
+    // window down before the target's and the bubbling ones, as in a browser.
+    addEventListener(type, fn, opts) {
+        const capture = opts === true || !!(opts && opts.capture);
+        const list = capture ? (this.captures = this.captures || {}) : this.listeners;
+        (list[type] = list[type] || []).push(fn);
+    }
     removeEventListener(type, fn) {
         this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn);
+        if (this.captures) this.captures[type] = (this.captures[type] || []).filter((f) => f !== fn);
     }
     dispatchEvent(e) {
-        for (let t = this; t; t = t.parent)
-            for (const fn of (t.listeners[e.type] || []).slice())
+        const path = [];
+        for (let t = this; t; t = t.parent) path.push(t);
+        const run = (t, fns) => {
+            for (const fn of (fns || []).slice()) {
                 fn.call(t, e);
+                if (e.stoppedNow) return;
+            }
+        };
+        for (let i = path.length - 1; i >= 0 && !e.stopped; --i)
+            run(path[i], path[i].captures && path[i].captures[e.type]);
+        for (let i = 0; i < path.length && !e.stopped; ++i)
+            run(path[i], path[i].listeners[e.type]);
         return !e.defaultPrevented;
     }
 }
@@ -146,7 +164,7 @@ function page(appId, appinfo, launchParams, opts) {
         KeyboardEvent: FakeEvent, Event: FakeEvent, CustomEvent: FakeEvent,
         setTimeout: (fn) => { timers.push(fn); return timers.length; },
         clearTimeout: () => {},
-        addEventListener: (t, fn) => win.addEventListener(t, fn),
+        addEventListener: (t, fn, o) => win.addEventListener(t, fn, o),
         removeEventListener: (t, fn) => win.removeEventListener(t, fn),
         dispatchEvent: (e) => win.dispatchEvent(e),
         localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
@@ -314,7 +332,7 @@ function page(appId, appinfo, launchParams, opts) {
     });
     p.body.dispatchEvent(new FakeEvent("keydown", { keyCode: 461, key: "GoBack", bubbles: true }));
     p.run();
-    check(escapes === 1, "the Back key a page does not take goes on as Escape");
+    check(escapes === 1, "the Back key comes to the page as Escape");
     check(p.prop("phoenixBack") === undefined, "Escape taken: nothing for the shell");
     take = false;
     p.body.dispatchEvent(new FakeEvent("keydown", { keyCode: 461, key: "GoBack", bubbles: true }));
@@ -324,12 +342,41 @@ function page(appId, appinfo, launchParams, opts) {
     p.body.dispatchEvent(new FakeEvent("keydown", { keyCode: 461, key: "GoBack", bubbles: true }));
     p.run();
     check(p.prop("phoenixBack") !== first, "each Back not taken is a new phoenixBack");
-    // The page stops the key itself.
+    // The page sees Back only as Escape, before its own handlers: a handler
+    // that takes any key it does not know (Enact's Spotlight, N22) never
+    // gets the Back key itself, and Escape still closes things.
+    let raw = 0;
+    p.body.addEventListener("keydown", function spotlight(e) { if (e.keyCode === 461) { raw++; e.preventDefault(); } });
+    take = true;
     const before = p.props.length;
-    p.body.addEventListener("keydown", function stop(e) { if (e.keyCode === 461) e.preventDefault(); });
     p.body.dispatchEvent(new FakeEvent("keydown", { keyCode: 461, key: "GoBack", bubbles: true }));
+    p.body.dispatchEvent(new FakeEvent("keyup", { keyCode: 461, key: "GoBack", bubbles: true }));
     p.run();
-    check(p.props.length === before, "a Back the page takes says nothing");
+    check(raw === 0, "the page's handlers never see the Back key itself");
+    check(escapes === 4 && p.props.length === before, "it comes as Escape, and one taken says nothing to the shell");
+    // The shell sends the gesture as Escape (LsmWindowSource.back; 2.0's
+    // Revision 18: the webOS Back key reached the page as nothing): a trusted
+    // Escape is Back, the same as 461: the page's handlers get the runtime's
+    // Escape (Mojo's and Enyo's U+1200001), never the shell's own.
+    const seen = [];
+    p.body.addEventListener("keydown", (e) => { if (e.key === "Escape") seen.push(e); });
+    p.body.dispatchEvent(new FakeEvent("keydown", { keyCode: 27, key: "Escape", isTrusted: true, bubbles: true }));
+    p.body.dispatchEvent(new FakeEvent("keyup", { keyCode: 27, key: "Escape", isTrusted: true, bubbles: true }));
+    p.run();
+    check(seen.length === 1 && !seen[0].isTrusted && seen[0].keyIdentifier === "U+1200001" && p.props.length === before,
+          "the shell's Escape is Back: the page gets Back's Escape, takes it, and nothing goes to the shell");
+    take = false;
+    p.body.dispatchEvent(new FakeEvent("keydown", { keyCode: 27, key: "Escape", isTrusted: true, bubbles: true }));
+    p.run();
+    const last = p.props[p.props.length - 1];
+    check(p.props.length === before + 1 && last[0] === "phoenixBack", "the shell's Escape not taken: phoenixBack for the shell");
+    // An Escape the page makes itself is not trusted: it is the page's, not Back.
+    const after = p.props.length;
+    seen.length = 0;
+    p.body.dispatchEvent(new FakeEvent("keydown", { keyCode: 27, key: "Escape", bubbles: true }));
+    p.run();
+    check(seen.length === 1 && seen[0].keyIdentifier === undefined && p.props.length === after,
+          "a page's own Escape goes to its handlers as it is, and nothing to the shell");
 }
 
 {
