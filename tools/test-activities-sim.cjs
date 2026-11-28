@@ -149,10 +149,16 @@ async function main() {
                 .then(() => resolve(new Date(when.replace(" ", "T")).getTime()));     // its local time, to the second
         })`);
         check(typeof due === "number" && due > Date.now(), "the Clock schedules its alarm's activity");
-        // The Clock closed: nothing of it runs.
+        // The Clock closed: nothing of it runs. The user throws its card away (the
+        // shell closes it, no Luna call); this test asks the application manager
+        // in the runtime itself (dispatch, not the bus), as the system UI holds no
+        // group for close (phoenix.appmanager.manage) and the hub would refuse it
+        // (runtime/phoenix-runtime.js "Bus permissions"; phoenix-sim has no grants).
         const running = await luna(sys, "luna://com.palm.applicationManager/running", {});
         const pid = (running.running || []).find((r) => r.id === CLOCK);
-        await luna(sys, "luna://com.palm.applicationManager/close", { processId: pid ? pid.processid : "" });
+        const closed = await sys.evaluate(`new Promise((r) => __phoenixRuntime.dispatch("luna://com.palm.applicationManager/close",
+            ${JSON.stringify({ processId: pid ? pid.processid : "" })}, r, { cancelled: () => false }))`);
+        check(!!pid && closed.returnValue === true, "the Clock's process is closed (" + JSON.stringify(closed) + ")");
         const gone = await until(async () => (await appPages(/com\.palm\.app\.clock\//)).length === 0, 10000);
         check(!!gone, "the Clock is closed: no page of it runs");
         const stillThere = await until(() => sys.evaluate(`JSON.stringify(__phoenixRuntime.activities.list().filter((a) => a.name === ${JSON.stringify(KEY)}).map((a) => a.state))`), 5000);
@@ -162,7 +168,8 @@ async function main() {
         // and its alarm's popup alert opens, once.
         const launched = await until(async () => (await appPages(/com\.palm\.app\.clock\/index\.html/))[0], due - Date.now() + 10000, 50);
         const late = Date.now() - due;
-        check(!!launched && late < 900, `at its time, the Clock is started (${late} ms after it)`);
+        // Not before its time: a page found earlier is one that never closed.
+        check(!!launched && late >= 0 && late < 900, `at its time, the Clock is started (${late} ms after it)`);
         const alert = await until(async () => (await appPages(/com\.palm\.app\.clock\/dashAlarm\.html/))[0], 15000, 100);
         check(!!alert, `... and rings: its alarm alert opens (${Date.now() - due} ms after its time)`);
         // Once: 3 s on, no second Clock page or alert has come.
