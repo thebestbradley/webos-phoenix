@@ -625,8 +625,8 @@ Item {
         // (ClockWindow.cpp:133-145), the locale's clock in European digits:
         // the clock is pictures of 0-9 and the colon, which stands for the
         // locale's separator too ("21.41").
-        readonly property string text: LocaleFormat.latinDigits(
-            LocaleFormat.clock(lock.shownTime, lock.formatLocale, !!(lock.system && lock.system.twentyFourHour)))
+        readonly property string text: LocaleFormat.lockClock(
+            lock.shownTime, lock.formatLocale, !!(lock.system && lock.system.twentyFourHour))
 
         Repeater {
             model: clock.text.length

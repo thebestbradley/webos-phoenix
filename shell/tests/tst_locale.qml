@@ -11,6 +11,7 @@ import QtTest
 import Phoenix.Shell
 import Phoenix.Sim
 import "../qml/Phoenix/Shell/LocaleFormat.js" as LF
+import "qt-locales.js" as QtLocales
 
 Item {
     id: root
@@ -267,6 +268,66 @@ Item {
             compare(findChild(clock, "lockClockChar4"), null);
             status.localeInfo = info("en-US", "ca-ES");
             compare(clock.text, "9:41");
+        }
+
+        // Myanmar's digits (U+1040) on the lock screen; the words some
+        // locales write around the time stay in the status bar.
+        function test_lockClockScripts() {
+            shell.lock();
+            var clock = findChild(shell, "lockClock");
+            var bar = findChild(shell, "statusBar");
+            status.twentyFourHour = true;
+            status.localeInfo = info("my-MM");
+            compare(clock.text, "21:41");
+            status.localeInfo = info("fr-CA");
+            compare(clock.text, "21:41");
+            status.localeInfo = info("nds");
+            compare(clock.text, "21.41");
+            shell.unlock();
+            compare(bar.clockText, "Kl. 21.41");
+            status.localeInfo = info("fr-CA");
+            compare(bar.clockText, "21 h 41");
+        }
+
+        // Every locale Qt knows (qt-locales.js, tools/qt-locales.sh), in
+        // 12 h and 24 h: the status bar's clock without the day period, the
+        // lock screen's only digits and one separator (each picture a digit
+        // or the colon), the dates there.
+        function test_everyLocale_data() {
+            return QtLocales.NAMES.map(function(n) { return { tag: n, locale: n }; });
+        }
+        function test_everyLocale(data) {
+            var n = data.locale, l = LF.locale(n);
+            verify(l.name !== "C", "Qt knows " + n);
+            compare(LF.latinDigits(l.zeroDigit), "0", "the locale's digits map to 0-9");
+            status.localeInfo = info(n);
+            var bar = findChild(shell, "statusBar");
+            var clock = findChild(shell, "lockClock");
+            [false, true].forEach(function(h24) {
+                var what = (h24 ? "24 h" : "12 h") + ": ";
+                status.twentyFourHour = h24;
+                var f = LF.clockFormat(n, h24);
+                if (h24) {
+                    compare(LF.withoutDayPeriod(f), f, what + "no day period in " + f);
+                } else {
+                    compare(f.slice(-3), " Ap", what + f);
+                    var rest = f.slice(0, -3);
+                    compare(LF.withoutDayPeriod(rest), rest, what + "one day period in " + f);
+                }
+                shell.unlock();
+                var text = bar.clockText;
+                [l.amText, l.pmText].forEach(function(m) {
+                    verify(!m || text.indexOf(m) < 0, what + "\"" + text + "\" without \"" + m + "\"");
+                });
+                compare(LF.latinDigits(text).replace(/[^0-9]/g, ""), h24 ? "2141" : "941", what + text);
+                shell.lock();
+                verify(/^[0-9]{1,2}[:.][0-9]{2}$/.test(clock.text), what + "the lock clock \"" + clock.text + "\"");
+                compare(clock.text.replace(/[^0-9]/g, ""), h24 ? "2141" : "941", what + clock.text);
+                verify(bar.clockText.length > 0, what + "the short date");
+                verify(findChild(shell, "lockDate").text.length > 0, what + "the lock date");
+            });
+            findChild(shell, "systemMenuDate").refresh();
+            verify(findChild(shell, "systemMenuDate").label.length > 0, "the long date");
         }
 
         function test_liveSwitching() {
