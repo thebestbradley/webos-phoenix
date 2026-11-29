@@ -4201,7 +4201,8 @@
             "/usr/palm/public/accounts/com.palm.imap/com.palm.imap.json",
             "/usr/palm/public/accounts/com.palm.pop/com.palm.pop.json",
             "/usr/palm/public/accounts/com.webosphoenix.dav/com.webosphoenix.dav.json",
-            "/usr/palm/public/accounts/com.webosphoenix.webcal/com.webosphoenix.webcal.json"
+            "/usr/palm/public/accounts/com.webosphoenix.webcal/com.webosphoenix.webcal.json",
+            "/usr/palm/public/accounts/com.webosphoenix.icloud/com.webosphoenix.icloud.json"
         ];
         // (The simulated Jabber template that was here is the Jabber connector's now: apps/connectors/xmpp.)
         var PACKAGED = "accountTemplateFiles";   // store: {appId: [paths in the app]}
@@ -6947,6 +6948,11 @@
                 rotationLocked: !!p.rotationLock,
                 rotationLockOrientation: ROTATION_LOCK_ORIENTATIONS.indexOf(p.rotationLock) >= 0 ? p.rotationLock : "",
                 timeFormat: p.timeFormat === "HH24" ? "HH24" : "HH12",
+                // The device's language and region for the shell's strings,
+                // dates and times (LocaleFormat.js, ShellTranslator), as
+                // LunaSysMgr subscribed to localeInfo (luna-sysmgr-common
+                // LocalePreferences.cpp:404-407).
+                localeInfo: (s.settings[""] && s.settings[""].localeInfo) || null,
                 muted: !!s.audio.muted,
                 // What the shell's system sounds follow (SystemSounds.qml):
                 // volumes (master, then pringtones / palerts / pfeedback),
@@ -7513,6 +7519,18 @@
 
         register(["com.webos.settingsservice"], {
             "/getSystemSettings": function (p, reply, ctx) {
+                // Keys asked for, none of them set: OSE's settingsservice
+                // answers {returnValue: false, errorKey: [the keys]} and
+                // subscribes nothing (PrefsDb8Get::sendResultReply: a
+                // subscription only for the keys it found), so a page that
+                // waits for a later set never hears it, as on a device's
+                // first boot (#91: picture.backlight; shell/qml/Phoenix/Lsm/
+                // LsmStatus.js backlightUnset; docs/SIM-PARITY.md).
+                if (Array.isArray(p.keys) && p.keys.length && !Object.keys(settingsFor(load(), p.category, p.keys)).length) {
+                    var missing = { returnValue: false, errorKey: p.keys.slice(), method: "getSystemSettings" };
+                    if (p.category) missing.category = p.category;
+                    return reply(missing);
+                }
                 watch(p, reply, ctx, function () {
                     var r = ok({ method: "getSystemSettings", settings: settingsFor(load(), p.category, p.keys) });
                     if (p.category) r.category = p.category;
@@ -7545,7 +7563,18 @@
         }
 
         register(["com.webos.service.audio"], {
-            "/master/getVolume": function (p, reply, ctx) { watch(p, reply, ctx, volumeStatus); },
+            // Asked with no soundOutput: the active output's. audiod-pro
+            // refuses a soundOutput here (OSEMasterVolumeManager::getVolume,
+            // OSEMasterVolumeManager.cpp:1045-1057, isValidSoundDevice: error
+            // 204), though master/setVolume takes "alsa"; the device's shell
+            // read no volume until it stopped passing one (#91,
+            // shell/qml/Phoenix/Lsm/LsmStatus.js masterVolumeQuery;
+            // docs/SIM-PARITY.md).
+            "/master/getVolume": function (p, reply, ctx) {
+                if (p.soundOutput !== undefined)
+                    return reply(fail(204, "Volume control is not supported"));
+                watch(p, reply, ctx, volumeStatus);
+            },
             "/master/setVolume": function (p, reply) {
                 var s = load();
                 s.audio.volume = Math.max(0, Math.min(100, p.volume | 0));
@@ -8162,9 +8191,18 @@
 
         // ---- Developer Mode (com.webos.service.devmode, OSE's API) ------------------
         //
-        //   getDevMode {}                 -> {status: "enabled" | "disabled"}
-        //   setDevMode {status}           OSE restarts the device for it; the
+        //   getDevMode {subscribe}        -> {status: "enabled" | "disabled", enabled}
+        //   setDevMode {status} | {enabled} -> {status, enabled, restarting}:
+        //                                 OSE restarts the device for it; the
         //                                 simulator applies it at once
+        //
+        // As the device's provider answers (services/devmode/devmode.js
+        // answer() and setDevMode; docs/SIM-PARITY.md): both forms in every
+        // answer, Phoenix's {status} and OSE's {enabled}, which callers read;
+        // either form taken; a set to what it is already changes nothing,
+        // tells no watcher and says {restarting: false}. A change says
+        // {restarting: true}, as the device's does; the simulator does not
+        // restart for it (docs/SIM-PARITY.md, follow-ups).
         //
         // Settings > Developer Mode asks for the device passcode first
         // (matchDevicePasscode); with Developer Mode on, the Marketplace
@@ -8172,20 +8210,25 @@
         // Terminal's sudo and SSH become possible (docs/TERMINAL.md T4).
         // Wiping the device (erase) turns it off.
         function devMode() { return store.get("devMode", false) ? "enabled" : "disabled"; }
+        function devModeAnswer(r) { r.status = devMode(); r.enabled = r.status === "enabled"; return ok(r); }
         var devModeWatchers = [];
         register(["com.webos.service.devmode"], {
             "/getDevMode": function (p, reply, ctx) {
-                reply(ok({ status: devMode(), subscribed: !!p.subscribe }));
+                reply(devModeAnswer({ subscribed: !!p.subscribe }));
                 if (p.subscribe) devModeWatchers.push({ reply: reply, ctx: ctx });
             },
             "/setDevMode": function (p, reply) {
-                if (p.status !== "enabled" && p.status !== "disabled")
-                    return reply(fail(-1, "status: \"enabled\" or \"disabled\""));
-                store.set("devMode", p.status === "enabled");
+                var want;
+                if (p.status === "enabled" || p.status === "disabled") want = p.status === "enabled";
+                else if (typeof p.enabled === "boolean") want = p.enabled;
+                else return reply(fail("BAD_PARAMS", "status: \"enabled\" or \"disabled\""));
+                if (want === (devMode() === "enabled"))
+                    return reply(devModeAnswer({ restarting: false }));
+                store.set("devMode", want);
                 if (runtime.novaDevModeChanged) runtime.novaDevModeChanged();
-                reply(ok({ status: devMode() }));
+                reply(devModeAnswer({ restarting: true }));
                 devModeWatchers = devModeWatchers.filter(function (w) { return !w.ctx.cancelled(); });
-                devModeWatchers.forEach(function (w) { w.reply(ok({ status: devMode() })); });
+                devModeWatchers.forEach(function (w) { w.reply(devModeAnswer({ subscribed: true })); });
                 // The developer apps come and go (launchPointChanges, and
                 // the shell's launcher: systemStatus devMode).
                 if (runtime.developerGateChanged) runtime.developerGateChanged();
@@ -13949,11 +13992,16 @@
                         del: function (id) { var all = store.get(KEYS, {}); delete all[id]; store.set(KEYS, all); return Promise.resolve(); },
                         wipe: function () { store.set(KEYS, {}); return Promise.resolve(); }
                     },
+                    // A relay sign-in goes the Sign In card's way (a loopback
+                    // redirect) even when the sheet is the default: the relay
+                    // takes only http://127.0.0.1[:port]/oauth/callback
+                    // (docs/SYNERGY-CONNECTORS.md; Codex on #122).
                     redirect: function (requested, opts) {
-                        return useCard() ? fakeLoopback(requested, opts) : Promise.resolve({ redirectUri: requested });
+                        return useCard() || (opts && opts.relay) ? fakeLoopback(requested, opts) : Promise.resolve({ redirectUri: requested });
                     },
                     sheet: function (url, redirectUri, pending) {
-                        return useCard() ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
+                        return useCard() || loadModule("loopback.js").isLoopback(redirectUri)
+                            ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
                     },
                     // The card's page is another page: what it asks is in the store.
                     card: {
@@ -13969,6 +14017,9 @@
                         randomBytes: function (n) { return global.crypto.getRandomValues(new Uint8Array(n)); },
                         sha256: function (bytes) { return subtle.digest("SHA-256", bytes).then(function (d) { return new Uint8Array(d); }); }
                     },
+                    // Phoenix's token relay, as on a device (services/oauth/service.js):
+                    // the account service adds the account's token.
+                    relay: function (params) { return nodeServiceLuna(SERVICE).call("luna://org.webosphoenix.service.account/tokenRelay", params); },
                     // A connector's sign-in page (its template's customUI app)
                     // signs in for the template's service.
                     mayActFor: function (caller, owner) {
@@ -13986,6 +14037,8 @@
                 // The addresses follow the way chosen (redirectUri {}).
                 Object.defineProperty(env, "redirectUri", { get: function () { return useCard() ? LOOPBACK : sheetRedirectUri(); } });
                 Object.defineProperty(env, "fixedRedirectUri", { get: function () { return useCard() ? FIXED_LOOPBACK : sheetRedirectUri(); } });
+                env.relayRedirectUri = LOOPBACK;
+                env.relayFixedRedirectUri = FIXED_LOOPBACK;
                 methods = loadModule("oauthservice.js").createOAuthService(env);
             }
             return methods;
@@ -14763,6 +14816,15 @@
                 methods = davservice.createDavService({
                     luna: luna,
                     request: request,
+                    // The account presets' hosts (iCloud's; apps/dav/service/lib/presets.js),
+                    // if the image's /etc/palm/dav/presets.json names others: the
+                    // simulator's store "systemConfig:dav/presets.json" first (the
+                    // tests' stand-ins), as the connectors' settings.
+                    presetHosts: function () {
+                        var kept = store.get("systemConfig:dav/presets.json", null);
+                        if (kept) return kept;
+                        try { return JSON.parse(PalmSystem.getResource("/etc/palm/dav/presets.json") || "null"); } catch (e) { return null; }
+                    },
                     log: function (m) { console.info("[dav] " + m); }
                 });
             }
