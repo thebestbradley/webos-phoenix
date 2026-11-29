@@ -108,6 +108,8 @@
 11 node tools/test-docs.cjs --tablet --out app-tests/docs-tablet
 43 node tools/test-dav-sync.cjs --out app-tests/dav-phone
 44 node tools/test-dav-sync.cjs --tablet --out app-tests/dav-tablet
+40 node tools/test-icloud-sync.cjs --out app-tests/icloud-phone
+40 node tools/test-icloud-sync.cjs --tablet --out app-tests/icloud-tablet
 28 node tools/test-accounts.cjs --out app-tests/accounts
 22 node tools/test-connectors.cjs --out app-tests/connectors-phone
 22 node tools/test-connectors.cjs --tablet --out app-tests/connectors-tablet
@@ -118,6 +120,7 @@
 2 node tools/test-signin-card.cjs --out app-tests/signin-card
 4 node tools/test-runtime-csp.cjs
 5 node tools/test-runtime-unload.cjs
+4 node tools/test-sim-parity.cjs
 26 node tools/test-xmpp.cjs --out app-tests/xmpp-phone
 24 node tools/test-matrix.cjs --out app-tests/matrix-phone
 26 node tools/test-deltachat.cjs --out app-tests/deltachat-phone

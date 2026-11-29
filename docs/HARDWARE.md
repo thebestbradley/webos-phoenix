@@ -11,6 +11,19 @@ says so.
 
 ## First targets
 
+**The Clicks Communicator is first** (the owner, 29 November 2026: "this is
+the golden device for webOS"): a keyboard phone with a notification light, due
+from late January 2027, on a MediaTek Dimensity 8300 through Halium. Its plan
+is [CLICKS-COMMUNICATOR.md](CLICKS-COMMUNICATOR.md). The Minimal Phone 2 (the same
+SoC, QWERTY, shipping 1-8 February 2027) is a target with it (the owner, 29 November
+2026). A tablet goes on in
+parallel. The PineTab2 is out of production until mid-2027, so the main
+tablet is now the Lenovo Xiaoxin Pad Pro 12.7 (TB375FC; the owner, 29
+November 2026), which shares the Communicator's SoC; the PineTab2 stays an
+active target. The targets below finish what is in flight
+(the PinePhone Pro image, the arm64 VM, the PineTab2 boot), then keep only
+their CI parsing until the Communicator is up.
+
 The owner's choice (11 October 2026): the emulator and the Raspberry Pi 4,
 which OSE supports itself, then a flagship phone, a tablet, and the PINE64
 devices because people already have them. Each has a machine in
@@ -1136,10 +1149,10 @@ a must.
 | Device | SoC, RAM | Bootloader | Status | For Phoenix |
 | --- | --- | --- | --- | --- |
 | **Zinwa Q25** (BlackBerry Classic restomod) | Helio G99, 12 GB | **Unlocked** from the factory | Shipping since late 2025 (~$400, or a ~$300 kit for your own Classic); Ubuntu Touch offered | **First keyboard target.** LuneOS already has a machine config (`q25`) |
-| **Minimal Phone 2** (QWERTY, 3.92" 1080x1240 AMOLED, 90 Hz) | Dimensity 8300, 8 GB (12 GB founders edition) | Unlockable (per the Kickstarter FAQ) | Due December 2026 | Good candidate. The first Minimal Phone (E Ink, MediaTek) has a LuneOS config (`mp01`); E Ink would need a low-refresh mode |
+| **Minimal Phone 2** (QWERTY, 3.92" 1080x1240 AMOLED, 90 Hz) | Dimensity 8300, 8 GB (12 GB founders edition) | Unlockable (per the Kickstarter FAQ) | Due December 2026 | **A first target with the Communicator** (the owner, 29 Nov 2026: the same SoC and a keyboard; [CLICKS-COMMUNICATOR.md](CLICKS-COMMUNICATOR.md)). The first Minimal Phone (E Ink, MediaTek) has a LuneOS config (`mp01`); E Ink would need a low-refresh mode |
 | **BlackBerry KEY2** | Snapdragon 660, 6 GB | *Check per unit* | Used market only | LuneOS config (`athena`) |
 | **Unihertz Titan 2 / Titan 2 Elite** | Dimensity 7300 / 7400 / 8400, 12 GB | *Not confirmed*; ask Unihertz | Titan 2 shipped October 2025; Elite June and October 2026 | Candidate once unlocking is confirmed |
-| **Clicks Communicator** | Dimensity 8300, 12 GB, Android 17 | *Not announced*; users have asked | Due Q4 2026 | Candidate only if Clicks allows unlocking; worth asking them directly |
+| **Clicks Communicator** | Dimensity 8300, 12 GB, Android 17 | Unlockable on request (the owner, 29 Nov 2026; Clicks' own process not published yet) | Deliveries from late January 2027 | **The first target** ([CLICKS-COMMUNICATOR.md](CLICKS-COMMUNICATOR.md)) |
 | F(x)tec Pro1-X (slider) | Snapdragon 662 | Unlocked, built for LineageOS and Ubuntu Touch | Shipped late and in small numbers; availability unclear | Community level at best |
 | Planet Computers Astro Slide | Dimensity 800 | Multi-boot by design | Few units ever shipped | Not a target |
 
@@ -1952,7 +1965,7 @@ the current Chrome, so sites that check the version keep working.
 
 | Job | Machines | When |
 | --- | --- | --- |
-| Parse and resolve (`bitbake -p`, `bitbake -n`): **exists**, `.github/workflows/parse.yml` | `qemux86-64`, `raspberrypi4-64`, and the first targets' `fairphone-fp6`, `ayn-odin2portal`, `pinephonepro`, `pinetab2` (11 October 2026), `phoenix-vm-arm64`; every Reference and Supported machine as it is added | Every PR |
+| Parse and resolve (`bitbake -p`, `bitbake -n`): **exists**, `.github/workflows/parse.yml` | `qemux86-64`, `raspberrypi4-64`, and the first targets' `fairphone-fp6`, `ayn-odin2portal`, `pinephonepro`, `pinetab2` (11 October 2026), `phoenix-vm-arm64`; every Reference and Supported machine as it is added | Every PR that changes the layer or its setup (`meta-phoenix/**`, the setup and parse scripts), and main |
 | Full image build (shared sstate) | `qemux86-64`, `raspberrypi4-64` | Every merge to main |
 | Boot test in QEMU (reach the card view, run app smoke tests) | `qemux86-64` | Every merge |
 | Full image build | The first targets' machines | Nightly |
