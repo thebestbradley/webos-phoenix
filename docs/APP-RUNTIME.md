@@ -1585,11 +1585,19 @@ Once holds for the profile's life, as before, while Trust Always holds only
 as long as the store trusts the certificate for that host. The runtime
 tells the shell the sites the store trusts after each change
 (`certificateSites`), and a visit to a site it no longer trusts is held
-before it loads and asked about again (`WebAppWindow._certificateGate`). The padlock (`AddressInput.js:84` showed it for any
+before it loads and asked about again (`WebAppWindow._certificateGate`). All of it is by host name, without the port, as
+Chromium keeps its exception (`request_url().host()`, `ssl_manager.cc`):
+a certificate let through on one port of a host is let through on its
+others, which therefore show no padlock either, and the store's sites and
+a revocation cover every port. Private Browsing on or off starts the page
+view again in the other profile with what it carries
+(`PageViews.carried`: its place, the app's redirects and script, Block
+Popups). The padlock (`AddressInput.js:84` showed it for any
 https address) shows only over a page the view says is secure: loaded,
 https, its certificate not one let through (compat `phoenix-browser.js`,
 `runtime.webViewSecure`). Tests: `tools/test-browser-sim.cjs`
-(certificate, revoked, new-card certificate), `shell/tests/tst_pageviews.qml`,
+(certificate, revoked, ports, new-card certificate, private),
+`shell/tests/tst_pageviews.qml`,
 `apps/settings/src/pages/Certificates.test.tsx`.
 
 **Downloads.** A file the page view does not show (a PDF, a link with

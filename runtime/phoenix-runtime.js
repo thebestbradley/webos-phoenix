@@ -12330,14 +12330,23 @@
             siteCerts[file] = der;
             return file;
         }
+        // A site is a host name, without the port: Chromium lets a
+        // certificate through for a host on every port of it (it keeps
+        // the exception by request_url().host(), ssl_manager.cc), so the
+        // store trusts it by host name too. A site kept with a port
+        // before is that host's.
+        function siteName(host) {
+            var m = /^(\[[^\]]*\]|[^:]*)/.exec(String(host || "").toLowerCase());
+            return m ? m[1] : "";
+        }
         function siteTrusted(host, sha256) {
-            host = String(host || "").toLowerCase();
-            return all().some(function (c) {
-                return !c.system && c.trusted && c.sites.indexOf(host) >= 0 && sha(c.der, false) === String(sha256).toUpperCase();
+            host = siteName(host);
+            return !!host && all().some(function (c) {
+                return !c.system && c.trusted && c.sites.map(siteName).indexOf(host) >= 0 && sha(c.der, false) === String(sha256).toUpperCase();
             });
         }
         function trustSite(host, pem) {
-            host = String(host || "").toLowerCase();
+            host = siteName(host);
             var der = pemDer(pem);
             if (!host || !der) return false;
             try { parse(der); } catch (e) { return false; }
@@ -12370,7 +12379,7 @@
             all(st).forEach(function (c) {
                 if (c.system || !c.trusted || !c.sites.length) return;
                 var fp = sha(c.der, false);
-                c.sites.forEach(function (h) { sites.push({ host: h, sha256: fp }); });
+                c.sites.forEach(function (h) { sites.push({ host: siteName(h), sha256: fp }); });
             });
             host.postToHost("certificateSites", { sites: sites });
         }

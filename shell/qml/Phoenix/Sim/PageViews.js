@@ -64,23 +64,39 @@ function hostOf(url) {
     return m ? m[1].toLowerCase() : "";
 }
 
-// Hosts let through, per profile (the private one apart).
+// The host name of an address or a "host[:port]", lower case, without the
+// port (an IPv6 address keeps its brackets); "" when there is none. What
+// Chromium keys a certificate exception by: request_url().host()
+// (content/browser/ssl/ssl_manager.cc), so a certificate let through on one
+// port of a host is let through on every port of it, and the bookkeeping
+// here (allow, except, secure, the store's sites) is by host name too.
+function hostnameOf(urlOrHost) {
+    var h = String(urlOrHost || "");
+    // An address has a scheme ("https:", "about:"); "host:8443" a port.
+    h = /^[a-z][a-z0-9+.-]*:(?!\d)/i.test(h) ? hostOf(h) : h.toLowerCase();
+    var m = /^(\[[^\]]*\]|[^:]*)/.exec(h);
+    return m ? m[1] : "";
+}
+
+// Host names let through, per profile (the private one apart).
 var _allowed = { normal: {}, "private": {} };
 
 function allow(privateMode, host) {
+    host = hostnameOf(host);
     if (host)
         _allowed[privateMode ? "private" : "normal"][host] = true;
 }
 
 function allowed(privateMode, host) {
+    host = hostnameOf(host);
     return !!host && _allowed[privateMode ? "private" : "normal"][host] === true;
 }
 
-// The certificates Chromium was told to accept, per profile and host
-// ({sha256, code, pem, kind}). Chromium keeps such an exception for the
-// profile's life (Qt WebEngine's SSLHostStateDelegateQt, which no Qt API
-// clears: clearHttpCache does not), and asks no more about that
-// certificate there. So Phoenix decides, not the exception: kind is
+// The certificates Chromium was told to accept, per profile, host name and
+// certificate ({sha256, code, pem, kind}). Chromium keeps such an exception
+// for the profile's life (Qt WebEngine's SSLHostStateDelegateQt, which no
+// Qt API clears: clearHttpCache does not), and asks no more about that
+// certificate on that host. So Phoenix decides, not the exception: kind is
 //   "once"     Trust Once: for the profile's life, as BrowserServer's
 //   "always"   Trust Always (or the store's Trust Always let it through):
 //              while the certificate store trusts it for the host
@@ -89,13 +105,33 @@ function allowed(privateMode, host) {
 //              (WebAppWindow._certificateGate), as a new error would.
 var _exceptions = { normal: {}, "private": {} };
 
+function _fp(sha256) { return String(sha256 || "").toUpperCase(); }
+
 function except(privateMode, host, cert, kind) {
-    if (host && cert)
-        _exceptions[privateMode ? "private" : "normal"][host] = { sha256: String(cert.sha256), code: cert.code, pem: cert.pem, kind: kind };
+    host = hostnameOf(host);
+    if (!host || !cert)
+        return;
+    var list = _exceptions[privateMode ? "private" : "normal"];
+    list[host] = list[host] || {};
+    list[host][_fp(cert.sha256)] = { sha256: _fp(cert.sha256), code: cert.code, pem: cert.pem, kind: kind };
 }
 
-function exception(privateMode, host) {
-    return (host && _exceptions[privateMode ? "private" : "normal"][host]) || null;
+function exception(privateMode, host, sha256) {
+    var certs = _exceptions[privateMode ? "private" : "normal"][hostnameOf(host)];
+    return (certs && certs[_fp(sha256)]) || null;
+}
+
+// A certificate of host's that Chromium lets through and Phoenix no longer
+// does, or null. The gate cannot see which certificate a visit will meet
+// before it connects; one the store revoked is enough to ask (a host name
+// serves one certificate on all its ports, as a rule).
+function revoked(privateMode, host) {
+    var certs = _exceptions[privateMode ? "private" : "normal"][hostnameOf(host)] || {};
+    for (var fp in certs) {
+        if (certs[fp].kind === "revoked")
+            return certs[fp];
+    }
+    return null;
 }
 
 // The sites the certificate store trusts now ([{host, sha256}], the
@@ -103,15 +139,17 @@ function exception(privateMode, host) {
 // it no longer has are revoked, and those it has again are not.
 function sitesChanged(sites) {
     var trusted = {};
-    (sites || []).forEach(function (s) { trusted[String(s.host).toLowerCase() + " " + String(s.sha256).toUpperCase()] = true; });
+    (sites || []).forEach(function (s) { trusted[hostnameOf(s.host) + " " + _fp(s.sha256)] = true; });
     ["normal", "private"].forEach(function (mode) {
         var list = _exceptions[mode];
         for (var host in list) {
-            var e = list[host], has = trusted[host + " " + e.sha256.toUpperCase()] === true;
-            if (e.kind === "always" && !has)
-                e.kind = "revoked";
-            else if (e.kind === "revoked" && has)
-                e.kind = "always";
+            for (var fp in list[host]) {
+                var e = list[host][fp], has = trusted[host + " " + fp] === true;
+                if (e.kind === "always" && !has)
+                    e.kind = "revoked";
+                else if (e.kind === "revoked" && has)
+                    e.kind = "always";
+            }
         }
     });
 }
@@ -123,9 +161,23 @@ function forget(privateMode) {
     _allowed[mode] = {};
 }
 
-// A page is secure: https, and its host's certificate was not let through.
+// A page is secure: https, and no certificate was let through for its host
+// name (on any port: Chromium's exception covers them all).
 function secure(url, privateMode) {
-    return /^https:/i.test(String(url)) && !allowed(privateMode, hostOf(url));
+    return /^https:/i.test(String(url)) && !allowed(privateMode, hostnameOf(url));
+}
+
+// What a page view carries when it starts again in another profile
+// (Private Browsing on or off: WebAppWindow _webView "private"): where it
+// is and whether it is shown, the app's redirects and script, and Block
+// Popups. The rest is the profile's (cookies, cache, the user agent) or
+// the window's (zoom).
+var CARRIED = ["x", "y", "width", "height", "visible", "redirects", "bridge", "blockPopups"];
+
+function carried(view) {
+    var o = {};
+    CARRIED.forEach(function (k) { o[k] = view[k]; });
+    return o;
 }
 
 // Qt WebEngine's certificate error type (WebEngineCertificateError.type)

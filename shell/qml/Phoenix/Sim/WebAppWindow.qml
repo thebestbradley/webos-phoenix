@@ -466,7 +466,9 @@ Item {
     // dialog shows, until the card takes the view (_webView "create"),
     // whose browser asks.
     function _certificateError(v, error) {
-        const host = PageViews.hostOf(error.url);
+        // By host name, without the port: Chromium keeps the exception
+        // by it (PageViews.hostnameOf), and so does the store (its sites).
+        const host = PageViews.hostnameOf(error.url);
         if (!error.overridable || !error.isMainFrame || !host || !_hasSimBrowser) {
             error.rejectCertificate();
             return;
@@ -539,9 +541,9 @@ Item {
     // frame is refused, as _certificateError refuses a frame's error.
     // Trust Once or Trust Always loads it (_letThrough).
     function _certificateGate(v, url, mainFrame) {
-        const host = PageViews.hostOf(url);
-        const e = /^https:/i.test(String(url)) ? PageViews.exception(v.privateMode, host) : null;
-        if (!e || e.kind !== "revoked")
+        const host = PageViews.hostnameOf(url);
+        const e = /^https:/i.test(String(url)) ? PageViews.revoked(v.privateMode, host) : null;
+        if (!e)
             return false;
         if (!mainFrame)
             return true;
@@ -668,8 +670,9 @@ Item {
         case "private":
             if (!!p.on === v.privateMode)
                 break;
-            _webViews[p.id] = _makeView(p.id, p.on, { x: v.x, y: v.y, width: v.width, height: v.height, visible: v.visible,
-                                                      redirects: v.redirects, bridge: v.bridge });
+            // What the view carries across (PageViews.carried: its place,
+            // the app's redirects and script, Block Popups).
+            _webViews[p.id] = _makeView(p.id, p.on, PageViews.carried(v));
             if (p.url)
                 _webViews[p.id].url = p.url;
             v.destroy();

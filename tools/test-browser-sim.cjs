@@ -32,6 +32,10 @@
 //   revoked   a certificate let through with Trust Always, then deleted or
 //             distrusted in Settings, is asked about again in the same
 //             profile (Chromium keeps its exception for the profile's life).
+//   ports     a certificate let through on one port of a host is let
+//             through on its others (Chromium keeps it by host name): no
+//             padlock there either, and deleting it asks there again.
+//   private   Private Browsing keeps the card's Block Popups.
 //   orphan    a page opened in a new card keeps working once the card that
 //             opened it is closed (the view is not the opener's).
 //   new-card certificate  a link to a site with a self-signed certificate
@@ -109,18 +113,24 @@ function child(q) {
     return "<!doctype html><title>Child " + q + "</title><script>document.title = 'Child " + q + " ' + (window.opener ? 'with opener' : 'no opener');</script>";
 }
 
-// An https site with a certificate of its own (self-signed, for
-// 127.0.0.1), made with openssl for this run.
-function tlsSite(dir, name) {
+// An https site with a certificate of its own (self-signed, for its
+// address), made with openssl for this run. Each site has an address of
+// its own on the loopback network (127.0.0.N): Chromium keeps the
+// certificate the user let through by host name, whatever the port.
+// twin: another port of the same address with the same certificate.
+function tlsSite(dir, name, ip, twin) {
     const key = path.join(dir, name + ".key"), crt = path.join(dir, name + ".crt");
-    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-days", "2",
-                             "-subj", "/CN=Phoenix Test " + name, "-addext", "subjectAltName=IP:127.0.0.1"], { stdio: "ignore" });
+    if (!twin)
+        execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt, "-days", "2",
+                                 "-subj", "/CN=Phoenix Test " + name, "-addext", "subjectAltName=IP:" + ip], { stdio: "ignore" });
+    const title = "Secure " + name + (twin ? " twin" : "");
     const server = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(crt) }, (req, res) => {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-        res.end("<!doctype html><title>Secure " + name + "</title><h1>" + name + "</h1>");
+        res.end("<!doctype html><title>" + title + "</title><h1>" + title + "</h1>");
     });
-    return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
+    return new Promise((resolve) => server.listen(0, ip, () => resolve(server)));
 }
+const urlOf = (server) => "https://" + server.address().address + ":" + server.address().port + "/";
 
 // ---- The DevTools protocol, by hand (Node's WebSocket) ----------------------------
 
@@ -188,10 +198,11 @@ async function main() {
     const base = "http://127.0.0.1:" + server.address().port;
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "phoenix-browser-sim-"));
     const certDir = fs.mkdtempSync(path.join(os.tmpdir(), "phoenix-browser-certs-"));
-    const once = await tlsSite(certDir, "once"), always = await tlsSite(certDir, "always");
-    const popup = await tlsSite(certDir, "popup"), refuse = await tlsSite(certDir, "refuse");
-    const onceUrl = "https://127.0.0.1:" + once.address().port + "/", alwaysUrl = "https://127.0.0.1:" + always.address().port + "/";
-    const popupUrl = "https://127.0.0.1:" + popup.address().port + "/", refuseUrl = "https://127.0.0.1:" + refuse.address().port + "/";
+    const once = await tlsSite(certDir, "once", "127.0.0.2"), always = await tlsSite(certDir, "always", "127.0.0.3");
+    const popup = await tlsSite(certDir, "popup", "127.0.0.4"), refuse = await tlsSite(certDir, "refuse", "127.0.0.5");
+    const ports = await tlsSite(certDir, "ports", "127.0.0.6"), portsTwin = await tlsSite(certDir, "ports", "127.0.0.6", true);
+    const onceUrl = urlOf(once), alwaysUrl = urlOf(always), popupUrl = urlOf(popup), refuseUrl = urlOf(refuse);
+    const portsUrl = urlOf(ports), portsTwinUrl = urlOf(portsTwin);
     let sim = null, simLog = "";
     // The simulator (again with the same HOME: the device after a restart),
     // the browser opened at target.
@@ -284,7 +295,7 @@ async function main() {
         await app.evaluate(go(onceUrl));
         let ssl = await until(() => app.evaluate(SSL), 20000);
         await sleep(1500);
-        check(!!ssl && /questionable signatures/.test(ssl) && /127\.0\.0\.1/.test(ssl), `certificate: the browser's SSL dialog asks (${ssl})`);
+        check(!!ssl && /questionable signatures/.test(ssl) && /127\.0\.0\.2/.test(ssl), `certificate: the browser's SSL dialog asks (${ssl})`);
         ssl = await app.evaluate(SSL);
         check(!!ssl && JSON.parse(ssl).view === true, "certificate: View Certificate has the site's certificate");
         check(await app.evaluate(DIALOG) === "", "certificate: no \"Unable to Load Page\"");
@@ -293,7 +304,7 @@ async function main() {
         await app.evaluate(sslAnswer("Don't Trust"));
         await sleep(2500);
         check(await app.evaluate(SSL) === "" && await app.evaluate(DIALOG) === "", "certificate: Don't Trust stops there, with no error over it");
-        check(await dt.count(/^https:\/\/127\.0\.0\.1:\d+\/$/) === 0, "certificate: ... and the page is not shown");
+        check(await dt.count(/^https:\/\/127\.0\.0\.2:\d+\/$/) === 0, "certificate: ... and the page is not shown");
         check(await app.evaluate(LOCK) === false, "certificate: ... and no padlock");
         await app.evaluate(go(onceUrl));
         check(!!await until(() => app.evaluate(SSL), 20000), "certificate: asked again");
@@ -308,7 +319,8 @@ async function main() {
         await app.evaluate(go(alwaysUrl));
         check(!!await until(() => app.evaluate(SSL), 20000), "certificate: another site asks");
         await app.evaluate(sslAnswer("Trust Always"));
-        const alwaysHost = alwaysUrl.replace(/^https:\/\//, "").replace(/\/$/, "");
+        // By host name, as Chromium lets it through (on every port of it).
+        const alwaysHost = always.address().address;
         check(!!await until(async () => /Secure always/.test(await (await dt.targets()).map((t) => t.title).join(" ")), 20000), "certificate: Trust Always shows the page");
         certs = await app.evaluate(`${call("luna://com.palm.certificatemanager/listcertificates")}.then((r) => JSON.stringify(r.certificates.filter((c) => c.sites && c.sites.length).map((c) => [c.commonname, c.sites])))`);
         check(certs === JSON.stringify([["Phoenix Test always", [alwaysHost]]]), `certificate: Trust Always keeps the certificate for its host (${certs})`);
@@ -382,6 +394,36 @@ async function main() {
         check(await app.evaluate(`enyo.$.browserApp.$.browser.title !== "Secure always"`), "revoked: ... and the page is not shown");
         shot("browser-revoked.png");
 
+        // ---- Ports: Chromium lets a certificate through for its host name ----
+        // Its exception is request_url().host()'s (ssl_manager.cc): Trust
+        // Always on one port lets the same certificate through on another
+        // port of the host without asking, so that page is not secure
+        // either, and revoking it covers every port.
+        await app.evaluate(go(portsUrl));
+        check(!!await until(() => app.evaluate(SSL), 20000), "ports: the first port asks");
+        await app.evaluate(sslAnswer("Trust Always"));
+        check(!!await until(() => app.evaluate(`enyo.$.browserApp.$.browser.title === "Secure ports"`), 20000), "ports: Trust Always shows the page");
+        await app.evaluate(go(portsTwinUrl));
+        check(!!await until(() => app.evaluate(`enyo.$.browserApp.$.browser.title === "Secure ports twin"`), 20000)
+              && await app.evaluate(SSL) === "", "ports: another port of the host, the same certificate: let through without asking (Chromium's exception)");
+        await sleep(1500);
+        check(await app.evaluate(LOCK) === false, "ports: ... and no padlock over it (its certificate is not trusted)");
+        shot("browser-ports.png");
+        const portsCert = await app.evaluate(`${call("luna://com.palm.certificatemanager/listcertificates")}.then((r) => {
+            const c = r.certificates.find((x) => x.commonname === "Phoenix Test ports"); return c ? JSON.stringify([c.certificateId, c.sites]) : ""; })`);
+        check(!!portsCert && JSON.stringify(JSON.parse(portsCert)[1]) === JSON.stringify([ports.address().address]),
+              `ports: the store keeps it for the host name (${portsCert})`);
+        await app.evaluate(go(base + "/"));
+        await until(() => app.evaluate(`enyo.$.browserApp.$.browser.title === "Here"`), 20000);
+        const portsRemoved = portsCert && await app.evaluate(`${call("luna://com.palm.certificatemanager/removecertificate", { certificateId: JSON.parse(portsCert)[0] })}.then((r) => !!r.returnValue)`);
+        check(portsRemoved === true, "ports: Settings' Certificate Manager deletes it");
+        await app.evaluate(go(portsTwinUrl));
+        check(!!await until(() => app.evaluate(SSL), 20000), "ports: deleted, the other port asks again too");
+        await app.evaluate(sslAnswer("Don't Trust"));
+        await sleep(2500);
+        check(await app.evaluate(`enyo.$.browserApp.$.browser.title !== "Secure ports twin"`) && await app.evaluate(SSL) === "",
+              "ports: ... and Don't Trust stops it");
+
         // The browser card whose page says so (fn, an expression), or null.
         const cardWhere = async (fn) => {
             for (let i = 0; i < await dt.count(APP); i++) {
@@ -427,7 +469,7 @@ async function main() {
             const card = await until(() => cardWhere(`!!enyo.$.browserApp && !!(${SSL})`), 30000);
             check(!!card && /questionable signatures/.test(await card.evaluate(SSL)), `new-card certificate (${answer}): the new card's browser asks (its SSL dialog)`);
             const asked = card ? JSON.parse(await card.evaluate(SSL) || "{}").message || "" : "";
-            check(asked.indexOf(url.replace(/^https:\/\//, "").replace(/\/$/, "")) >= 0, `new-card certificate (${answer}): ... about the link's site (${asked})`);
+            check(asked.indexOf(new URL(url).hostname + " ") >= 0, `new-card certificate (${answer}): ... about the link's site (${asked})`);
             check(await app.evaluate(SSL) === "" && await app.evaluate(DIALOG) === "", `new-card certificate (${answer}): the opener's browser does not`);
             lv.close();
             return card;
@@ -451,6 +493,18 @@ async function main() {
             check(await card.evaluate(SSL) === "" && await card.evaluate(DIALOG) === "", "new-card certificate: Don't Trust stops there, with no error over it");
             check(await dt.count(new RegExp("^" + refuseUrl.replace(/[.:\/]/g, "\\$&") + "$")) === 0, "new-card certificate: ... and the page is not shown");
         }
+
+        // ---- Private Browsing keeps the card's Block Popups ----
+        // The view starts again in the private profile; Block Popups off
+        // (the browser's preference) stays off, so a script's window.open
+        // without a tap opens its card there too.
+        await app.evaluate(`enyo.$.browserApp.$.browser.setBlockPopups(false), true`);
+        await app.evaluate(`enyo.$.browserApp.phoenixSetPrivate(true), true`);
+        await sleep(1500);
+        await app.evaluate(go(base + "/opener"));
+        check(!!await until(async () => (await dt.count(/\/child\?script$/)) >= 1, 20000),
+              "private: with Block Popups off, a script's window.open opens its page after Private Browsing starts");
+        await app.evaluate(`enyo.$.browserApp.phoenixSetPrivate(false), true`);
     } catch (e) {
         failures++;
         console.log("FAIL " + (e && e.stack || e));
@@ -462,6 +516,8 @@ async function main() {
         always.close();
         popup.close();
         refuse.close();
+        ports.close();
+        portsTwin.close();
         await sleep(1000);
         fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 });
         fs.rmSync(certDir, { recursive: true, force: true });
