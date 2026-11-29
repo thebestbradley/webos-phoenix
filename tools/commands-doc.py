@@ -263,7 +263,7 @@ it("The Flutter demo and the Dart services package", "Needs Flutter.", B, WP, "w
 it("The connector developer tool", "Build the kit first.", B, AP, "webos-phoenix/apps/shared/connector-kit/src/tools/cli.ts:6-20 · docs/SYNERGY-SDK.md:719",
    ["npm run build -w @phoenix/connector-kit", ("npx phoenix-connector new <app id>", "options: --capability CONTACTS, --share, --dir DIR"),
     "npx phoenix-connector validate <folder or .ipk>", ("npx phoenix-connector pack <folder>", "--out DIR"), "npx phoenix-connector publish <folder or .ipk> --local", "npx phoenix-connector test <folder>"])
-it("Pack the built apps for an image", "Then set `PHOENIX_APPS_DIST = \"/path/to/apps-dist.tar.gz\"` in local.conf.", B, WP, "webos-phoenix/tools/pack-apps-dist.sh:7-17 · tools/install-rootfs.py:28",
+it("Pack the built apps for an image", "Then set `PHOENIX_APPS_DIST = \"/path/to/apps-dist.tar.gz\"` in local.conf.", B, WP, "webos-phoenix/tools/pack-apps-dist.sh:7-19 · tools/install-rootfs.py:28",
    ["tools/pack-apps-dist.sh apps-dist.tar.gz", ("python3 tools/install-rootfs.py out/rootfs --list", "show the image's layout")])
 it("The connectors' registrations", "Their public client ids, from a file outside the checkout; never a secret (a provider that needs one: `\"relay\": true`). For an image, `PHOENIX_CONNECTOR_CLIENTS = \"/path/to/connector-clients.json\"` in local.conf.", B, WP, "webos-phoenix/tools/connector-clients.py:28-32 · meta-phoenix/recipes-phoenix/phoenix-apps/phoenix-apps_git.bb:89-104",
    [("python3 tools/connector-clients.py connector-clients.json --check", "check the file"),
