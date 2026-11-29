@@ -645,3 +645,80 @@ describe("cancelAuthenticate", () => {
         expect(await b).toEqual({ returnValue: true, approved: true });
     });
 });
+
+// Codex on #162 (1719b2b2): an approval cancelled while it still asked the
+// status or the lock mode reached the sheet all the same, and the app's
+// next one was BUSY until that stale sheet went.
+describe("an approval cancelled while setting up", () => {
+    function world() {
+        const gates: Record<string, (() => void)[]> = { info: [], lock: [] };
+        const slow: Record<string, boolean> = { info: false, lock: false };
+        const wait = (k: string, v: Any) => (slow[k] ? new Promise((res) => { gates[k].push(() => res(v)); }) : Promise.resolve(v));
+        let saved = JSON.stringify({ ...bio.emptyState(), passcodeBoot: "boot-1", lastPasscodeAt: 1 });
+        const core = bio.createBiometric({
+            state: { load: () => JSON.parse(saved), save: (o: Any) => { saved = JSON.stringify(o); } },
+            reader: { info: () => wait("info", { available: false, sensor: "", reason: "none" }), enroll: () => ({ cancel() {} }),
+                      verify: () => ({ cancel() {} }), remove: async () => {} },
+            passcode: { verify: async () => true, lockMode: () => wait("lock", "pin") },
+            now: () => 1_000, bootId: () => "boot-1", random: (() => { let n = 0; return () => "t" + ++n; })(),
+            isShell: (s: string) => s === "shell", isSystemManager: () => false, appOf: (s: string) => s,
+        });
+        return { core, slow, open: (k: string) => { slow[k] = false; gates[k].splice(0).forEach((g) => g()); } };
+    }
+    for (const step of ["info", "lock"]) {
+        it(`withdrawn during the ${step === "info" ? "status" : "lock mode"}: no sheet, the answer no, the next one not BUSY`, async () => {
+            const w = world();
+            w.slow[step] = true;
+            const first = w.core.methods.authenticate({ reason: "Copy" }, "passwords");
+            await settle();
+            expect(await w.core.methods.cancelAuthenticate({}, "passwords")).toMatchObject({ returnValue: true });
+            w.open(step);
+            expect(await first).toEqual({ returnValue: true, approved: false });
+            await settle();
+            expect((await w.core.methods["phoenix/prompts"]({}, "shell")).prompt).toBeNull();
+            const next = w.core.methods.authenticate({ reason: "Copy" }, "passwords");
+            await settle();
+            const prompt = (await w.core.methods["phoenix/prompts"]({}, "shell")).prompt;
+            expect(prompt).toMatchObject({ appId: "passwords" });
+            await w.core.methods["phoenix/answer"]({ token: prompt.token, approved: true }, "shell");
+            expect(await next).toEqual({ returnValue: true, approved: true });
+        });
+    }
+    it("a second request of the same app while the first sets up is BUSY", async () => {
+        const w = world();
+        w.slow.info = true;
+        const first = w.core.methods.authenticate({ reason: "Copy" }, "passwords");
+        expect(await w.core.methods.authenticate({ reason: "Show" }, "passwords")).toMatchObject({ errorCode: "BUSY" });
+        w.open("info");
+        await settle();
+        await w.core.methods["phoenix/answer"]({ token: (await w.core.methods["phoenix/prompts"]({}, "shell")).prompt.token, approved: false }, "shell");
+        expect(await first).toEqual({ returnValue: true, approved: false });
+    });
+});
+
+// Read for #162: a getStatus subscription cancelled while its first status
+// was being asked left its watcher behind, answering a gone caller.
+describe("getStatus cancelled while it asks", () => {
+    it("leaves no watcher", async () => {
+        let release: () => void = () => {};
+        let slow = true;
+        let saved = JSON.stringify(bio.emptyState());
+        const core = bio.createBiometric({
+            state: { load: () => JSON.parse(saved), save: (o: Any) => { saved = JSON.stringify(o); } },
+            reader: { info: () => (slow ? new Promise((r) => { release = () => r({ available: false }); }) : Promise.resolve({ available: false })),
+                      enroll: () => ({ cancel() {} }), verify: () => ({ cancel() {} }), remove: async () => {} },
+            passcode: { verify: async () => true, lockMode: async () => "pin" },
+            now: () => 1, bootId: () => "b", random: () => "t", isShell: () => true, isSystemManager: () => false, appOf: (s: string) => s,
+        });
+        const heard: Any[] = [];
+        const emit = (r: Any) => heard.push(r);
+        const first = core.methods.getStatus({ subscribe: true }, "shell", emit);
+        core.unwatch(emit);
+        slow = false;
+        release();
+        await first;
+        await core.methods.setUnlockEnabled({ enabled: false });
+        await settle();
+        expect(heard).toEqual([]);
+    });
+});

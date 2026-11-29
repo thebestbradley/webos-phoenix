@@ -16506,6 +16506,9 @@
                         if (name === "phoenix/verify") core.methods["phoenix/cancelVerify"]({ session: p.session }, sender);
                     };
                 }
+                // An app's approval whose call is cancelled (its page went):
+                // the sheet stops asking.
+                if (name === "authenticate" && ctx) ctx.onCancel = function () { core.methods.cancelAuthenticate({}, sender); };
                 core.methods[name](p || {}, sender, emit).then(reply, function (e) {
                     reply(fail("UNKNOWN_ERROR", String(e && e.message || e)));
                 });
