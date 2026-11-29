@@ -209,7 +209,7 @@ function createBiometric(deps) {
         Object.keys(sessions).forEach(function (k) {
             var x = sessions[k];
             delete sessions[k];
-            if (x.handle) try { x.handle.cancel(); } catch (e) { /* gone */ }
+            stopHandle(x.handle);
             x.emit(reply);
         });
     }
@@ -217,7 +217,7 @@ function createBiometric(deps) {
         var e = enrolling;
         enrolling = null;
         if (!e) return;
-        if (e.handle) try { e.handle.cancel(); } catch (x) { /* gone */ }
+        stopHandle(e.handle);
         if (reply) e.emit(reply);
     }
 
@@ -233,6 +233,15 @@ function createBiometric(deps) {
         var next = chain.then(fn, fn);
         chain = next.then(function () {}, function () {});
         return next;
+    }
+    // An operation's end: the reader's own clean-up (fprintd's Stop and
+    // release) goes in the line, so the next claim waits for it (Codex on
+    // #162: an enrolment claimed the reader a stopping read still held).
+    function stopHandle(h) {
+        if (!h) return;
+        var done;
+        try { done = h.cancel(); } catch (e) { done = null; }
+        serial(function () { return done; });
     }
     function removeFromReader(ref) {
         return serial(function () { return deps.reader.remove(ref); });
@@ -250,7 +259,7 @@ function createBiometric(deps) {
                     log("the reader kept a removed print: " + String(e && e.message || e));
                 });
             });
-        }, Promise.resolve()).then(function () { return load().pendingRemoval.length === 0; });
+        }, serial(function () {})).then(function () { return load().pendingRemoval.length === 0; });
     }
     // The reader holds only Phoenix's own prints: pending removals done and,
     // where the reader can list its prints (fprintd), any it holds that
@@ -379,6 +388,7 @@ function createBiometric(deps) {
                         mine.emit(ok({ stage: "retry", message: ev.message || "Try again" }));
                     } else if (ev.type === "done") {
                         enrolling = null;
+                        stopHandle(mine.handle);
                         var s2 = load();
                         if (s2.fingers.length >= MAX_FINGERS) {
                             Promise.resolve(deps.reader.remove(ev.ref)).catch(function () {});
@@ -393,6 +403,7 @@ function createBiometric(deps) {
                         mine.emit(ok({ stage: "done", finger: { id: f.id, name: f.name }, needed: needed, done: needed }));
                     } else if (ev.type === "failed") {
                         enrolling = null;
+                        stopHandle(mine.handle);
                         mine.emit(fail("FAILED", ev.message || "The reader could not enrol this finger"));
                     }
                 });
@@ -440,7 +451,7 @@ function createBiometric(deps) {
                     if (sessions[k].purpose === "unlock") {
                         var x = sessions[k];
                         delete sessions[k];
-                        try { x.handle.cancel(); } catch (e) { /* gone */ }
+                        stopHandle(x.handle);
                         x.emit(fail("NOT_AVAILABLE", "Unlock with fingerprint is off"));
                     }
                 });
@@ -478,7 +489,7 @@ function createBiometric(deps) {
             if (sessions[session]) {
                 var old = sessions[session];
                 delete sessions[session];
-                if (old.handle) try { old.handle.cancel(); } catch (e) { /* gone */ }
+                stopHandle(old.handle);
             }
             var mine = { emit: function () {}, purpose: purpose, handle: null };
             sessions[session] = mine;
@@ -487,7 +498,7 @@ function createBiometric(deps) {
             function end() {
                 if (sessions[session] !== mine) return false;
                 delete sessions[session];
-                if (mine.handle) try { mine.handle.cancel(); } catch (e) { /* gone */ }
+                stopHandle(mine.handle);
                 return true;
             }
             return status().then(function (st) {
@@ -559,7 +570,7 @@ function createBiometric(deps) {
             var x = sessions[String(p.session || "default")];
             if (x) {
                 delete sessions[String(p.session || "default")];
-                if (x.handle) try { x.handle.cancel(); } catch (e) { /* gone */ }
+                stopHandle(x.handle);
                 x.emit(fail("CANCELLED", "Cancelled"));
             }
             return Promise.resolve(ok());

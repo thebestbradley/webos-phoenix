@@ -16357,10 +16357,13 @@
             active = mine;
             host.postToHost("fingerprint", { op: "arm", mode: mode });
             return {
+                // Free at once (backends.js: cancel's promise).
                 cancel: function () {
-                    if (active !== mine) return;
-                    active = null;
-                    host.postToHost("fingerprint", { op: "disarm" });
+                    if (active === mine) {
+                        active = null;
+                        host.postToHost("fingerprint", { op: "disarm" });
+                    }
+                    return Promise.resolve();
                 }
             };
         }

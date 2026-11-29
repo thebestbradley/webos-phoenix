@@ -120,6 +120,15 @@ Item {
     // the shell (its sender), the device lock service, the apps' titles.
     QtObject {
         id: source
+        // getDeviceLockMode answers only when let go (releaseLockMode).
+        property bool holdLockMode: false
+        property var held: []
+        function releaseLockMode() {
+            holdLockMode = false;
+            var h = held;
+            held = [];
+            h.forEach(function (f) { f(); });
+        }
         function match(p) {
             var good = p === lockService.passcode;
             if (good) {
@@ -137,6 +146,10 @@ Item {
             var m = /^(?:luna|palm):\/\/com\.webosphoenix\.biometric\/(.+)$/.exec(uri);
             if (m) {
                 root.core.methods[m[1]](params || {}, "com.palm.systemui", subscribe ? cb : null).then(cb);
+                return;
+            }
+            if (/getDeviceLockMode$/.test(uri) && holdLockMode) {
+                held.push(function () { source._route(uri, params, cb, subscribe); });
                 return;
             }
             if (/getDeviceLockMode$/.test(uri)) {
@@ -212,6 +225,8 @@ Item {
             reader.next = 1;
             reader.active = null;
             reader.available = true;
+            source.holdLockMode = false;
+            source.held = [];
             device.now = 1800000000000;
             device.boot = "boot-1";
             lock.source = source;
@@ -479,6 +494,25 @@ Item {
             "1111".split("").forEach(function (d) { keyClick(d); });
             tryCompare(sheet.panel, "title", "PIN Incorrect");
             compare(a.answer, null);
+            "2580".split("").forEach(function (d) { keyClick(d); });
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, true);
+        }
+        // Codex on #162: Use PIN while the sheet still asked the lock mode;
+        // the answer then started the reader behind the passcode panel.
+        function test_sheetUsePinBeforeItsReadStarts() {
+            enrollOne();
+            shell.unlock();
+            source.holdLockMode = true;
+            var a = ask("Copy the password");
+            tryVerify(function () { return sheet.shown; });
+            tryVerify(function () { return source.held.length > 0; });
+            sheet.usePasscode();
+            verify(sheet.panel.shown);
+            source.releaseLockMode();
+            settle();
+            compare(sheet.mode, "passcode");
+            compare(reader.active, null, "no read behind the passcode panel");
             "2580".split("").forEach(function (d) { keyClick(d); });
             tryVerify(function () { return a.answer !== null; });
             compare(a.answer.approved, true);

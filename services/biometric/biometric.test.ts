@@ -27,6 +27,7 @@ function fakeFprintd(opts: Any = {}) {
     const prints: string[] = opts.prints ? opts.prints.slice() : [];
     let claimed = false;
     let operation = "";
+    const stopping: (() => void)[] = [];
     const err = (name: string) => Object.assign(new Error(name), { type: "net.reactivated.Fprint.Error." + name });
     const device = {
         call(method: string, ...args: Any[]) {
@@ -51,6 +52,8 @@ function fakeFprintd(opts: Any = {}) {
                 return Promise.resolve();
             case "EnrollStop":
             case "VerifyStop":
+                // holdStop: fprintd still stopping (VerifyStop answers late).
+                if (opts.holdStop) return new Promise<void>((res) => { stopping.push(() => { operation = ""; res(); }); });
                 operation = "";
                 return Promise.resolve();
             case "DeleteEnrolledFinger": {
@@ -94,7 +97,9 @@ function fakeFprintd(opts: Any = {}) {
             (listeners[signal] || []).slice().forEach((fn) => fn(result, done));
         },
         listening(signal: string) { return (listeners[signal] || []).length; },
-        allowDelete() { opts.deleteFails = []; }
+        allowDelete() { opts.deleteFails = []; },
+        holdStop() { opts.holdStop = true; },
+        finishStopping() { opts.holdStop = false; stopping.splice(0).forEach((f) => f()); }
     };
 }
 
@@ -260,6 +265,33 @@ describe("the service over fprintd", () => {
         };
         return { f, core, passcode, enrol, verify, state: () => JSON.parse(saved || "null"), advance: (ms: number) => { now += ms; } };
     }
+
+    // Codex on #162 (71593bc9): enrolling took over from a read whose
+    // VerifyStop had not answered yet, and claimed the reader it still held.
+    it("an enrolment taking over from a read waits for the reader to be released", async () => {
+        const w = world();
+        await w.enrol();
+        const r = await w.verify();
+        expect(r.first).toMatchObject({ event: "started" });
+        expect(w.f.operation).toBe("verify");
+        const { token } = await w.core.methods.authorize({ passCode: "2580" }, "settings");
+        w.f.holdStop();
+        const stream: Any[] = [];
+        const pending = w.core.methods.enroll({ token, subscribe: true }, "settings", (x: Any) => stream.push(x));
+        await settle();
+        expect(r.events[r.events.length - 1]).toMatchObject({ errorCode: "CANCELLED" });
+        expect(w.f.claimed).toBe(true);
+        expect(w.f.operation).toBe("verify", "the read is still stopping");
+        w.f.finishStopping();
+        const first = await pending;
+        await settle();
+        expect(stream.filter((x) => x.returnValue === false)).toEqual([]);
+        expect(first).toMatchObject({ stage: "started" });
+        expect(w.f.operation).toBe("enroll:left-index-finger");
+        w.f.emit("EnrollStatus", "enroll-completed", true);
+        await settle();
+        expect(w.state().fingers.length).toBe(2);
+    });
 
     // Codex on #162: removals ran at once, each claiming the reader; all but
     // one failed (AlreadyInUse), silently, and the prints stayed.

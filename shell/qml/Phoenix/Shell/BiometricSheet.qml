@@ -73,6 +73,15 @@ Item {
                 return;
             sheet._lockMode = r && r.lockMode === "password" ? "password" : "pin";
             sheet._pinLength = r && r.lockMode === "pin" && r.pinLength > 0 ? r.pinLength : 0;
+            // The user may have picked the passcode (or the sheet gone to it)
+            // while this was asked: no read behind its panel (Codex on #162).
+            // Its panel set up before the lock mode was known: the right
+            // one now (a password's field, not the PIN pad).
+            if (sheet.mode !== "finger") {
+                if (sheet.panel.isPINEntry !== (sheet._lockMode !== "password"))
+                    sheet.usePasscode();
+                return;
+            }
             if (sheet.prompt.fingerprint)
                 sheet.biometric.verify("prompt", "prompt", function (e) { sheet._event(token, e); });
             else

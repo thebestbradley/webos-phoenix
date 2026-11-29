@@ -9,19 +9,22 @@
 //
 // The interface (a reader):
 //   info()          -> Promise<{available, reason?, sensor, stages?}>
-//   enroll(onEvent) -> {cancel()}   events:
+//   enroll(onEvent) -> {cancel() -> Promise}   events:
 //       {type: "progress", done, needed}  one more touch taken
 //       {type: "retry", message}          that touch did not count (too
 //                                         short, off-centre, lift and retry)
 //       {type: "done", ref}               enrolled; ref is the reader's own
 //                                         handle for it (never a template)
 //       {type: "failed", message}         ended
-//   verify(onEvent) -> {cancel()}   until cancelled or failed, events:
+//   verify(onEvent) -> {cancel() -> Promise}   until cancelled or failed, events:
 //       {type: "match", ref?}             ref when the reader says which
 //       {type: "nomatch"}                 a finger it does not know
 //       {type: "retry", message}          a partial read (not counted)
 //       {type: "failed", message}
 //   remove(ref)     -> Promise
+//   cancel() and the end of an operation: the promise settles once the
+//   reader is free again (fprintd: Stop answered and the claim released),
+//   so the next operation can claim it (the service waits for it)
 //   list()          -> Promise<[ref]>, optional: the prints the reader holds,
 //                      so the service can delete any it does not know before
 //                      a read (a reader whose match names no print needs it)
@@ -103,44 +106,58 @@ function createFprintdBackend(o) {
 
     // One claimed operation: claim, start, follow the signal, stop and release.
     // start(dev) begins it; onStatus(result, done) -> "stop" ends it.
+    // released: settles once the reader is free again (Stop answered and
+    // the claim released, or never claimed); cancel() returns it (Codex on
+    // #162: the next claim came before the release and met AlreadyInUse).
     function operation(signal, start, stopMethod, onStatus, onError) {
-        var dev = null, ended = false, claimed = false;
+        var dev = null, ended = false, claimed = false, claiming = true;
+        var freed;
+        var released = new Promise(function (res) { freed = res; });
         function listener(result, done) {
             if (ended) return;
             var r = onStatus(String(result), !!done, dev);
             if (r === "stop") finish();
         }
         function finish() {
-            if (ended) return;
+            if (ended) return released;
             ended = true;
-            if (!dev) return;
-            dev.off(signal, listener);
+            if (dev) dev.off(signal, listener);
+            // Still claiming: the claim's answer releases it (below).
+            if (claiming) return released;
             if (claimed)
-                dev.call(stopMethod).catch(function () {}).then(function () { return release(dev); });
+                dev.call(stopMethod).catch(function () {}).then(function () { return release(dev); }).then(freed, freed);
+            else
+                freed();
+            return released;
         }
         device().then(function (d) {
             dev = d;
-            if (ended) return null;
+            if (ended) {
+                claiming = false;
+                freed();
+                return null;
+            }
             return d.call("Claim", user).then(function () {
                 claimed = true;
+                claiming = false;
                 if (ended) {
-                    release(d);
+                    release(d).then(freed, freed);
                     return null;
                 }
                 d.on(signal, listener);
                 return start(d);
             });
         }).catch(function (e) {
-            if (ended) return;
+            claiming = false;
+            var was = ended;
             ended = true;
-            if (dev) {
-                dev.off(signal, listener);
-                if (claimed) release(dev);
-            }
+            if (dev) dev.off(signal, listener);
+            (dev && claimed ? release(dev) : Promise.resolve()).then(freed, freed);
+            if (was) return;
             onError(/AlreadyInUse/.test(errorName(e)) ? "The reader is in use" : /NoSuchDevice/.test(errorName(e))
                     ? "No fingerprint reader" : "The reader failed: " + String(e && e.message || e));
         });
-        return { cancel: finish, restart: function (fn) { if (!ended && dev) fn(dev); } };
+        return { cancel: finish, released: released, restart: function (fn) { if (!ended && dev) fn(dev); } };
     }
 
     return {
@@ -254,7 +271,7 @@ function createHaliumBackend(o) {
     var why = "The fingerprint reader needs this device's Halium bridge, which is not built yet";
     function refuse(onEvent) {
         Promise.resolve().then(function () { onEvent({ type: "failed", message: why }); });
-        return { cancel: function () {} };
+        return { cancel: function () { return Promise.resolve(); } };
     }
     return {
         info: function () { return Promise.resolve({ available: false, sensor: sensor, reason: why }); },
@@ -268,7 +285,7 @@ function createHaliumBackend(o) {
 function createNoReader() {
     function refuse(onEvent) {
         Promise.resolve().then(function () { onEvent({ type: "failed", message: "No fingerprint reader" }); });
-        return { cancel: function () {} };
+        return { cancel: function () { return Promise.resolve(); } };
     }
     return {
         info: function () { return Promise.resolve({ available: false, sensor: "", reason: "No fingerprint reader" }); },
