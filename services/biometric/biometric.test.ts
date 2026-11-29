@@ -826,3 +826,55 @@ describe("a pending security policy", () => {
         });
     }
 });
+
+// Codex on #163 (4730649525): phoenix/prompts gave the broker a wrapper
+// around emit, but unwatch(emit) removed emit itself, so a cancelled or
+// replaced subscription stayed registered and kept hearing approvals.
+describe("phoenix/prompts cancelled or replaced", () => {
+    function world() {
+        const broker = bio.createPromptBroker({ now: () => 1_000, random: (() => { let n = 0; return () => "p" + ++n; })() });
+        const live = new Set<Any>();
+        const watch = broker.watch, unwatchFn = broker.unwatch;
+        broker.watch = (fn: Any) => { live.add(fn); watch(fn); };
+        broker.unwatch = (fn: Any) => { live.delete(fn); unwatchFn(fn); };
+        const saved: Any = { v: JSON.stringify({ ...bio.emptyState(), passcodeBoot: "boot-1", lastPasscodeAt: 1 }) };
+        const core = bio.createBiometric({
+            state: { load: () => JSON.parse(saved.v), save: (o: Any) => { saved.v = JSON.stringify(o); } },
+            reader: backends.createNoReader(), prompts: broker,
+            passcode: { verify: async () => true, lockMode: async () => "pin" },
+            now: () => 1_000, bootId: () => "boot-1", random: (() => { let n = 0; return () => "t" + ++n; })(),
+            isShell: (s: string) => s === "shell", isSystemManager: () => false, appOf: (s: string) => s,
+        });
+        return { core, live };
+    }
+    it("unwatch leaves no watcher, and the gone caller hears nothing", async () => {
+        const w = world();
+        const heard: Any[] = [];
+        const emit = (r: Any) => heard.push(r);
+        await w.core.methods["phoenix/prompts"]({ subscribe: true }, "shell", emit);
+        w.core.unwatch(emit);
+        expect(w.live.size).toBe(0);
+        const asked = w.core.methods.authenticate({ reason: "Copy" }, "passwords");
+        await settle();
+        expect(heard).toEqual([]);
+        w.core.methods.cancelAuthenticate({}, "passwords");
+        await asked;
+    });
+    it("a subscription replaced for the same caller leaves one watcher, which unwatch removes", async () => {
+        const w = world();
+        const heard: Any[] = [];
+        const emit = (r: Any) => heard.push(r);
+        await w.core.methods["phoenix/prompts"]({ subscribe: true }, "shell", emit);
+        await w.core.methods["phoenix/prompts"]({ subscribe: true }, "shell", emit);
+        expect(w.live.size).toBe(1);
+        const asked = w.core.methods.authenticate({ reason: "Copy" }, "passwords");
+        await settle();
+        expect(heard.length).toBe(1);
+        expect(heard[0].prompt).toMatchObject({ appId: "passwords" });
+        w.core.unwatch(emit);
+        expect(w.live.size).toBe(0);
+        w.core.methods.cancelAuthenticate({}, "passwords");
+        await asked;
+        expect(heard.length).toBe(1);
+    });
+});
