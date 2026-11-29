@@ -132,6 +132,7 @@ for, and never in place of it.
 | The service decides, not the shell: `phoenix/verify` refuses to read the reader while the passcode is needed | A bug in the lock screen cannot widen when a finger counts |
 | Apps get `authenticate {reason}` -> `{approved}` only (ACG `biometric.authenticate`); the shell's sheet asks, names the app (from the bus's sender, not the app's say-so) and offers the passcode; only the shell may answer (`biometric.shell`) | An app learns yes or no, never a print, a finger's name or the passcode; it cannot answer for itself |
 | Approvals are shown only unlocked, one per app, five at most waiting, and a no after two minutes unanswered | An app in the background cannot stack prompts or approve over the lock screen |
+| An app withdraws its waiting approval when the view that asked goes (`cancelAuthenticate`; `approved(reason, signal)`): the sheet stops asking and the answer is no, whatever the user then does | Passwords locking (the screen, idle, minimized) while a Copy waited must not copy the password into a locked session later |
 
 Passwords is the first user: Show and Copy of a password or a protected
 field ask first, once per entry opened, and so does the editor's Show of

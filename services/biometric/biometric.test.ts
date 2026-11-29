@@ -621,3 +621,27 @@ describe("a print enrolled past the limit", () => {
         expect(JSON.parse(saved).pendingRemoval).toEqual([]);
     });
 });
+
+// Codex on #162 (cf10948c): an app's view that went while its approval
+// waited withdraws it: the sheet stops asking and the answer is no.
+describe("cancelAuthenticate", () => {
+    it("withdraws the caller's approval, and only the caller's", async () => {
+        const saved: Any = { v: JSON.stringify({ ...bio.emptyState(), passcodeBoot: "boot-1", lastPasscodeAt: 1 }) };
+        const core = bio.createBiometric({
+            state: { load: () => JSON.parse(saved.v), save: (o: Any) => { saved.v = JSON.stringify(o); } },
+            reader: backends.createNoReader(),
+            passcode: { verify: async () => true, lockMode: async () => "pin" },
+            now: () => 1_000, bootId: () => "boot-1", random: (() => { let n = 0; return () => "t" + ++n; })(),
+            isShell: (s: string) => s === "shell", isSystemManager: () => false, appOf: (s: string) => s,
+        });
+        const a = core.methods.authenticate({ reason: "Copy" }, "passwords");
+        const b = core.methods.authenticate({ reason: "Sign in" }, "other");
+        await settle();
+        expect((await core.methods["phoenix/prompts"]({}, "shell")).prompt.appId).toBe("passwords");
+        expect(await core.methods.cancelAuthenticate({}, "passwords")).toMatchObject({ returnValue: true });
+        expect(await a).toEqual({ returnValue: true, approved: false });
+        expect((await core.methods["phoenix/prompts"]({}, "shell")).prompt.appId).toBe("other");
+        await core.methods["phoenix/answer"]({ token: (await core.methods["phoenix/prompts"]({}, "shell")).prompt.token, approved: true }, "shell");
+        expect(await b).toEqual({ returnValue: true, approved: true });
+    });
+});

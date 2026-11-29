@@ -115,8 +115,17 @@ export const biometric = {
      * true or false. Rejects (LunaError NOT_AVAILABLE) when the device has
      * no passcode to approve with.
      */
-    async authenticate(reason: string): Promise<boolean> {
-        return !!(await call(`${SERVICE}/authenticate`, { reason })).approved;
+    async authenticate(reason: string, signal?: AbortSignal): Promise<boolean> {
+        if (signal?.aborted) return false;
+        // The caller gone before the answer: the sheet stops asking.
+        const withdraw = () => { void call(`${SERVICE}/cancelAuthenticate`, {}).catch(() => {}); };
+        signal?.addEventListener("abort", withdraw, { once: true });
+        try {
+            const r = !!(await call(`${SERVICE}/authenticate`, { reason })).approved;
+            return r && !signal?.aborted;
+        } finally {
+            signal?.removeEventListener("abort", withdraw);
+        }
     },
 };
 
@@ -125,11 +134,13 @@ export const biometric = {
  * no passcode to ask with (NOT_AVAILABLE: true then too). Anything else is
  * not approved: a refusal, the device lock that could not be read
  * (LOCK_STATE_UNKNOWN), the service missing or failing (Codex on #162).
+ * signal: the caller's view going (abort): the sheet stops asking and the
+ * answer is false, whatever the user then does.
  */
-export async function approved(reason: string): Promise<boolean> {
+export async function approved(reason: string, signal?: AbortSignal): Promise<boolean> {
     try {
-        return await biometric.authenticate(reason);
+        return await biometric.authenticate(reason, signal);
     } catch (e) {
-        return e instanceof LunaError && String(e.reply.errorCode) === "NOT_AVAILABLE";
+        return !signal?.aborted && e instanceof LunaError && String(e.reply.errorCode) === "NOT_AVAILABLE";
     }
 }

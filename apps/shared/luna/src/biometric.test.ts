@@ -42,4 +42,26 @@ describe("approved()", () => {
         answer(null);
         expect(await approved("Copy")).toBe(false);
     });
+    it("is false once its caller has gone, and withdraws the request", async () => {
+        const calls: string[] = [];
+        let pending: ((json: string) => void) | null = null;
+        setBridgeFactory(() => {
+            const bridge = {
+                onservicecallback: null as ((json: string) => void) | null,
+                call(uri: string) {
+                    calls.push(uri);
+                    if (uri.endsWith("/authenticate")) pending = (j) => bridge.onservicecallback?.(j);
+                    else setTimeout(() => bridge.onservicecallback?.(JSON.stringify({ returnValue: true })), 0);
+                },
+                cancel() {},
+            };
+            return bridge;
+        });
+        const life = new AbortController();
+        const answerP = approved("Copy", life.signal);
+        life.abort();
+        pending!(JSON.stringify({ returnValue: true, approved: true }));
+        expect(await answerP).toBe(false);
+        expect(calls.some((u) => u.endsWith("/cancelAuthenticate"))).toBe(true);
+    });
 });

@@ -112,19 +112,44 @@ var core = bio.createBiometric({
     log: function (m) { console.error("[biometric] " + m); }
 });
 
+// Subscriptions by their message's uniqueToken. webos-service has no
+// per-message "cancel" event (message.on is not a function: the devmode
+// service died of it, N16; Codex on #163): a method's cancel callback, given
+// at register, is told which message went. What a cancel stops: the
+// status and prompt watchers, an enrolment, a read.
+var live = {};
+function cancelled(message) {
+    var stop = live[message.uniqueToken];
+    delete live[message.uniqueToken];
+    if (stop) stop();
+}
+
 bio.METHODS.forEach(function (name) {
+    var streams = bio.STREAMS.indexOf(name) >= 0;
     service.register(name, function (message) {
         var p = message.payload || {};
         var sender = message.applicationID || message.senderServiceName || message.sender || "";
-        var streaming = bio.STREAMS.indexOf(name) >= 0 && p.subscribe && message.isSubscription;
-        var emit = streaming ? function (r) { message.respond(r); } : null;
-        if (emit) message.on("cancel", function () {
-            core.unwatch(emit);
-            if (name === "enroll") core.methods.cancelEnroll({}, sender);
-            if (name === "phoenix/verify") core.methods["phoenix/cancelVerify"]({ session: p.session }, sender);
+        var token = message.uniqueToken;
+        var emit = null;
+        if (streams && p.subscribe && message.isSubscription) {
+            emit = function (r) { if (live[token] === stop) message.respond(r); };
+            var stop = function () {
+                core.unwatch(emit);
+                if (name === "enroll") core.methods.cancelEnroll({}, sender);
+                if (name === "phoenix/verify") core.methods["phoenix/cancelVerify"]({ session: p.session }, sender);
+            };
+            if (live[token]) live[token]();
+            live[token] = stop;
+        }
+        core.methods[name](p, sender, emit).then(function (reply) {
+            message.respond(reply);
+            // A refused subscription keeps nothing.
+            if (emit && reply.returnValue === false && live[token] === stop) {
+                delete live[token];
+                core.unwatch(emit);
+            }
         });
-        core.methods[name](p, sender, emit).then(function (reply) { message.respond(reply); });
-    });
+    }, streams ? cancelled : undefined);
 });
 
 // Kept running: enrolments in progress and the approvals waiting live here.

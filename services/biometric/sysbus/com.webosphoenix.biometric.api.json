@@ -1,6 +1,7 @@
 {
     "biometric.authenticate": [
-        "com.webosphoenix.biometric/authenticate"
+        "com.webosphoenix.biometric/authenticate",
+        "com.webosphoenix.biometric/cancelAuthenticate"
     ],
     "biometric.manage": [
         "com.webosphoenix.biometric/getStatus",

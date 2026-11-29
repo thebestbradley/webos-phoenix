@@ -332,6 +332,53 @@ async function main() {
         // An app cannot answer itself.
         check((await luna("luna://com.webosphoenix.biometric/phoenix/answer", { token: "x", approved: true })).errorCode === "DENIED",
             "approval: an app cannot answer for the shell");
+
+        // Codex on #162: a Copy or Show waiting for the sheet when the vault
+        // locks must do nothing when approved later, and the sheet must not
+        // keep asking about it. Each way the vault locks: the screen, idle.
+        const reopen = async () => {
+            if (await page.isVisible(tid("lock-notice")).catch(() => false) || await page.isVisible(tid("master-password")).catch(() => false)) {
+                await page.fill(tid("master-password"), MASTER);
+                await page.click(tid("unlock"));
+                await page.waitForSelector(tid("group-Email"), { timeout: 20000 });
+            } else {
+                await page.keyboard.press("Escape");
+            }
+            if (await page.isVisible(tid("group-Email"))) await page.click(tid("group-Email"));
+            await page.click(tid("entry-Mailbox"));
+            await page.waitForSelector(tid("entry-detail"));
+        };
+        const lockScreen = async () => {
+            await page.evaluate(() => window.__phoenixRuntime.applyHostStatus({ deviceLocked: true }));
+            await page.waitForSelector(tid("lock-notice"), { timeout: 5000 });
+            await page.evaluate(() => window.__phoenixRuntime.applyHostStatus({ deviceLocked: false }));
+        };
+        const lockIdle = async () => {
+            // An hour later, then a touch: AutoLock finds the idle time passed.
+            await page.evaluate(() => {
+                const real = Date.now;
+                Date.now = () => real() + 3600 * 1000;
+                window.dispatchEvent(new Event("pointerdown"));
+                Date.now = real;
+            });
+            await page.waitForSelector(tid("lock-notice"), { timeout: 5000 });
+        };
+        for (const [what, lockIt] of [["the screen locks", lockScreen], ["it is idle", lockIdle]]) {
+            for (const action of ["copy", "show"]) {
+                await reopen();
+                await page.evaluate(() => navigator.clipboard.writeText("sentinel"));
+                await page.click(tid(action === "copy" ? "field-password-copy" : "field-password-show"));
+                await waitForPrompt();
+                const token = (await promptNow()).token;
+                await lockIt();
+                check(!(await promptNow()), `approval: ${action}, then ${what}: the sheet stops asking`);
+                await asShell("phoenix/answer", { token, approved: true });
+                await page.waitForTimeout(500);
+                check((await page.evaluate(() => navigator.clipboard.readText())) === "sentinel" && !(await page.content()).includes(password),
+                    `approval: ${action}, then ${what}: approved later, nothing is copied or shown`);
+            }
+        }
+        await reopen();
         await luna("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "none", oldPasscode: "2580" });
 
         // ---- Nothing in clear at rest -----------------------------------------------------------------
