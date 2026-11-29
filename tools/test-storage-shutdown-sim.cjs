@@ -101,8 +101,14 @@ async function run(home, { instance, stop, value }) {
     if (instance) simArgs.push("--instance", instance);
     // Long enough to read and write before it saves its picture and quits.
     if (stop === "screenshot") simArgs.push("--screenshot", path.join(home, "shot.png"), "--delay", "45000");
+    // The simulator's data under this HOME only: an inherited XDG_* would
+    // point Qt (and its web profile) at the person's own folders, so the
+    // test's values and language would land in their simulator's data
+    // (as tools/test-instance-sim.cjs clears them).
+    const env = Object.assign({}, process.env, { HOME: home, QTWEBENGINE_REMOTE_DEBUGGING: String(DEBUG_PORT), QTWEBENGINE_DISABLE_SANDBOX: "1" });
+    for (const k of ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"]) delete env[k];
     const sim = spawn(SIM, simArgs, {
-        env: Object.assign({}, process.env, { HOME: home, QTWEBENGINE_REMOTE_DEBUGGING: String(DEBUG_PORT), QTWEBENGINE_DISABLE_SANDBOX: "1" }),
+        env,
         stdio: ["ignore", "pipe", "pipe"],
         detached: /^group:/.test(stop || "")   // a process group of its own, as a terminal's job
     });
