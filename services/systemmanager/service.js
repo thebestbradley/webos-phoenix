@@ -79,6 +79,17 @@ var manager = sm.createSystemManager({
     isKeyboard: function (sender) { return String(sender || "").indexOf(KEYBOARD_PREFIX) === 0; }
 });
 
+// Subscriptions by their message's uniqueToken: webos-service has no
+// per-message "cancel" event (message.on is not a function: the devmode
+// service died of it, N16; Codex on #163), a method's cancel callback, given
+// at register, is told which message went.
+var watching = {};
+function cancelled(message) {
+    var stop = watching[message.uniqueToken];
+    delete watching[message.uniqueToken];
+    if (stop) stop();
+}
+
 sm.METHODS.forEach(function (name) {
     service.register(name, function (message) {
         var p = message.payload || {};
@@ -88,12 +99,13 @@ sm.METHODS.forEach(function (name) {
                 var stop = manager.watch(name, function (r) { message.respond(Object.assign({ subscribed: true }, r)); });
                 if (stop) {
                     reply.subscribed = true;
-                    message.on("cancel", function () { stop(); });
+                    if (watching[message.uniqueToken]) watching[message.uniqueToken]();
+                    watching[message.uniqueToken] = stop;
                 }
             }
             message.respond(reply);
         });
-    });
+    }, cancelled);
 });
 
 // The shell's start-up preferences follow the system service's.

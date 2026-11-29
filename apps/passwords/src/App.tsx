@@ -301,16 +301,30 @@ function TotpRow({ entry, onCopy }: { entry: Entry; onCopy: (code: string) => vo
 function useApproval(entry: Entry) {
     const ok = useRef(false);
     const [denied, setDenied] = useState("");
+    // The view's life: once it goes (the vault locked: the screen, idle,
+    // minimized, by hand; the entry closed), a pending approval is
+    // withdrawn from the sheet and its answer acts on nothing (Codex on
+    // #162: a Copy approved after the lock copied the password).
+    const life = useRef<AbortController | null>(null);
+    useEffect(() => {
+        life.current = new AbortController();
+        return () => life.current?.abort();
+    }, []);
     const approve = async (what: string) => {
         if (ok.current) return true;
+        const signal = life.current?.signal;
+        if (!signal || signal.aborted) return false;
         setDenied("");
+        let yes = false;
         try {
-            ok.current = await approved(`${what} for ${entryTitle(entry)}`);
+            yes = await approved(`${what} for ${entryTitle(entry)}`, signal);
         } catch {
-            ok.current = false;
+            yes = false;
         }
-        if (!ok.current) setDenied("Not approved.");
-        return ok.current;
+        if (signal.aborted) return false;
+        ok.current = yes;
+        if (!yes) setDenied("Not approved.");
+        return yes;
     };
     return { approve, denied, approvedNow: () => ok.current };
 }

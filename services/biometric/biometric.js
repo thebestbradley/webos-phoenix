@@ -63,6 +63,9 @@
 //       only yes or no. NOT_AVAILABLE only when the device has no passcode
 //       (confirmed); LOCK_STATE_UNKNOWN when its lock could not be read
 //                                                              biometric.authenticate
+//   cancelAuthenticate {}: the caller no longer wants its approval (its
+//       view went, the app locked): the sheet stops asking and the
+//       approval answers no                                    biometric.authenticate
 //   phoenix/verify {session, purpose: "unlock" | "prompt", subscribe} ->
 //       {event: "started"}, {event: "match", id}, {event: "nomatch",
 //       failuresLeft, passcodeRequired?}, {event: "retry", message}; or
@@ -92,7 +95,7 @@ var MAX_PROMPTS = 5;
 // The latched reasons, weakest first: the strongest one is kept.
 var LATCHED = ["failures", "changed", "lockdown"];
 
-var METHODS = ["getStatus", "authorize", "enroll", "cancelEnroll", "rename", "remove", "setUnlockEnabled", "authenticate",
+var METHODS = ["getStatus", "authorize", "enroll", "cancelEnroll", "rename", "remove", "setUnlockEnabled", "authenticate", "cancelAuthenticate",
                "phoenix/verify", "phoenix/cancelVerify", "phoenix/prompts", "phoenix/answer", "phoenix/lockdown", "phoenix/passcode"];
 // The methods that answer more than once (subscribe).
 var STREAMS = ["getStatus", "enroll", "phoenix/verify", "phoenix/prompts"];
@@ -501,6 +504,13 @@ function createBiometric(deps) {
                 });
             });
         },
+        // The caller's approval withdrawn (Codex on #162: a Copy waiting for
+        // the sheet when Passwords locked was still asked about, and its
+        // yes copied the password into a locked vault's session).
+        cancelAuthenticate: function (p, sender) {
+            broker.withdraw(String(deps.appOf(sender) || ""));
+            return Promise.resolve(ok());
+        },
         "phoenix/verify": function (p, sender, emit) {
             if (!deps.isShell(sender)) return Promise.resolve(fail("DENIED", "Only the shell reads fingers"));
             var session = String(p.session || "default"), purpose = p.purpose === "prompt" ? "prompt" : "unlock";
@@ -717,6 +727,14 @@ function createPromptBroker(o) {
             var v = read();
             if (!v.queue.some(function (x) { return x.token === token; })) return false;
             settle(v, token, { approved: approved });
+            changed();
+            return true;
+        },
+        // An app's waiting approval, gone: it answers no.
+        withdraw: function (appId) {
+            var v = read(), mine = v.queue.filter(function (x) { return x.appId === appId; });
+            if (!mine.length) return false;
+            mine.forEach(function (x) { settle(read(), x.token, { approved: false }); });
             changed();
             return true;
         },
