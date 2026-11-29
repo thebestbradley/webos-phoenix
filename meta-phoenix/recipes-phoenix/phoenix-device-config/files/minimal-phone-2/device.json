@@ -1,0 +1,12 @@
+{
+    "formFactor": "phone",
+    "density": 2.25,
+    "hardwareHomeButton": false,
+    "hardwareKeyboard": {
+        "builtIn": true,
+        "layouts": ["qwerty"],
+        "orangeKey": "",
+        "symKey": ""
+    },
+    "keyboardBacklight": ""
+}

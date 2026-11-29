@@ -50,6 +50,7 @@ device, not yet run"):
 - 🟡 **P1** V10: the Clicks Communicator's touch-sensitive keys (evdev, `keySurface` in
   device.json), its keyboard's Orange, Sym and backlight: written and tested here, not run;
   the surface's evdev name and the keys' codes wait for units (docs/CLICKS-COMMUNICATOR.md, 1).
+  The Minimal Phone 2 (same SoC) has a profile too; whether its touch-capacitive keys scroll is not known.
 - 🟡 **P0** E1: Edit and the long-press popup written for WebAppMgr (through the pages'
   line to the shell, `services/shellhost`), not run.
 - 🟡 **P0** The one-process audit (docs/DEVICE-AUDIT.md): what a page did by calling the

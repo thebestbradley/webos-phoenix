@@ -212,6 +212,8 @@ Item {
         pixelsPerMm: root.panelPixelsPerMm
         keyboardWidthMm: root.simDeviceProfile && root.simDeviceProfile.keyboard ? root.simDeviceProfile.keyboard.width : 0
         layout: status.hardwareKeyboardPrefs && status.hardwareKeyboardPrefs.layout ? status.hardwareKeyboardPrefs.layout : "auto"
+        keySurface: Object.keys(DeviceConfig.keySurface).length > 0
+        orange: DeviceConfig.orangeKey !== ""
     }
     // Its Orange characters, where the device's device.json has none (the
     // Communicator's legends are not known yet: SimHardwareKeyboard).

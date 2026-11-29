@@ -25,7 +25,7 @@ TABLE = os.path.join(FILES, "device-profiles.json")
 PROFILES_PY = os.path.join(FILES, "device-profiles.py")
 SELECT = os.path.join(FILES, "phoenix-device-select")
 VM_SH = os.path.join(REPO, "scripts", "vm.sh")
-IDS = ["clicks-communicator", "fairphone-fp6", "ayn-odin2portal", "pinephonepro", "pinetab2", "raspberrypi4-64"]
+IDS = ["clicks-communicator", "minimal-phone-2", "fairphone-fp6", "ayn-odin2portal", "pinephonepro", "pinetab2", "raspberrypi4-64"]
 
 failures = []
 checks = 0
@@ -105,6 +105,21 @@ check("clicks-communicator: no corners or cutout known, and the notes say so",
       "displayCornerRadius" not in cc and "displayCutouts" not in cc and "cutout" in cc_profile.get("notes", ""))
 check("clicks-communicator: the keyboard drawn under the screen has a size",
       cc_profile.get("keyboard", {}).get("width", 0) > 0 and cc_profile.get("keyboard", {}).get("height", 0) > 0)
+# The Minimal Phone 2 (the owner, 29 November 2026): the same SoC, a
+# built-in QWERTY keyboard; 3.92" 1080x1240 is ~420 ppi, density 2.25. Its
+# keys' touch, fingerprint reader and light are unconfirmed: no keySurface.
+mp = json.load(open(os.path.join(FILES, "minimal-phone-2", "device.json")))
+mp_profile = [p for p in profiles if p["id"] == "minimal-phone-2"][0]
+check("minimal-phone-2: a built-in QWERTY keyboard", mp.get("hardwareKeyboard", {}).get("builtIn") is True
+      and mp["hardwareKeyboard"].get("layouts") == ["qwerty"])
+check("minimal-phone-2: 1080x1240 at 3.92\", density 2.25", mp_profile["panel"] == {"width": 1080, "height": 1240}
+      and mp_profile["diagonal"] == 3.92 and mp.get("density") == 2.25)
+check("minimal-phone-2: no key surface until it is confirmed, and the notes say so",
+      "keySurface" not in mp and "keySurface" in mp_profile.get("notes", ""))
+check("minimal-phone-2: 8 GB (12 GB founders'), the Communicator's 8 cores", mp_profile["memoryMiB"] == 8192
+      and "12 GB" in mp_profile.get("notes", "") and mp_profile["cpus"] == cc_profile["cpus"])
+check("minimal-phone-2: no corners or cutout known", "displayCornerRadius" not in mp and "displayCutouts" not in mp
+      and "cutout" in mp_profile.get("notes", ""))
 for p in profiles:
     hk = json.load(open(os.path.join(FILES, p["config"], "device.json"))).get("hardwareKeyboard")
     if hk is not None:

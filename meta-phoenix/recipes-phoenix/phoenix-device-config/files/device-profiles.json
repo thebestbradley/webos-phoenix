@@ -15,6 +15,19 @@
             "notes": "No corner radius or camera cutout is published: square corners and no cutout assumed (unverified). keyboard: the hardware keyboard under the screen, in mm, an estimate from Clicks' photographs, for the simulator's drawing only. The key surface's evdev name and the Orange and Sym keys are not known until units ship (docs/CLICKS-COMMUNICATOR.md, 1)."
         },
         {
+            "id": "minimal-phone-2",
+            "name": "Minimal Phone 2",
+            "config": "minimal-phone-2",
+            "panel": { "width": 1080, "height": 1240 },
+            "orientation": "portrait",
+            "diagonal": 3.92,
+            "cpus": 8,
+            "memoryMiB": 8192,
+            "buttons": ["power", "volumeUp", "volumeDown"],
+            "keyboard": { "width": 64, "height": 30 },
+            "notes": "Memory: 8 GB; 12 GB in the founders' (Kickstarter and pre-order) edition and the 512 GB model. No corner radius or camera cutout is published: square corners and no cutout assumed (unverified). The maker says the keyboard is touch-capacitive (\"It can also detect touch\", minimalcompany.com), but not how it reaches the system, so keySurface is left unset; the fingerprint reader and the notification light are unconfirmed too. keyboard: its size in mm, an estimate from the 122.6 mm body, for the simulator's drawing only."
+        },
+        {
             "id": "fairphone-fp6",
             "name": "Fairphone (Gen. 6)",
             "config": "fairphone-fp6",

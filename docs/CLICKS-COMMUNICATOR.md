@@ -161,6 +161,11 @@ tested; the device side is written and waits for units (GAPS V10).
   or off, in dock mode and outdoors. The simulator's drawing goes dark with
   the screen. Following the ambient light more finely than "outdoors" is
   left.
+- **The Minimal Phone 2** (same SoC; the owner, 29 November 2026) has a
+  profile beside it, `--device minimal-phone-2`: 3.92" 1080x1240, ~420 ppi,
+  density 2.25; a built-in QWERTY keyboard drawn with the same component;
+  no `keySurface` until its touch-capacitive keys are understood
+  (HARDWARE.md, "Device profiles").
 - **Left for hardware:** the surface's evdev name and kind, the keys
   Orange and Sym send, Clicks' printed Orange legends, and how the panel is
   mounted (`compositor.env` assumes upright); then a run on the device.
