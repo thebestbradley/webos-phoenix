@@ -178,6 +178,10 @@ bool KeyboardAccess::deliverPress(QWindow *window, QKeyEvent *key)
     Qt::KeyboardModifiers mods = key->modifiers();
     bool sent = false;
 
+    // What the key types: its Orange character, if it has one now (also
+    // what it repeats).
+    int sendKey = code;
+    QString text = key->text();
     if (latches(code)) {
         m_modifierDown = code;
         m_otherSinceModifier = false;
@@ -187,8 +191,6 @@ bool KeyboardAccess::deliverPress(QWindow *window, QKeyEvent *key)
         const Qt::KeyboardModifiers extra = m_latched | m_locked;
         mods |= extra;
         // Orange (Alt) with a key that has an Orange character: that.
-        int sendKey = code;
-        QString text = key->text();
         bool alternate = false;
         if ((mods & Qt::AltModifier) && !m_alternates.isEmpty() && text.size() == 1) {
             const QString alt = m_alternates.value(text.toLower()).toString();
@@ -222,8 +224,9 @@ bool KeyboardAccess::deliverPress(QWindow *window, QKeyEvent *key)
     if (m_customRepeat && m_repeatDelay > 0 && !isModifierKey(code)) {
         m_repeatWindow = window;
         m_repeatKey = code;
+        m_repeatSendKey = sendKey;
         m_repeatMods = mods;
-        m_repeatText = key->text();
+        m_repeatText = text;
         m_repeatScan = key->nativeScanCode();
         m_repeatVirtual = key->nativeVirtualKey();
         m_repeatNativeMods = key->nativeModifiers();
@@ -345,6 +348,16 @@ Qt::KeyboardModifiers KeyboardAccess::strippedModifiers() const
     if (!remapTarget(Qt::Key_Alt).isEmpty()) m |= Qt::AltModifier;
     if (!remapTarget(Qt::Key_Meta).isEmpty()) m |= Qt::MetaModifier;
     return m;
+}
+
+QString KeyboardAccess::translatedText(const QString &layout, const QString &text) const
+{
+    int key = 0;
+    QString t = text;
+    const bool shift = text.size() == 1 && text.at(0).isUpper();
+    if (!translate(layout, 0, shift, &key, &t))
+        return text;
+    return t;
 }
 
 bool KeyboardAccess::translate(const QString &layout, int key, bool shift, int *outKey, QString *outText)
@@ -537,7 +550,9 @@ bool KeyboardAccess::filterKey(QWindow *window, QKeyEvent *key)
         if (m_customRepeat || m_bounced.contains(code) || (m_slow && code == m_slowKey))
             return true;
         if (type == QEvent::KeyPress && m_stickyPressed.contains(code)) {
-            send(window, type, code, m_stickyMods, key->text(), true,
+            // As the press was sent: an Orange character repeats as itself.
+            const QPair<int, QString> as = m_sentAs.value(code);
+            send(window, type, as.first ? as.first : code, m_stickyMods, as.first ? as.second : key->text(), true,
                  key->nativeScanCode(), key->nativeVirtualKey(), key->nativeModifiers());
             return true;
         }
@@ -608,7 +623,7 @@ void KeyboardAccess::timerEvent(QTimerEvent *event)
             return;
         }
         m_repeatTimer.start(qMax(10, m_repeatInterval), Qt::PreciseTimer, this);
-        send(m_repeatWindow, QEvent::KeyPress, m_repeatKey, m_repeatMods, m_repeatText, true,
+        send(m_repeatWindow, QEvent::KeyPress, m_repeatSendKey, m_repeatMods, m_repeatText, true,
              m_repeatScan, m_repeatVirtual, m_repeatNativeMods);
         return;
     }

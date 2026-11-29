@@ -140,6 +140,11 @@ public:
     // text it types there. False when the layout leaves it as it is.
     static bool translate(const QString &layout, int key, bool shift, int *outKey, QString *outText);
 
+    // What a US keyboard's key typing `text` types in `layout` (translate;
+    // the text itself where the layout leaves it): phoenix-sim's drawn
+    // keyboard labels its keys with it.
+    Q_INVOKABLE QString translatedText(const QString &layout, const QString &text) const;
+
     // Drops latched and locked modifiers (sticky keys off, the lock screen).
     Q_INVOKABLE void clearModifiers();
 
@@ -235,7 +240,8 @@ private:
     // Repeat.
     QBasicTimer m_repeatTimer;
     QPointer<QWindow> m_repeatWindow;
-    int m_repeatKey = 0;
+    int m_repeatKey = 0;            // the key held
+    int m_repeatSendKey = 0;        // what it types (an Orange character's key)
     Qt::KeyboardModifiers m_repeatMods;
     QString m_repeatText;
     quint32 m_repeatScan = 0, m_repeatVirtual = 0, m_repeatNativeMods = 0;

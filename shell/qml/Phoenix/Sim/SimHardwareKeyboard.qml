@@ -38,30 +38,46 @@ Rectangle {
     property real keyboardWidthMm: 66
     // "auto" / "qwerty", "qwertz" or "azerty".
     property string layout: "auto"
+    // The keys are a touch surface (device.json keySurface): drags and the
+    // wheel over them go to Shell.keySurface. Off (the Minimal Phone 2,
+    // whose keys' touch is not confirmed): a click is a key, and that is all.
+    property bool keySurface: true
 
-    readonly property var alternates: ({
+    // The keyboard has an Orange key (device.json orangeKey): its
+    // characters are drawn and typed. Without one (the Minimal Phone 2's
+    // is not known), none.
+    property bool orange: true
+    readonly property var alternates: !orange ? ({}) : ({
         q: "#", w: "1", e: "2", r: "3", t: "(", y: ")", u: "_", i: "-", o: "+", p: "@",
         a: "*", s: "4", d: "5", f: "6", g: "/", h: ":", j: ";", k: "'", l: "\"",
         z: "7", x: "8", c: "9", v: "?", b: "!", n: ",", m: ".", ",": "0", ".": "$"
     })
 
-    // The rows, in key widths (ten a row): [label, Qt key, text, width].
+    // The keys by their place on a US keyboard, as the keyboard's scan
+    // codes arrive: [label, Qt key, text, width]. A key sends its US key
+    // and character, and KeyboardAccess applies the layout once (Settings >
+    // Text Assist > Hardware Keyboard, the same preference as `layout`);
+    // its label is what that makes of it (KeyboardAccess.translatedText).
+    // AZERTY's keyboard has its own shape: M beside L, as French keyboards.
     function rows(layout) {
-        function letters(s) {
-            return s.split("").map(function (c) { return [c.toUpperCase(), c.toUpperCase().charCodeAt(0), c, 1]; });
+        var access = shell ? shell.keyboardAccess : null;
+        function key(us, width) {
+            var label = access ? access.translatedText(layout, us) : us;
+            return [label.toUpperCase(), us.toUpperCase().charCodeAt(0), us, width || 1];
         }
-        var shift = ["⇧", Qt.Key_Shift, "", 1.5];
-        var back = ["⌫", Qt.Key_Backspace, "\b", 1];
-        var enter = ["↵", Qt.Key_Return, "\r", 1.5];
-        var bottom = [["123", Qt.Key_Alt, "", 2], [",", Qt.Key_Comma, ",", 1], ["", Qt.Key_Space, " ", 5],
-                      [".", Qt.Key_Period, ".", 1], ["@", Qt.Key_At, "@", 1]];
+        function keys(s) { return s.split("").map(function (c) { return key(c); }); }
+        var shift = ["\u21e7", Qt.Key_Shift, "", 1.5];
+        var back = ["\u232b", Qt.Key_Backspace, "\b", 1];
+        var enter = ["\u21b5", Qt.Key_Return, "\r", 1.5];
+        var orange = ["123", Qt.Key_Alt, "", 2];
+        var space = ["", Qt.Key_Space, " ", 5];
         if (layout === "azerty")
-            return [letters("azertyuiop"), letters("qsdfghjklm"),
-                    [shift].concat(letters("wxcvbn"), [back, enter]), bottom];
-        var r1 = layout === "qwertz" ? "qwertzuiop" : "qwertyuiop";
-        var r3 = layout === "qwertz" ? "yxcvbnm" : "zxcvbnm";
-        return [letters(r1), letters("asdfghjkl").concat([back]),
-                [shift].concat(letters(r3), [["↵", Qt.Key_Return, "\r", 1.5]]), bottom];
+            return [keys("qwertyuiop"), keys("asdfghjkl;"),
+                    [shift].concat(keys("zxcvbn"), [back, enter]),
+                    [orange, key("m"), space, key(","), key(".")]];
+        return [keys("qwertyuiop"), keys("asdfghjkl").concat([back]),
+                [shift].concat(keys("zxcvbnm"), [enter]),
+                [orange, key(","), space, key("."), key("/")]];
     }
 
     // The keys laid out: {label, key, text, x, y, w, h} in this item's pixels.
@@ -78,7 +94,7 @@ Rectangle {
                 var k = rs[r][i];
                 out.push({ label: k[0], key: k[1], text: k[2], x: x, y: gap + r * rowH,
                            w: k[3] * unit - gap, h: rowH - gap,
-                           alt: alternates[k[2]] || "" });
+                           alt: k[2].trim() !== "" && k[0].length === 1 ? (alternates[k[0].toLowerCase()] || "") : "" });
                 x += k[3] * unit;
             }
         }
@@ -147,9 +163,12 @@ Rectangle {
         onPressed: (e) => {
             swiped = false;
             kb.pressedKey = kb.keyAt(e.x, e.y) || {};
-            kb.shell.keySurface.touchBegin(e.x / kb.pixelsPerMm, e.y / kb.pixelsPerMm);
+            if (kb.keySurface)
+                kb.shell.keySurface.touchBegin(e.x / kb.pixelsPerMm, e.y / kb.pixelsPerMm);
         }
         onPositionChanged: (e) => {
+            if (!kb.keySurface)
+                return;
             kb.shell.keySurface.touchMove(e.x / kb.pixelsPerMm, e.y / kb.pixelsPerMm);
             if (kb.shell.keySurface.axis === "h" || kb.shell.keySurface.axis === "v") {
                 swiped = true;
@@ -158,20 +177,26 @@ Rectangle {
         }
         onReleased: (e) => {
             var k = kb.pressedKey;
-            kb.shell.keySurface.touchEnd();
+            if (kb.keySurface)
+                kb.shell.keySurface.touchEnd();
             kb.pressedKey = {};
             // A press: the key (a swipe types nothing).
             if (!swiped && k && k.key)
                 kb.type(k);
         }
         onCanceled: {
-            kb.shell.keySurface.touchEnd();
+            if (kb.keySurface)
+                kb.shell.keySurface.touchEnd();
             kb.pressedKey = {};
         }
         // A trackpad's swipe (pixels) or a mouse wheel's notches over the
         // keys: the surface as a wheel (KeySurface.wheel: 120 a notch). The
         // momentum is the surface's own: the system's is not used.
         onWheel: (e) => {
+            if (!kb.keySurface) {
+                e.accepted = false;
+                return;
+            }
             if (e.phase === Qt.ScrollMomentum)
                 return;
             var s = kb.shell.keySurface;

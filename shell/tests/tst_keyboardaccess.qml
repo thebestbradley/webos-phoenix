@@ -230,6 +230,32 @@ Item {
             compare(access.latchedModifiers, 0);
         }
 
+        // A held key with Orange repeats its Orange character, from the
+        // keyboard's own repeat and from KeyboardAccess's (it repeated the
+        // plain letter: "1www").
+        function test_orangeRepeat() {
+            access.latchingModifiers = Qt.ShiftModifier | Qt.AltModifier;
+            access.alternates = { w: "1" };
+            // The keyboard's own repeat.
+            keyClick(Qt.Key_Alt);
+            KeyInjector.sendHardwareKey(field, true, Qt.Key_W, 0, "w");
+            KeyInjector.sendHardwareKey(field, true, Qt.Key_W, 0, "w", true);
+            KeyInjector.sendHardwareKey(field, true, Qt.Key_W, 0, "w", true);
+            KeyInjector.sendHardwareKey(field, false, Qt.Key_W, 0, "w");
+            compare(field.text, "111", "the keyboard's repeat");
+            // Ours (custom repeat).
+            field.text = "";
+            access.customRepeat = true;
+            access.repeatDelay = 100;
+            access.repeatInterval = 40;
+            keyClick(Qt.Key_Alt);
+            KeyInjector.sendHardwareKey(field, true, Qt.Key_W, 0, "w");
+            wait(260);
+            KeyInjector.sendHardwareKey(field, false, Qt.Key_W, 0, "w");
+            verify(field.text.length >= 3, field.text);
+            compare(field.text.replace(/1/g, ""), "", "custom repeat: " + field.text);
+        }
+
         // The Sym key on its own (the Pre's: Control, PreKeymap.h:42).
         function test_symKey() {
             access.symKey = Qt.Key_Control;
