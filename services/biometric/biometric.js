@@ -195,6 +195,7 @@ function createBiometric(deps) {
     function keysStarting(prefix) { return Object.keys(requests).filter(function (k) { return k.indexOf(prefix) === 0; }); }
     function enrolling() { return requests.enroll || null; }
     var broker = deps.prompts || createPromptBroker({ now: deps.now, random: deps.random, setTimeout: deps.setTimeout });
+    var promptWatchers = new Map();   // emit -> its phoenix/prompts wrapper in the broker
     var log = deps.log || function () {};
 
     function load() {
@@ -683,7 +684,15 @@ function createBiometric(deps) {
         },
         "phoenix/prompts": function (p, sender, emit) {
             if (!deps.isShell(sender)) return Promise.resolve(fail("DENIED", "Only the shell shows approvals"));
-            if (p.subscribe && emit) broker.watch(function (prompt) { emit(ok({ subscribed: true, prompt: prompt })); });
+            if (p.subscribe && emit) {
+                // The broker removes watchers by identity, so keep the
+                // wrapper by its emit for unwatch; a resubscription with
+                // the same emit replaces the one before it.
+                var wrapper = function (prompt) { emit(ok({ subscribed: true, prompt: prompt })); };
+                if (promptWatchers.has(emit)) broker.unwatch(promptWatchers.get(emit));
+                promptWatchers.set(emit, wrapper);
+                broker.watch(wrapper);
+            }
             var r = ok({ prompt: broker.current() });
             if (p.subscribe) r.subscribed = true;
             return Promise.resolve(r);
@@ -708,7 +717,10 @@ function createBiometric(deps) {
 
     function unwatch(emit) {
         statusWatchers = statusWatchers.filter(function (w) { return w !== emit; });
-        broker.unwatch(emit);
+        if (promptWatchers.has(emit)) {
+            broker.unwatch(promptWatchers.get(emit));
+            promptWatchers.delete(emit);
+        }
     }
 
     return {
