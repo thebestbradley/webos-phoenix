@@ -9,7 +9,7 @@
 //
 //   previews          Screen & Lock > Show previews when locked (lockScreenPreviews)
 //   lockNotifications Screen & Lock > Show notifications when locked (showAlertsWhenLocked)
-//   blink             Screen & Lock > Blink notifications (blinkNotifications)
+//   blink             Screen & Lock > Notification light > Blink notifications (BlinkNotifications, the original's key)
 //   screenTimeout     Screen & Lock > Turn off after (screenTimeout, its choices)
 //   systemSounds      Sounds > System sounds (systemSounds)
 //   keyboardClicks    Sounds > Keyboard clicks (x_palm_virtualkeyboard_prefs.TapSounds)
@@ -37,7 +37,7 @@ var TIMEOUTS = [30, 60, 120, 180, 300];   // Settings > Screen & Lock's choices 
 var SETTINGS = {
     previews: { key: "lockScreenPreviews", dflt: true },
     lockNotifications: { key: "showAlertsWhenLocked", dflt: true },
-    blink: { key: "blinkNotifications", dflt: true },
+    blink: { key: "BlinkNotifications", dflt: true },
     systemSounds: { key: "systemSounds", dflt: true },
     keyboardClicks: { key: "x_palm_virtualkeyboard_prefs", field: "TapSounds", dflt: true },
     highContrast: { key: "accessibility", field: "highContrast", dflt: false },

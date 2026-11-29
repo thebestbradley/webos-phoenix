@@ -189,6 +189,81 @@ goes further:
   a `com.palm.leds`-style Luna service, so apps keep webOS's API. In the
   simulator, a light at the screen's edge.
 
+**Built (29 November 2026, `cloud/clicks-light`).** In the simulator,
+tested; the device side is written and waits for units (GAPS N10).
+
+- **What the original did** (luna-sysmgr; the shell follows it): the
+  throbber is CoreNaviManager's (`CoreNaviManager.cpp:444-660`). Each
+  window with new content holds a request (`WebAppMgrProxy.cpp:380-393`):
+  every Enyo dashboard while it has unread layers, again when layers are
+  added (`DashboardContent.js:73-152`), and a popup alert opened with
+  `throb` (`windows.js:180-188`); a banner alone never did. With any
+  request it double-pulses (`ledDoublePulse`: 150 ms up, 100 ms held,
+  100 ms apart, then 3 s dark, `:577-580`) at 50, or 100 outdoors
+  (`:544-570`; its night-time 15/25 never runs, as `tm_hour > 6 ||
+  tm_hour < 22` is always true, `:555`), **only while the display is
+  off** (`:573`, `:604-628`). The display coming on stops it and keeps the
+  requests; unlocking, or Power on the lock screen, clears them all
+  (`:648-649`; `DisplayStates.cpp:1289-1293`). Of the two preferences in
+  `conf/defaultPreferences.txt`, only `BlinkNotifications` was read, into
+  `ledThrobberEnabled` (`Preferences.cpp:577-582`). No Luna service for
+  the LED existed: apps used `PalmSystem.addNewContentIndicator`, which
+  WebAppMgr passed to LunaSysMgr.
+- **Phoenix the same:** `NotificationLight.qml` keeps the requests (each
+  notification row, again when a layer is pushed on it; not live
+  activities; `PalmSystem.addNewContentIndicator` and
+  `removeNewContentIndicator`, now real in both runtimes, through
+  shellhost on a device) and `NotificationLight.js` makes the light's
+  program: the original's pulse, timing, brightness and rules.
+  `BlinkNotifications` (the original's key; Settings used to write
+  `blinkNotifications`, still read) is whether notifications light it;
+  `LEDThrobberEnabled` is the light at all.
+- **Colours:** a contact's first (Contacts > Edit > Tones > Light colour,
+  kept in `org.webosphoenix.contacttone:1` with the message tone, the
+  record Phoenix already keeps beside the person, readable by Phone and
+  Messaging; a text or a missed call from them carries `lightColor`),
+  then the user's per app (Settings), then the app icon's dominant colour
+  (`ImageTools.dominantColor`: hue-binned, weighted by opacity and
+  saturation, at full value; worked out once per app), else white.
+- **Patterns by kind:** missed call three pulses; message the original's
+  two; reminder or alarm one slow breath; other apps two; low battery
+  (10% or less, no charger) a red blink every 5 s; charging steady amber,
+  green or off once full, **off by default** (Clicks describes it as an
+  option). Several pending: each colour and pattern once, in the order
+  they came, then again. Notifications come before the battery.
+- **Settings > Screen & Lock > Notification light** (`NotificationLight.tsx`;
+  deep link `{page: "screen", section: "light"}`): the light, Blink
+  notifications, what lights it (each kind), the per-app colours, quiet
+  hours and "dark with Do Not Disturb" (the ringer switch silent, which is
+  Phoenix's Do Not Disturb). It sits under Screen & Lock, where the Blink
+  toggle was, because a top-level Notifications page needs a launcher icon
+  of its own (new art).
+- **The kill switch's hook:** `shell.notificationLight.suppressed`, one
+  state; while true the light stays dark. Lane 4 sets it.
+- **Backend:** `phoenix-devices`' `NotificationLed` drives the LED
+  device.json names (`notificationLight: {"led", "multicolor"}`; HARDWARE.md,
+  "Device configuration"), never guessed: the colour to `multi_intensity`
+  in `multi_index`'s order, the pattern as the `pattern` trigger's
+  brightness/ms pairs (`repeat` -1, or 1 with several colours, each in
+  turn), else the `timer` trigger's `delay_on`/`delay_off`, else steady.
+  A single-colour LED (the Pre's) shows the patterns only. The shell sends
+  the program to `com.palm.display/phoenix/light` (shell only, like the
+  display reports); there is no app-facing LED API, as there was none.
+- **The simulator:** `--device clicks-communicator` draws the Signal
+  Light on the right side (the profile's `light`; `SimNotificationLight.qml`),
+  live colour, pattern and brightness, over the dark screen; Device >
+  Notification Light > Test Pulse, and Mark Notifications Seen;
+  `--scene notificationlight`.
+- **Tests:** `tst_notificationlight` (the rules, the shell over the
+  simulator's source), `tst_lsmstatus`, `devices-test` (a fake multicolour
+  LED with the pattern trigger, a single-colour one with the timer, the
+  service), Settings' vitest (`NotificationLight.test.tsx`),
+  `tools/test-community.cjs` (the Settings page, Contacts' Light colour
+  and a text carrying it), `tools/test-device-profiles.py`.
+- **Left for hardware:** the Signal Light's LED name (and whether it is a
+  multicolour LED with the pattern trigger), then a run on the device. The
+  Minimal Phone 2's light is unconfirmed, so its profile has none.
+
 ### 3. Fingerprint
 
 - **Settings > Security > Fingerprints:** enrol a finger, name it, remove it.

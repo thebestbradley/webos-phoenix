@@ -15,5 +15,9 @@
         "notchMm": 2,
         "grab": true
     },
-    "keyboardBacklight": ""
+    "keyboardBacklight": "",
+    "notificationLight": {
+        "led": "",
+        "multicolor": true
+    }
 }

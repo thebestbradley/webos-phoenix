@@ -588,6 +588,18 @@ Item {
             lunaCall("luna://com.palm.display/phoenix/report", report, function() {});
     }
 
+    // The notification light (NotificationLight.qml's program): to the LED
+    // phoenix-devices drives (com.palm.display/phoenix/light; device.json's
+    // notificationLight.led). Its reply says what the light is.
+    signal newContentIndicator(string appId, string id, bool on)
+    property var notificationLightInfo: ({ available: false })
+    function notificationLight(program) {
+        lunaCall("luna://com.palm.display/phoenix/light", program || { entries: [] }, function(r) {
+            if (r && r.returnValue !== false)
+                source.notificationLightInfo = r;
+        });
+    }
+
     // The shell's own vibrations (a banner's "vibrate"): the motor.
     function vibrate(request) {
         if (request.name)
@@ -751,11 +763,19 @@ Item {
             }
             notify(target, payload.title || "", payload.body || "", payload.params,
                    { tag: payload.tag ? String(payload.tag) : "", actions: payload.actions || null,
-                     group: payload.group ? String(payload.group) : "" });
+                     group: payload.group ? String(payload.group) : "",
+                     // The notification light (Phoenix): the sender's contact's
+                     // colour (Contacts' Light colour) and its kind.
+                     lightColor: payload.lightColor ? String(payload.lightColor) : "",
+                     lightKind: payload.lightKind ? String(payload.lightKind) : "" });
             if (payload.soundClass || payload.soundFile) {
                 var ns = _soundArgs(payload);
                 soundRequested(target, ns[0], ns[1], ns[2]);
             }
+        } else if (type === "newContent") {
+            // PalmSystem.addNewContentIndicator / removeNewContentIndicator
+            // (the light's requests, NotificationLight.qml).
+            newContentIndicator(appId, String(payload.id || ""), payload.op !== "remove");
         } else if (type === "ongoing") {
             setOngoing(appId, payload);
         } else if (type === "activeCallBanner") {
@@ -960,7 +980,9 @@ Item {
                                      params: params && typeof params === "object" ? JSON.stringify(params) : (typeof params === "string" ? params : ""),
                                      windowKey: "", clickableWhenLocked: false, ongoing: false, progress: -1,
                                      tag: extra && extra.tag ? extra.tag : "", actions: acts ? JSON.stringify(acts) : "",
-                                     time: Date.now(), dashboardTitle: "", dashboardBody: "" },
+                                     time: Date.now(), dashboardTitle: "", dashboardBody: "",
+                                     lightColor: extra && extra.lightColor ? extra.lightColor : "",
+                                     lightKind: extra && extra.lightKind ? extra.lightKind : "" },
                     extra && extra.group ? String(extra.group) : "");
     }
 

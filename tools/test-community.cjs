@@ -8,9 +8,10 @@
 //     system preference that reaches the shell as the systemStatus tweaks;
 //     Settings > Sounds & Ringtones >
 //     Repeat alerts and Screen & Lock > Show previews likewise;
-//   - Contacts' Tones (compat app/phoenix-tones.js): a ringtone and a
-//     message tone picked for a contact are kept, and a text from them
-//     sounds its message tone;
+//   - Contacts' Tones (compat app/phoenix-tones.js): a ringtone, a
+//     message tone and a light colour picked for a contact are kept, and a
+//     text from them sounds its message tone and carries its light colour
+//     (the shell's notification light, docs/CLICKS-COMMUNICATOR.md 2);
 //   - Email's cycling new-mail dashboard (compat source/phoenix-dashboard.js):
 //     on, a new-mail dashboard is the cycling one, which shows one email at
 //     a time with its time and deletes the one shown.
@@ -165,6 +166,18 @@ async function main() {
         await until(() => lastStatus().lockScreenPreviews === false, "Show previews off reaches the shell");
         await svc(st, "luna://com.webos.service.systemservice/setPreferences", { lockScreenPreviews: true });
 
+        // Screen & Lock > Notification light (docs/CLICKS-COMMUNICATOR.md, 2): the
+        // original's Blink Notifications and Phoenix's own reach the shell.
+        await st.click("[data-testid='notification-light']");
+        await st.click("[data-testid='light-blink-toggle']");
+        await until(() => (lastStatus().notificationLight || {}).blink === false, "Blink notifications off reaches the shell");
+        await st.click("[data-testid='light-blink-toggle']");
+        await st.click("[data-testid='light-kind-charging-toggle']");
+        await until(() => ((lastStatus().notificationLight || {}).patterns || {}).charging === true, "charging's light on reaches the shell");
+        await st.click("[data-testid='light-quiet-toggle']");
+        await until(() => ((lastStatus().notificationLight || {}).quietHours || {}).enabled === true, "quiet hours reach the shell");
+        await st.screenshot({ path: path.join(outDir, "notification-light.png"), fullPage: true });
+
         // ---- Contacts: a contact's ringtone and message tone ----------------------------------------
         const ct = await context.newPage();
         watch(ct, "contacts");
@@ -191,6 +204,10 @@ async function main() {
         await ct.getByText("Ringtone", { exact: true }).first().click();
         await ct.locator(".enyo-popup:visible").getByText("Notification", { exact: true }).click();
         await until(async () => await tonesRow("phoenixRingtoneName") === "Notification", "the ringtone picked shows");
+        check(await tonesRow("phoenixLightName") === "App's colour", "Edit has Light colour, the app's by default");
+        await ct.getByText("Light colour", { exact: true }).first().click();
+        await ct.locator(".enyo-popup:visible").getByText("Purple", { exact: true }).click();
+        await until(async () => await tonesRow("phoenixLightName") === "Purple", "the light colour picked shows");
         await ct.waitForTimeout(300);
         await ct.screenshot({ path: path.join(outDir, "contacts-tones.png") });
         await ct.locator(".enyo-button:visible", { hasText: "Done" }).first().click();
@@ -203,15 +220,22 @@ async function main() {
             const t = (await svc(ct, "luna://com.palm.db/find", { query: { from: "org.webosphoenix.contacttone:1" } })).results;
             return t.some((x) => x.personId === id && x.messageTone.location === "/usr/palm/sounds/phone.wav");
         }, "the message tone is kept beside the person (org.webosphoenix.contacttone:1)");
+        await until(async () => {
+            const id = (await priya())._id;
+            const t = (await svc(ct, "luna://com.palm.db/find", { query: { from: "org.webosphoenix.contacttone:1" } })).results;
+            return t.some((x) => x.personId === id && x.lightColor === "#af52de" && x.messageTone.location === "/usr/palm/sounds/phone.wav");
+        }, "the light colour is kept with it, the message tone too");
         const before = host.length;
         await ct.evaluate(() => window.__phoenixRuntime.simulateIncomingSms({ from: "(415) 555-0123", text: "On my way" }));
         await until(() => host.slice(before).some((m) => m.type === "notification" && m.payload.title === "Priya Nair"
-                                                     && m.payload.soundFile === "/usr/palm/sounds/phone.wav"),
-                    "a text from her sounds her message tone");
+                                                     && m.payload.soundFile === "/usr/palm/sounds/phone.wav"
+                                                     && m.payload.lightColor === "#af52de" && m.payload.lightKind === "message"),
+                    "a text from her sounds her message tone and lights her colour");
         await ct.evaluate(() => window.__phoenixRuntime.simulateIncomingSms({ from: "(415) 555-0163", text: "Dinner?" }));
         await until(() => host.slice(before).some((m) => m.type === "notification" && m.payload.title === "Marcus Chen"
-                                                     && !m.payload.soundFile && m.payload.soundClass === "notifications"),
-                    "a text from someone without one sounds the notification tone");
+                                                     && !m.payload.soundFile && m.payload.soundClass === "notifications"
+                                                     && !m.payload.lightColor),
+                    "a text from someone without one sounds the notification tone, in the app's colour");
 
         // ---- Email: the cycling new-mail dashboard -----------------------------------------------------
         const mail = await context.newPage();

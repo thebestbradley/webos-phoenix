@@ -502,6 +502,30 @@ Item {
             font.pixelSize: 13
         }
     }
+    // Over the dark screen: the device's own edge, turned and zoomed with
+    // it (handset), where the notification light shows while the screen is
+    // off.
+    Item {
+        anchors.centerIn: parent
+        width: handset.width
+        height: handset.height
+        scale: handset.scale
+        rotation: handset.rotation
+        // The notification light, on the edge its profile puts it, for a
+        // device whose device.json has one (DeviceConfig.hasNotificationLight):
+        // the Communicator's Signal Light on its side (SimNotificationLight).
+        SimNotificationLight {
+            id: notificationLightDrawing
+            objectName: "simNotificationLight"
+            visible: DeviceConfig.hasNotificationLight
+            program: windows.notificationLightProgram
+            multicolor: DeviceConfig.notificationLight.multicolor !== false
+            edge: root.simDeviceProfile && root.simDeviceProfile.light ? root.simDeviceProfile.light.edge || "right" : "right"
+            at: root.simDeviceProfile && root.simDeviceProfile.light && typeof root.simDeviceProfile.light.at === "number"
+                ? root.simDeviceProfile.light.at * (root.height - root.keyboardHeight) / Math.max(1, root.height) : 0.2
+            pixelsPerMm: root.panelPixelsPerMm > 0 ? root.panelPixelsPerMm : 10
+        }
+    }
 
     // Turn the device a quarter turn (steps: 1 counter-clockwise, -1
     // clockwise) or to an orientation; the window turns with it.
@@ -1109,6 +1133,16 @@ Item {
         // otherwise), so with none Just Type opens, its field focused (not
         // over the lock screen, where only its PIN or password field takes
         // the keyboard, nor in First Use).
+        // The notification light (SimNotificationLight): one pulse in its
+        // default colour, whatever the screen, for a device that has one.
+        { id: "lightTest", menu: "device", submenu: qsTr("Notification Light"), text: qsTr("Test Pulse"),
+          tip: qsTr("The notification light pulses once (a device whose profile has one: --device clicks-communicator)"),
+          enabled: function () { return DeviceConfig.hasNotificationLight; },
+          run: function () { shell.notificationLight.testPulse(""); } },
+        { id: "lightSeen", menu: "device", submenu: qsTr("Notification Light"), text: qsTr("Mark Notifications Seen"),
+          tip: qsTr("Clear what the light shows, as unlocking does"),
+          enabled: function () { return DeviceConfig.hasNotificationLight; },
+          run: function () { shell.notificationLight.seen(); } },
         { id: "virtualKeyboard", menu: "device", text: qsTr("Show or Hide Virtual Keyboard"), keys: ["Ctrl+Shift+O"], icon: "keyboard-show",
           tip: qsTr("The on-screen keyboard; with no text field in use, Just Type opens with it"),
           label: function () { return shell.keyboardOpen ? qsTr("Hide Virtual Keyboard") : qsTr("Show Virtual Keyboard"); },
@@ -1449,7 +1483,7 @@ Item {
                                    "capturepreview", "justtype", "keyboard", "clipstrip", "assistant", "assistantbird", "assistantbirds", "assistantbirdmoves",
                                    "wakeword", "wakewordlocked", "modal", "systemmenu", "empty",
                                    "airpods", "airpodsbattery", "airpodsmenu", "airpodssettings", "trackeralert",
-                                   "notice", "noticealert"]
+                                   "notice", "noticealert", "notificationlight"]
     readonly property string scene: typeof simScene !== "undefined" ? simScene : ""
     // --scene modal: once Memos is maximized.
     Timer {
@@ -2237,6 +2271,21 @@ Item {
             shell.notifications.bannerActive = false;
             if (scene === "notifystacks")
                 shell.notifications.dashboardOpen = true;
+        } else if (scene === "notificationlight") {
+            // The notification light (docs/CLICKS-COMMUNICATOR.md, 2): a text
+            // from a contact with a purple light colour and a missed call,
+            // then the screen off: the light pulses their colours in turn.
+            // For the picture the drawing holds the first pulse's peak
+            // (SimNotificationLight.frozenAt); --device clicks-communicator
+            // draws it on the side.
+            windows.notify(windows.appIdByTitle("Messaging"), "Ada Palmer", "Are you up?", { threadId: "demo-ada" },
+                           { group: "demo-ada", lightColor: "#af52de", lightKind: "message" });
+            windows.notify(windows.appIdByTitle("Phone"), "Marcus Reyes", "Missed call", { action: "missedcalls" },
+                           { group: "missed-calls", lightKind: "missedCall" });
+            shell.notifications.bannerActive = false;
+            notificationLightDrawing.frozenAt = 250;
+            shell.lock();
+            shell.display.turnOff();
         } else if (scene === "pin" || scene === "emergency") {
             // The PIN panel as it asks for the passcode (nothing is set: the
             // scene only shows it); "emergency" then taps its Emergency Call.

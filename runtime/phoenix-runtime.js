@@ -919,6 +919,17 @@
         shim("updateActiveCallBanner", function (icon, message, startTime) {
             host.postToHost("activeCallBanner", { op: "update", icon: appPath(icon), message: String(message || ""), startTime: +startTime || 0 });
         });
+        // The notification light's requests (the simulator's PalmSystem's;
+        // WebAppMgr has no LunaSysMgr to send NewContentIndicatorEvent to).
+        var indicators = 0;
+        override("addNewContentIndicator", function () {
+            var id = "nci" + (++indicators) + "-" + Date.now();
+            host.postToHost("newContent", { op: "add", id: id });
+            return id;
+        });
+        override("removeNewContentIndicator", function (id) {
+            if (id) host.postToHost("newContent", { op: "remove", id: String(id) });
+        });
         shim("runTextIndexer", function (text, options) { return runtime.textIndexer(text, options); });
         override("simulateMouseClick", simulateMouseClick);
         // Scene transitions: the shell snapshots the card (its surface).
@@ -1054,6 +1065,7 @@
     var activated = true;
 
     var bannerSerial = 0;   // addBannerMessage ids, unique within the app
+    var contentIndicatorSerial = 0;   // addNewContentIndicator ids
     var PalmSystem = {
         identifier: appIdFromLocation() + " 1000",
         appIdentifier: appIdFromLocation(),
@@ -1212,8 +1224,21 @@
         },
         removeBannerMessage: function (id) { host.postToHost("removeBanner", { id: id }); },
         clearBannerMessages: function () { host.postToHost("clearBanners", {}); },
-        addNewContentIndicator: function () { return "nci"; },
-        removeNewContentIndicator: function () {},
+        // The notification light (LunaSysMgr's LED throbber): this window
+        // has new content until it takes it back. Enyo's dashboards ask
+        // while they have unread layers (DashboardContent.js:141-152) and
+        // enyo.windows.openPopup(..., throb) for a popup alert (windows.js:
+        // 186-188), as WebAppMgr sent NewContentIndicatorEvent Add/Remove
+        // to LunaSysMgr (WebAppMgrProxy.cpp:380-393). The shell's
+        // NotificationLight.qml keeps them.
+        addNewContentIndicator: function () {
+            var id = "nci" + (++contentIndicatorSerial) + "-" + Date.now();
+            host.postToHost("newContent", { op: "add", id: id });
+            return id;
+        },
+        removeNewContentIndicator: function (id) {
+            if (id) host.postToHost("newContent", { op: "remove", id: String(id) });
+        },
         // The phone's active-call banner (ActiveCallBanner.cpp): who the call
         // is with, timed from startTime (seconds since 1970); a tap
         // relaunches the app with {action: "activecall"}.
@@ -2063,7 +2088,16 @@
         // again every `minutes` until it is seen, for every app but those
         // set false in `apps`.
         notificationRepeat: { enabled: false, minutes: 2, apps: {} },
-        blinkNotifications: true,
+        // The notification light (LunaSysMgr's conf/defaultPreferences.txt:
+        // LEDThrobberEnabled and BlinkNotifications, both true; only the
+        // second was ever read, Preferences.cpp:577-582). Phoenix: the
+        // first is the light at all, the second whether notifications
+        // light it; notificationLight is Phoenix's own (Settings >
+        // Notifications > Light; the shell's NotificationLight.js settings).
+        LEDThrobberEnabled: true,
+        BlinkNotifications: true,
+        notificationLight: { patterns: {}, appColors: {}, quietHours: { enabled: false, start: "22:00", end: "07:00" },
+                             followDnd: false, chargedColor: "green" },
         // Screen & Lock: seconds until the screen turns off (Phoenix's key
         // for the original's com.palm.display timeout), and how long it
         // stays locked before the PIN or password is asked for ("Lock
@@ -6982,6 +7016,14 @@
                 showAlertsWhenLocked: p.showAlertsWhenLocked !== false,
                 lockScreenPreviews: p.lockScreenPreviews !== false,
                 notificationRepeat: notificationRepeat(p.notificationRepeat),
+                // The notification light (the shell's NotificationLight.js
+                // settings): Phoenix's preferences with the original's two.
+                // blinkNotifications: what Settings wrote before it took the
+                // original's name.
+                notificationLight: Object.assign({}, p.notificationLight || {}, {
+                    enabled: p.LEDThrobberEnabled !== false,
+                    blink: (typeof p.BlinkNotifications === "boolean" ? p.BlinkNotifications : p.blinkNotifications) !== false
+                }),
                 // What the volume keys adjust, as audiod's scenarios
                 // (NativeAlertManager::actOnChanged): the shell's volume
                 // indicator draws the phone, ringtone or music picture.
@@ -7759,7 +7801,7 @@
                     save(st);
                 }
             }
-            if (["rotationLock", "wallpaper", "timeFormat", "showAlertsWhenLocked", "lockScreenPreviews", "notificationRepeat", "screenTimeout", "lockTimeout", "enableALS", "sysUiEnableNextPrevGestures", "appRelaunch", "keyboardShortcuts", "systemSounds", "ringtone", "alerttone",
+            if (["rotationLock", "wallpaper", "timeFormat", "showAlertsWhenLocked", "lockScreenPreviews", "notificationRepeat", "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight", "screenTimeout", "lockTimeout", "enableALS", "sysUiEnableNextPrevGestures", "appRelaunch", "keyboardShortcuts", "systemSounds", "ringtone", "alerttone",
                  "notificationtone", "x_palm_virtualkeyboard_prefs", "x_palm_virtualkeyboard_settings", "x_palm_textinput", "accessibility", "hardwareKeyboard",
                  "dockwallpaper", "dockModeSoundPref", "exhibition", "browserContentBlocker", "browserUserAgent",
                  "networkProxy", "devModeUnlocked"].concat(TWEAK_KEYS).some(function (k) { return k in p; })) {
@@ -9481,16 +9523,30 @@
         // would drop a field of its own). "" for none: the notification tone.
         var CONTACT_TONE_KIND = "org.webosphoenix.contacttone:1";
         runtime.contactToneKind = CONTACT_TONE_KIND;
+        function contactToneFor(person) {
+            if (!person || !person._id) return null;
+            return (dbCall("/find", { query: { from: CONTACT_TONE_KIND, where: [{ prop: "personId", op: "=", val: person._id }] } }).results || [])[0] || null;
+        }
         function messageToneFor(person) {
-            if (!person || !person._id) return "";
-            var t = (dbCall("/find", { query: { from: CONTACT_TONE_KIND, where: [{ prop: "personId", op: "=", val: person._id }] } }).results || [])[0];
+            var t = contactToneFor(person);
             return t && t.messageTone && t.messageTone.location ? String(t.messageTone.location) : "";
         }
-        // The notification for a text from person: its own tone, if it has one.
+        // The person's notification light colour (Contacts' Light colour,
+        // kept in the same record: compat phoenix-tones.js), or "".
+        function lightColorFor(person) {
+            var t = contactToneFor(person);
+            return t && /^#[0-9a-fA-F]{6}$/.test(t.lightColor || "") ? String(t.lightColor) : "";
+        }
+        runtime.contactLightColor = lightColorFor;
+        // The notification for a text from person: its own tone, if it has
+        // one, and its light colour (the shell's NotificationLight.qml).
         function textNotification(fields, person) {
             var tone = messageToneFor(person);
+            var light = lightColorFor(person);
             fields.soundClass = "notifications";
+            fields.lightKind = "message";
             if (tone) fields.soundFile = tone;
+            if (light) fields.lightColor = light;
             return fields;
         }
 

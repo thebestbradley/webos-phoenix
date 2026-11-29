@@ -73,6 +73,7 @@ public:
     {
         Backlight *backlight = nullptr;
         KeyboardLight *keyboardLight = nullptr;
+        NotificationLed *notificationLed = nullptr;
         Vibrator *vibrator = nullptr;
         LightSensor *lightSensor = nullptr;
         Accelerometer *accelerometer = nullptr;
@@ -143,6 +144,9 @@ public:
     static bool onShellReport(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool onShellRequests(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool onShellOrientation(LSHandle *sh, LSMessage *msg, void *ctx);
+    // The notification light's program (devicecore's lightProgram), from
+    // the shell only; replies what the light is (lightJson).
+    static bool onShellLight(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool onAudioStatus(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool onMediaStatus(LSHandle *sh, LSMessage *msg, void *ctx);
     static bool onHeadsetStatus(LSHandle *sh, LSMessage *msg, void *ctx);
@@ -221,6 +225,17 @@ private:
     LightRegions m_light;
     bool m_alsOn = false;
     guint m_lightTimer = 0;
+    // The notification light: the program, the entry showing, the timer
+    // that moves to the next one.
+    LightProgram m_ledProgram;
+    size_t m_ledEntry = 0;
+    guint m_ledTimer = 0;
+    void ledShow();
+    static gboolean ledNext(gpointer self);
+public:
+    // What the notification light is: {available, led, multicolor, trigger}.
+    std::string lightJson() const;
+private:
     OrientationFilter m_orientation;
     bool m_accelOn = false;
     guint m_accelTimer = 0;

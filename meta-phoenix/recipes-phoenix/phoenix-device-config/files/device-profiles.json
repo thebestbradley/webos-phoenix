@@ -12,7 +12,8 @@
             "memoryMiB": 12288,
             "buttons": ["power", "volumeUp", "volumeDown"],
             "keyboard": { "width": 66, "height": 30 },
-            "notes": "No corner radius or camera cutout is published: square corners and no cutout assumed (unverified). keyboard: the hardware keyboard under the screen, in mm, an estimate from Clicks' photographs, for the simulator's drawing only. The key surface's evdev name and the Orange and Sym keys are not known until units ship (docs/CLICKS-COMMUNICATOR.md, 1)."
+            "light": { "edge": "right", "at": 0.2 },
+            "notes": "No corner radius or camera cutout is published: square corners and no cutout assumed (unverified). keyboard: the hardware keyboard under the screen, in mm, an estimate from Clicks' photographs, for the simulator's drawing only. light: where the simulator draws the Signal Light, on the right side a fifth of the way down (Clicks shows it on the side; the exact place is an estimate). Its LED's name is not known until units ship (device.json notificationLight.led \"\"). The key surface's evdev name and the Orange and Sym keys are not known until units ship (docs/CLICKS-COMMUNICATOR.md, 1)."
         },
         {
             "id": "minimal-phone-2",

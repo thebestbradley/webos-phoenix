@@ -204,6 +204,17 @@ Item {
     property ListModel notifications: ListModel {}
 
     signal cardFocusRequested(string uid)
+    // A page's PalmSystem.addNewContentIndicator (on) or
+    // removeNewContentIndicator (off): the notification light's requests.
+    signal newContentIndicator(string appId, string id, bool on)
+    // The notification light's program now (NotificationLight.js), which
+    // the simulator draws on the device's edge (sim.qml).
+    property var notificationLightProgram: ({ entries: [], brightness: 0 })
+    property int notificationLightPrograms: 0
+    function notificationLight(program) {
+        notificationLightProgram = program || { entries: [], brightness: 0 };
+        notificationLightPrograms++;
+    }
     // Back in an app another one opened ({returnToCaller}; the runtime's
     // back, a "launch" {returnTo}): the caller's card uid comes back to the
     // front, and fromUid, still open, goes behind it.
@@ -889,11 +900,19 @@ Item {
             }
             notify(target, payload.title || "", payload.body || "", payload.params,
                    { tag: payload.tag ? String(payload.tag) : "", actions: payload.actions || null,
-                     group: payload.group ? String(payload.group) : "" });
+                     group: payload.group ? String(payload.group) : "",
+                     // The notification light (Phoenix): the sender's contact's
+                     // colour (Contacts' Light colour) and its kind.
+                     lightColor: payload.lightColor ? String(payload.lightColor) : "",
+                     lightKind: payload.lightKind ? String(payload.lightKind) : "" });
             if (payload.soundClass || payload.soundFile) {
                 var ns = _soundArgs(payload);
                 soundRequested(target, ns[0], ns[1], ns[2]);
             }
+        } else if (type === "newContent") {
+            // PalmSystem.addNewContentIndicator / removeNewContentIndicator:
+            // the notification light's requests (NotificationLight.qml).
+            newContentIndicator(appId, String(payload.id || ""), payload.op !== "remove");
         } else if (type === "activate") {
             // PalmSystem.activate: the app brings its card to the front; a
             // window kept alive without one gets its card back.
@@ -3115,7 +3134,9 @@ Item {
             ongoing: false, progress: -1,
             tag: extra && extra.tag ? extra.tag : "",
             actions: acts ? JSON.stringify(acts) : "",
-            time: Date.now(), dashboardTitle: "", dashboardBody: ""
+            time: Date.now(), dashboardTitle: "", dashboardBody: "",
+            lightColor: extra && extra.lightColor ? extra.lightColor : "",
+            lightKind: extra && extra.lightKind ? extra.lightKind : ""
         }, extra && extra.group ? String(extra.group) : "");
     }
     // The app's notification of that tag, gone (replaced or taken back);

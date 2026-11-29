@@ -109,6 +109,9 @@ QtObject {
     // timeFormat "HH24" (luna-sysservice's TimePrefsHandler).
     property bool twentyFourHour: false
     property bool showAlertsWhenLocked: true
+    // The notification light's preferences (NotificationLight.js settings),
+    // from LEDThrobberEnabled, BlinkNotifications and notificationLight.
+    property var notificationLight: ({})
     // The user's brightness, 0.10-1 (Theme.minimumBrightness up): the system
     // menu's slider and the control center's set it, an app's com.palm.display
     // setProperty {maximumBrightness} too (DeviceServices.setProperties), and
@@ -548,7 +551,8 @@ QtObject {
         _readStartup();
         var prefKeys = LsmStatus.tweakKeys.concat(["rotationLock", "airplaneMode", "muteSound", "ringtone", "alerttone",
                                                    "notificationtone", "systemSounds", "x_palm_virtualkeyboard_prefs",
-                                                   "timeFormat", "showAlertsWhenLocked", "show3GForEvdo"]);
+                                                   "timeFormat", "showAlertsWhenLocked", "show3GForEvdo",
+                                                   "LEDThrobberEnabled", "BlinkNotifications", "notificationLight"]);
         _call("luna://com.webos.service.systemservice/getPreferences", { keys: prefKeys }, function(r) {
             if (!r || r.returnValue === false)
                 return;
@@ -574,6 +578,8 @@ QtObject {
                 status.showAlertsWhenLocked = r.showAlertsWhenLocked;
             if (typeof r.show3GForEvdo === "boolean")
                 status.show3GForEvdo = r.show3GForEvdo;
+            if ("LEDThrobberEnabled" in r || "BlinkNotifications" in r || "notificationLight" in r)
+                status.notificationLight = LsmStatus.notificationLight(status.notificationLight, r);
         }, true);
         _brightnessSubscribe();
         // The active output's volume (LsmStatus.masterVolumeQuery: not "alsa").

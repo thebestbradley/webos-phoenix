@@ -217,4 +217,15 @@ TestCase {
         compare(LsmStatus.orientation({ orientation: "faceup" }), "faceup");
         compare(LsmStatus.orientation({ orientation: "sideways" }), null);
     }
+
+    // The notification light's preferences: the original's two keys and
+    // Phoenix's object, each reply keeping what it does not carry.
+    function test_notificationLightPrefs() {
+        var a = LsmStatus.notificationLight({}, { LEDThrobberEnabled: true, BlinkNotifications: false });
+        compare(a.enabled, true);
+        compare(a.blink, false);
+        var b = LsmStatus.notificationLight(a, { notificationLight: { followDnd: true } });
+        compare(b.blink, false, "kept");
+        compare(b.followDnd, true);
+    }
 }

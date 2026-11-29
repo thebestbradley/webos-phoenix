@@ -591,6 +591,35 @@ FocusScope {
         display: backlight
         sounds: shell.sounds
     }
+    // ---- The notification light (docs/CLICKS-COMMUNICATOR.md, 2) ---------------------
+    // LunaSysMgr's LED throbber with Phoenix's colours and patterns
+    // (NotificationLight.qml, NotificationLight.js). The window source shows
+    // the program: the simulator's light on the device's edge, phoenix-devices'
+    // LED on a device (notificationLight(program)); the pages' new-content
+    // indicators come from it (newContentIndicator).
+    readonly property alias notificationLight: light
+    NotificationLight {
+        id: light
+        model: shell.source ? shell.source.notifications : null
+        system: shell.system
+        displayState: backlight.state
+        lightRegion: devices.lightRegion
+        iconFor: function (appId) {
+            var info = shell.source && typeof shell.source.appInfo === "function" ? shell.source.appInfo(appId) : null;
+            return info && info.icon ? String(info.icon) : "";
+        }
+        onProgramChanged: shell._showLight()
+    }
+    function _showLight() {
+        if (source && typeof source.notificationLight === "function")
+            source.notificationLight(light.program);
+    }
+    Connections {
+        target: shell.source
+        ignoreUnknownSignals: true
+        function onNewContentIndicator(appId, id, on) { light.indicator(appId, id, on); }
+    }
+
     // Every touch and key resets its timers; while it is off the touch
     // panel takes nothing and only Power, Home and the volume keys get
     // through.
@@ -2222,6 +2251,10 @@ FocusScope {
                 if (backlight.on) {
                     if (!dockMode && _exhibitionsOnPuck && enterDockMode())
                         return;
+                    // Power on the lock screen: what it showed has been
+                    // seen (DisplayOnLocked::leave, DisplayStates.cpp:1289-1293).
+                    if (locked)
+                        light.seen();
                     backlight.turnOff();
                 } else {
                     backlight.turnOn();
@@ -2404,7 +2437,10 @@ FocusScope {
         ignoreUnknownSignals: true
         function onLauncherLayoutRestored(json) { shell.restoreLauncherLayout(json); }
     }
-    onSourceChanged: Qt.callLater(rebuildLauncherLayout)
+    onSourceChanged: {
+        Qt.callLater(rebuildLauncherLayout);
+        Qt.callLater(_showLight);
+    }
 
     // ---- Virtual keyboard (IMEController, InputWindowManager) --------------------------
     // [VirtualKeyboard] VirtualKeyboardEnabled: off in luna.conf (:116-117),
@@ -2916,6 +2952,10 @@ FocusScope {
     onLockedChanged: {
         if (locked)
             assistantView.open = false;
+        // Unlocked: every light request seen and cleared
+        // (CoreNaviManager::slotLockStateChange, CoreNaviManager.cpp:648-649).
+        if (!locked)
+            light.seen();
         // Sticky keys' latched modifiers do not outlive the lock.
         if (locked)
             keyboardAccess.clearModifiers();
