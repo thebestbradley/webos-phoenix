@@ -14,7 +14,7 @@ import "../qml/Phoenix/Sim/PageViews.js" as PageViews
 Item {
     id: root
 
-    Component { id: fakeView; QtObject { property string viewId: "" } }
+    Component { id: fakeView; QtObject { property string viewId: ""; property QtObject owner: null } }
 
     TestCase {
         name: "PageViews"
@@ -29,6 +29,20 @@ Item {
             compare(PageViews.take("phoenix-page-nope"), null);
             compare(PageViews.take(""), null);
             compare(PageViews.take(ia), a);
+        }
+
+        // A window closing takes the pages it parked that no card took,
+        // not those another card has (WebAppWindow._dropViews).
+        function test_release() {
+            const opener = fakeView.createObject(root), other = fakeView.createObject(root);
+            const a = fakeView.createObject(root, { owner: opener }), b = fakeView.createObject(root, { owner: opener });
+            const c = fakeView.createObject(root, { owner: other });
+            const ia = PageViews.park(a), ib = PageViews.park(b), ic = PageViews.park(c);
+            compare(PageViews.take(ia), a, "a card took it");
+            compare(PageViews.release(opener), [b]);
+            compare(PageViews.take(ib), null, "released: no card takes it");
+            compare(PageViews.release(opener), []);
+            compare(PageViews.take(ic), c, "another window's");
         }
 
         function test_hostOf() {

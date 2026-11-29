@@ -29,6 +29,13 @@
 //             simulator shows it without asking, until it is deleted in
 //             Settings' Certificate Manager. The padlock only over a
 //             secure page: never over one let through or refused.
+//   orphan    a page opened in a new card keeps working once the card that
+//             opened it is closed (the view is not the opener's).
+//   new-card certificate  a link to a site with a self-signed certificate
+//             opened in a new card: its page is refused before the card's
+//             view connects, and the new card's browser asks (its SSL
+//             dialog), not the opener's; Trust Once shows the page there,
+//             Don't Trust stops it.
 //
 // The pages are driven over Qt WebEngine's DevTools protocol
 // (QTWEBENGINE_REMOTE_DEBUGGING); the screen is captured from the X display.
@@ -76,6 +83,7 @@ function site() {
         res.writeHead(missing ? 404 : 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         if (req.url.startsWith("/opener")) return res.end(opener());
         if (req.url.startsWith("/child")) return res.end(child(req.url.split("?")[1] || ""));
+        if (req.url.startsWith("/links")) return res.end(links(new URLSearchParams(req.url.split("?")[1] || "")));
         res.end(missing ? "<!doctype html><title>Not here</title><h1>No such page</h1>"
                         : "<!doctype html><title>Here</title><h1>A page</h1>");
     });
@@ -87,6 +95,12 @@ function opener() {
     return "<!doctype html><title>Opener</title><h1>Opener</h1>"
         + "<a id=blank target=_blank href=/child?blank>new card</a>"
         + "<script>window.__popup = window.open('/child?script');</script>";
+}
+// Links to new cards: a page of this site, and an https one (to).
+function links(q) {
+    return "<!doctype html><title>Links</title><h1>Links</h1>"
+        + "<a id=blank target=_blank href=/child?orphan>new card</a>"
+        + "<a id=tls target=_blank href=\"" + (q.get("to") || "") + "\">https</a>";
 }
 function child(q) {
     return "<!doctype html><title>Child " + q + "</title><script>document.title = 'Child " + q + " ' + (window.opener ? 'with opener' : 'no opener');</script>";
@@ -172,7 +186,9 @@ async function main() {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "phoenix-browser-sim-"));
     const certDir = fs.mkdtempSync(path.join(os.tmpdir(), "phoenix-browser-certs-"));
     const once = await tlsSite(certDir, "once"), always = await tlsSite(certDir, "always");
+    const popup = await tlsSite(certDir, "popup"), refuse = await tlsSite(certDir, "refuse");
     const onceUrl = "https://127.0.0.1:" + once.address().port + "/", alwaysUrl = "https://127.0.0.1:" + always.address().port + "/";
+    const popupUrl = "https://127.0.0.1:" + popup.address().port + "/", refuseUrl = "https://127.0.0.1:" + refuse.address().port + "/";
     let sim = null, simLog = "";
     // The simulator (again with the same HOME: the device after a restart),
     // the browser opened at target.
@@ -333,6 +349,79 @@ async function main() {
         await privateCard();
         const priv2 = await until(async () => (await privateApps())[0], 30000);
         check(!!priv2 && !!await until(() => priv2.evaluate(SSL), 30000), "certificate: deleted, the browser asks again");
+        await priv2.evaluate(sslAnswer("Don't Trust"));
+        await priv2.evaluate(`window.close(), true`);
+        await until(async () => (await privateApps()).length === 0, 20000);
+
+        // The browser card whose page says so (fn, an expression), or null.
+        const cardWhere = async (fn) => {
+            for (let i = 0; i < await dt.count(APP); i++) {
+                const a = await dt.page(APP, 5000, i);
+                if (a && await a.evaluate(fn)) return a;
+                if (a) a.close();
+            }
+            return null;
+        };
+        const browserIs = (re) => `!!enyo.$.browserApp && ${re}.test(enyo.$.browserApp.$.browser.url || "")`;
+
+        // ---- Orphan: a new card's page outlives the card that opened it ----
+        await app.evaluate(`enyo.windows.openWindow("index.html", null, { url: ${JSON.stringify(base + "/links?orphan")} }), true`);
+        const linksCard = await until(() => cardWhere(browserIs(/\/links\?orphan$/)), 30000);
+        const linksView = await dt.page(/\/links\?orphan$/, 30000);
+        check(!!linksCard && !!linksView && !!await until(() => linksView.evaluate(`document.readyState === "complete"`), 20000),
+              "orphan: a card with links opens");
+        const cards = await dt.count(APP);
+        await linksView.evaluate(`document.getElementById("blank").click(), true`, true);
+        check(await until(async () => (await dt.count(APP)) === cards + 1, 20000), "orphan: a link opens a new card");
+        const orphan = await until(() => cardWhere(browserIs(/\/child\?orphan$/)), 20000);
+        check(!!orphan, "orphan: the new card shows the page");
+        await linksCard.evaluate(`window.close(), true`);
+        check(await until(async () => (await dt.count(/\/links\?orphan$/)) === 0 && (await dt.count(APP)) === cards, 20000),
+              "orphan: the card that opened it closes");
+        await sleep(2000);
+        check(await dt.count(/\/child\?orphan$/) === 1, "orphan: ... and the new card's page is still there");
+        await orphan.evaluate(`enyo.$.browserApp.$.browser.setUrl(${JSON.stringify(base + "/")}), true`);
+        check(!!await until(() => orphan.evaluate(`enyo.$.browserApp.$.browser.title === "Here"`), 20000),
+              "orphan: the new card's page view still loads a page and tells the browser (its title)");
+        shot("browser-orphan.png");
+        await orphan.evaluate(`window.close(), true`);
+        await until(async () => (await dt.count(APP)) === cards - 1, 20000);
+
+        // ---- New-card certificate: asked in the new card ----
+        const newCardCert = async (url, answer) => {
+            await app.evaluate(go(base + "/links?to=" + encodeURIComponent(url)));
+            const lv = await dt.page(/\/links\?to=/, 20000);
+            await until(() => lv.evaluate(`document.readyState === "complete" && location.search.indexOf(${JSON.stringify(encodeURIComponent(url))}) > 0`), 20000);
+            const n = await dt.count(APP);
+            await lv.evaluate(`document.getElementById("tls").click(), true`, true);
+            check(await until(async () => (await dt.count(APP)) === n + 1, 20000), `new-card certificate (${answer}): the link opens a new card`);
+            const card = await until(() => cardWhere(`!!enyo.$.browserApp && !!(${SSL})`), 30000);
+            check(!!card && /questionable signatures/.test(await card.evaluate(SSL)), `new-card certificate (${answer}): the new card's browser asks (its SSL dialog)`);
+            const asked = card ? JSON.parse(await card.evaluate(SSL) || "{}").message || "" : "";
+            check(asked.indexOf(url.replace(/^https:\/\//, "").replace(/\/$/, "")) >= 0, `new-card certificate (${answer}): ... about the link's site (${asked})`);
+            check(await app.evaluate(SSL) === "" && await app.evaluate(DIALOG) === "", `new-card certificate (${answer}): the opener's browser does not`);
+            lv.close();
+            return card;
+        };
+        let card = await newCardCert(popupUrl, "Trust Once");
+        shot("browser-new-card-ssl.png");
+        if (card) {
+            await card.evaluate(sslAnswer("Trust Once"));
+            check(!!await until(() => card.evaluate(`enyo.$.browserApp.$.browser.title === "Secure popup"`), 20000),
+                  "new-card certificate: Trust Once shows the page in the new card");
+            check(await card.evaluate(SSL) === "" && await card.evaluate(DIALOG) === "", "new-card certificate: ... with no dialog over it");
+            shot("browser-new-card-trusted.png");
+            const open = await dt.count(APP);
+            await card.evaluate(`window.close(), true`);
+            await until(async () => (await dt.count(APP)) === open - 1, 20000);
+        }
+        card = await newCardCert(refuseUrl, "Don't Trust");
+        if (card) {
+            await card.evaluate(sslAnswer("Don't Trust"));
+            await sleep(2500);
+            check(await card.evaluate(SSL) === "" && await card.evaluate(DIALOG) === "", "new-card certificate: Don't Trust stops there, with no error over it");
+            check(await dt.count(new RegExp("^" + refuseUrl.replace(/[.:\/]/g, "\\$&") + "$")) === 0, "new-card certificate: ... and the page is not shown");
+        }
     } catch (e) {
         failures++;
         console.log("FAIL " + (e && e.stack || e));
@@ -342,6 +431,8 @@ async function main() {
         server.close();
         once.close();
         always.close();
+        popup.close();
+        refuse.close();
         await sleep(1000);
         fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 });
         fs.rmSync(certDir, { recursive: true, force: true });

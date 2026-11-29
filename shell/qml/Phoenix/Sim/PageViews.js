@@ -29,7 +29,7 @@ function park(view) {
 }
 
 // The parked view for identifier, once; null when there is none (or the
-// card that parked it is gone, and the view with it).
+// card that parked it is gone, and the view with it: release).
 function take(id) {
     var v = _parked[id];
     delete _parked[id];
@@ -38,6 +38,24 @@ function take(id) {
     } catch (e) {
         return null;
     }
+}
+
+// The views owner parked that no card took: they go with it (the window
+// closing: WebAppWindow._dropViews). A view a card took is that card's.
+function release(owner) {
+    var out = [];
+    for (var id in _parked) {
+        var v = _parked[id];
+        var mine = false;
+        try {
+            mine = !!v && v.owner === owner;
+        } catch (e) { /* gone already */ }
+        if (mine) {
+            delete _parked[id];
+            out.push(v);
+        }
+    }
+    return out;
 }
 
 // The host of an http(s) address, lower case, with its port; "" otherwise.
