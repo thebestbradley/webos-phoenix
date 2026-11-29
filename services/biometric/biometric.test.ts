@@ -762,3 +762,45 @@ describe("getStatus cancelled while it asks", () => {
         expect(heard).toEqual([]);
     });
 });
+
+// Codex on #163 (6fb99fd1): a security policy waiting for a new passcode
+// (a 4-digit PIN under a new 6-digit policy) still let a finger unlock.
+// The original asks for the new passcode before anything else
+// (LockWindow::tryUnlock, LockWindow.cpp:1257-1287); a finger must too.
+describe("a pending security policy", () => {
+    function world(policy: () => Promise<string>) {
+        let saved = JSON.stringify({ ...bio.emptyState(), fingers: [{ id: "f1", name: "Finger 1", ref: "t1" }],
+                                     passcodeBoot: "boot-1", lastPasscodeAt: 1_000 });
+        let onEvent: Any = null;
+        const core = bio.createBiometric({
+            state: { load: () => JSON.parse(saved), save: (o: Any) => { saved = JSON.stringify(o); } },
+            reader: { info: async () => ({ available: true, sensor: "", stages: 3 }), enroll: () => ({ cancel() {} }),
+                      verify: (fn: Any) => { onEvent = fn; return { cancel() {} }; }, remove: async () => {}, list: async () => ["t1"] },
+            passcode: { verify: async () => true, lockMode: async () => "pin", policy },
+            now: () => 2_000, bootId: () => "boot-1", random: () => "tok",
+            isShell: (s: string) => s === "shell", isSystemManager: () => false, appOf: (s: string) => s,
+        });
+        return { core, event: (e: Any) => onEvent(e) };
+    }
+    it("needs the passcode in place of a finger, and no finger is read", async () => {
+        const w = world(async () => "pending");
+        expect(await w.core.methods.getStatus({}, "shell")).toMatchObject({ canUnlock: false, passcodeRequired: "policy" });
+        expect(await w.core.methods["phoenix/verify"]({ session: "unlock" }, "shell")).toMatchObject({ errorCode: "PASSCODE_REQUIRED", passcodeRequired: "policy" });
+        // A policy that could not be read is taken as pending.
+        const u = world(() => Promise.reject(new Error("down")));
+        expect(await u.core.methods.getStatus({}, "shell")).toMatchObject({ canUnlock: false, passcodeRequired: "policy" });
+        // An active one, or none, changes nothing.
+        expect(await world(async () => "active").core.methods.getStatus({}, "shell")).toMatchObject({ canUnlock: true, passcodeRequired: null });
+    });
+    it("one that arrives while a finger is down turns the match into the passcode", async () => {
+        let state = "none";
+        const w = world(async () => state);
+        const events: Any[] = [];
+        expect(await w.core.methods["phoenix/verify"]({ session: "unlock", subscribe: true }, "shell", (r: Any) => events.push(r)))
+            .toMatchObject({ event: "started" });
+        state = "pending";
+        w.event({ type: "match", ref: "t1" });
+        await settle();
+        expect(events).toEqual([{ returnValue: false, errorCode: "PASSCODE_REQUIRED", errorText: "Enter the passcode", passcodeRequired: "policy" }]);
+    });
+});

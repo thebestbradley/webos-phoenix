@@ -135,6 +135,7 @@ QtObject {
         case "failures": return pin ? qsTr("Too many tries. Enter your PIN") : qsTr("Too many tries. Enter your password");
         case "changed": return pin ? qsTr("Enter your new PIN once to use fingerprint") : qsTr("Enter your new password once to use fingerprint");
         case "lockdown": return pin ? qsTr("Fingerprint is off until you enter your PIN") : qsTr("Fingerprint is off until you enter your password");
+        case "policy": return pin ? qsTr("Your security policy needs a new PIN") : qsTr("Your security policy needs a new password");
         }
         return "";
     }

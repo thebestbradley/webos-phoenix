@@ -124,6 +124,9 @@ Item {
         property bool holdLockMode: false
         // The shell's getDeviceLockMode answers with an error.
         property bool failLockMode: false
+        // The device lock service: a security policy waits for a new passcode
+        // (the fingerprint service, a step behind, does not know yet).
+        property bool policyPending: false
         property var held: []
         function releaseLockMode() {
             holdLockMode = false;
@@ -158,8 +161,14 @@ Item {
                 held.push(function () { source._route(uri, params, cb, subscribe); });
                 return;
             }
+            if (/getSecurityPolicy$/.test(uri)) {
+                cb(policyPending ? { returnValue: true, policy: { password: { enabled: true, minLength: 6, maxRetries: 0, alphaNumeric: false },
+                                                                  inactivityInSeconds: 0, id: "p1", status: { enforced: false, retriesLeft: 0 } } }
+                                 : { returnValue: false });
+                return;
+            }
             if (/getDeviceLockMode$/.test(uri)) {
-                var r = { returnValue: true, lockMode: lockService.lockMode, policyState: "none", retriesLeft: 0 };
+                var r = { returnValue: true, lockMode: lockService.lockMode, policyState: policyPending ? "pending" : "none", retriesLeft: 0 };
                 if (lockService.lockMode === "pin")
                     r.pinLength = lockService.passcode.length;
                 cb(r);
@@ -233,6 +242,7 @@ Item {
             reader.available = true;
             source.holdLockMode = false;
             source.failLockMode = false;
+            source.policyPending = false;
             source.held = [];
             device.now = 1800000000000;
             device.boot = "boot-1";
@@ -284,6 +294,22 @@ Item {
             reader.touch("enrolled");
             tryCompare(unlocked, "count", 2);
             verify(!panel.shown);
+        }
+
+        // Codex on #163: a finger unlocked past a pending security policy.
+        // As the passcode path (LockWindow::tryUnlock, LockWindow.cpp:1257-
+        // 1287): the new-passcode dialog, no unlock.
+        function test_aPendingPolicyStopsAFinger() {
+            enrollOne();
+            lockFresh();
+            tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+            source.policyPending = true;
+            reader.touch("enrolled");
+            tryCompare(lock, "dialogState", "newPin");
+            compare(unlocked.count, 0, "not unlocked");
+            verify(shell.locked);
+            lock._dialogButton(3);
+            source.policyPending = false;
         }
 
         function test_afterARestartThePasscode() {

@@ -534,11 +534,29 @@ Item {
         }
         if (r.event === "match") {
             fingerprintNote = "";
-            unlockPanel.shown = false;
-            _resetSecurityStates();
             cancelTyping();
             wakeRequested();
-            unlockRequested();
+            // The same checks as the padlock's way in (requestUnlock): a
+            // security policy waiting for a new passcode asks for it first,
+            // before anything is unlocked (LockWindow::tryUnlock,
+            // LockWindow.cpp:1257-1287; Codex on #163), and a lock the
+            // service could not describe asks for the passcode.
+            _askLock(function (ok, pending) {
+                if (!lock.locked || lock.dockMode)
+                    return;
+                if (lock._policyPending(pending)) {
+                    lock._showNewPinDialog();
+                    return;
+                }
+                if (lock._lockQueryFailed) {
+                    lock.setupNew = "";
+                    lock._showPinPanel();
+                    return;
+                }
+                unlockPanel.shown = false;
+                lock._resetSecurityStates();
+                lock.unlockRequested();
+            });
         } else if (r.event === "nomatch") {
             wakeRequested();
             fingerprintNote = r.failuresLeft > 0 ? qsTr("Not recognized. Try again")

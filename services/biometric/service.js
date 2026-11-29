@@ -98,6 +98,15 @@ var core = bio.createBiometric({
                     throw new Error("getDeviceLockMode: " + (r.errorText || "no answer"));
                 return r.lockMode;
             });
+        },
+        // The security policy's state (getDeviceLockMode policyState: none,
+        // active, pending); a failed reply is an error (taken as pending).
+        policy: function () {
+            return call("luna://com.palm.systemmanager/getDeviceLockMode", {}).then(function (r) {
+                if (r.returnValue === false || typeof r.policyState !== "string")
+                    throw new Error("getDeviceLockMode: " + (r.errorText || "no policy state"));
+                return r.policyState;
+            });
         }
     },
     now: function () { return Date.now(); },
