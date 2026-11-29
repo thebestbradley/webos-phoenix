@@ -257,6 +257,13 @@ Item {
             shell.display.turnOn();
             bio.refresh();
             settle();
+            // The lock screen fades in (LockScreen's opacity Behavior), and
+            // after the last test's unlock it may have faded all the way
+            // out: until the fade's first frame its opacity is 0 and it,
+            // and everything on it, is not visible. A fixed wait does not
+            // promise that frame on a busy machine (macOS CI saw the note
+            // hidden), so wait for the fade itself.
+            tryCompare(lock, "opacity", 1);
         }
 
         function init() {
