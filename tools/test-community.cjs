@@ -236,6 +236,25 @@ async function main() {
                                                      && !m.payload.soundFile && m.payload.soundClass === "notifications"
                                                      && !m.payload.lightColor),
                     "a text from someone without one sounds the notification tone, in the app's colour");
+        // Codex on #162: a light colour picked before Edit's lookup of the
+        // saved tones came back saved a colour-only record, losing her
+        // message tone. The lookup not yet back is its tone still null.
+        await ct.waitForSelector("[id$='details_editButton']", { state: "visible" });
+        await ct.click("[id$='details_editButton']");
+        await ct.getByText("Light colour", { exact: true }).first().waitFor();
+        await ct.evaluate(() => {
+            const ed = Object.values(enyo.$).find((c) => c.kindName === "Edit");
+            ed.phoenixMessageTone = null;
+            ed.phoenixPicking = "light";
+            ed.phoenixToneSelected(null, "#34c759");
+        });
+        await ct.locator(".enyo-button:visible", { hasText: "Done" }).first().click();
+        await until(async () => {
+            const id = (await priya())._id;
+            const t = (await svc(ct, "luna://com.palm.db/find", { query: { from: "org.webosphoenix.contacttone:1" } })).results
+                .filter((x) => x.personId === id);
+            return t.length === 1 && t[0].lightColor === "#34c759" && t[0].messageTone && t[0].messageTone.location === "/usr/palm/sounds/phone.wav";
+        }, "a colour picked before her saved tones load keeps her message tone");
 
         // ---- Email: the cycling new-mail dashboard -----------------------------------------------------
         const mail = await context.newPage();

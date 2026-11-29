@@ -92,16 +92,21 @@
         this.phoenixRingtone = rt && rt.getLocation() ? {name: rt.getName(), fullPath: rt.getLocation()} : null;
         this.phoenixMessageTone = null;
         this.phoenixMessageToneChanged = false;
+        // Which of the two the user picked: the lookup below fills only the
+        // other, and saving keeps the other from the saved record (Codex on
+        // #162: a colour picked before the lookup came back lost the tone).
+        this.phoenixToneTouched = false;
+        this.phoenixLightTouched = false;
         this.phoenixLightColor = "";
         this.phoenixShowTones();
         var id = this.person.getId(), that = this;
         if (id) {
             db("find", {query: {from: TONE_KIND, where: [{prop: "personId", op: "=", val: id}]}}).then(function (f) {
                 var t = (f.result && f.result.results || [])[0];
-                if (t && t.messageTone && t.messageTone.location && !that.phoenixMessageToneChanged) {
+                if (t && t.messageTone && t.messageTone.location && !that.phoenixToneTouched) {
                     that.phoenixMessageTone = {name: t.messageTone.name, fullPath: t.messageTone.location};
                 }
-                if (t && typeof t.lightColor === "string" && !that.phoenixMessageToneChanged) {
+                if (t && typeof t.lightColor === "string" && !that.phoenixLightTouched) {
                     that.phoenixLightColor = t.lightColor;
                 }
                 that.phoenixShowTones();
@@ -153,6 +158,7 @@
         var inValue = inSelected && inSelected.getValue ? inSelected.getValue() : inSelected;
         if (this.phoenixPicking === "light") {
             this.phoenixLightColor = inValue || "";
+            this.phoenixLightTouched = true;
             this.phoenixMessageToneChanged = true;
             this.phoenixShowTones();
             return;
@@ -171,6 +177,7 @@
             this.newPersonIsDirty = true;
         } else {
             this.phoenixMessageTone = tone;
+            this.phoenixToneTouched = true;
             this.phoenixMessageToneChanged = true;
         }
         this.phoenixShowTones();
@@ -179,12 +186,23 @@
     // Saved: the message tone, now that the person has its id.
     edit.doneUpdateContact = function () {
         var id = this.person.getId(), tone = this.phoenixMessageTone, light = this.phoenixLightColor, args = arguments, that = this;
+        var toneTouched = this.phoenixToneTouched, lightTouched = this.phoenixLightTouched;
         if (!id || !this.phoenixMessageToneChanged) {
             return doneUpdateContact.apply(this, args);
         }
         this.phoenixMessageToneChanged = false;
+        this.phoenixToneTouched = false;
+        this.phoenixLightTouched = false;
         db("find", {query: {from: TONE_KIND, where: [{prop: "personId", op: "=", val: id}]}}).then(function (f) {
-            var old = (f.result && f.result.results || []).map(function (t) { return t._id; });
+            var saved = f.result && f.result.results || [];
+            var old = saved.map(function (t) { return t._id; });
+            // What the user didn't pick stays as saved.
+            if (!toneTouched && saved[0] && saved[0].messageTone && saved[0].messageTone.location) {
+                tone = {name: saved[0].messageTone.name, fullPath: saved[0].messageTone.location};
+            }
+            if (!lightTouched && saved[0] && typeof saved[0].lightColor === "string") {
+                light = saved[0].lightColor;
+            }
             var next = old.length ? db("del", {ids: old}) : null;
             // The record holds both: the message tone and the light colour.
             var put = function () {

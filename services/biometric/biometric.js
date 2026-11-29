@@ -36,6 +36,10 @@
 //   "changed"   the passcode was changed (until the new one is entered)
 //   "lockdown"  something asked for it (requirePasscode: the kill switch's
 //               lockdown, lane 4; phoenix/lockdown)
+//   "policy"    a security policy waits for a new passcode (the device lock
+//               service's policyState "pending", or it could not say):
+//               the original asked for that before anything else
+//               (LockWindow::tryUnlock, LockWindow.cpp:1257-1287)
 // The last three are one latched state (state.required), which only the
 // passcode clears; the strongest reason is kept.
 //
@@ -217,18 +221,33 @@ function createBiometric(deps) {
         }, function () { return "unknown"; });
     }
     function hasPasscode(mode) { return mode === "pin" || mode === "password"; }
+    // A security policy (Exchange's: EASPolicyManager) waiting for a new
+    // passcode: the original asks for that before anything else, the
+    // padlock and the passcode included (LockWindow::tryUnlock,
+    // LockWindow.cpp:1257-1287; StateNewPinDialog), so no finger counts
+    // until it is set (Codex on #163). True when pending, or when the
+    // device lock service could not say (fail closed). deps.passcode.policy
+    // is optional: without it there are no policies.
+    function policyPending() {
+        if (typeof deps.passcode.policy !== "function") return Promise.resolve(false);
+        return Promise.resolve().then(function () { return deps.passcode.policy(); }).then(function (p) {
+            return p !== "none" && p !== "active";
+        }, function () { return true; });
+    }
     function lockUnknown() { return fail("LOCK_STATE_UNKNOWN", "The device lock could not be read; try again"); }
 
     function status() {
         var s = load();
         return Promise.all([Promise.resolve(deps.reader.info()).catch(function (e) { return { available: false, reason: String(e && e.message || e) }; }),
-                            lockMode()]).then(function (r) {
-            var info = r[0] || {}, mode = r[1];
-            var why = reason(s);
+                            lockMode(), policyPending()]).then(function (r) {
+            var info = r[0] || {}, mode = r[1], policy = r[2];
+            // The policy's reason comes after the latched ones (a lockdown
+            // stays the reason shown) and before a restart's or the time's.
+            var why = s.required || (policy ? "policy" : reason(s));
             var out = ok({ available: !!info.available, sensor: info.sensor || "", maxFingers: MAX_FINGERS,
                            fingers: s.fingers.map(function (f) { return { id: f.id, name: f.name }; }),
                            unlockEnabled: s.unlockEnabled !== false, lockMode: mode,
-                           canUnlock: !!info.available && s.fingers.length > 0 && s.unlockEnabled !== false && hasPasscode(mode),
+                           canUnlock: !!info.available && s.fingers.length > 0 && s.unlockEnabled !== false && hasPasscode(mode) && !policy,
                            passcodeRequired: why, failuresLeft: Math.max(0, MAX_FAILURES - (s.failures | 0)) });
             if (!info.available) out.reason = info.reason || "No fingerprint reader";
             return out;
@@ -599,17 +618,26 @@ function createBiometric(deps) {
                         // readerClean checked hold Phoenix's alone.
                         if ((hasRef && !f) || (!hasRef && typeof deps.reader.list !== "function")) ev = { type: "nomatch" };
                         else {
-                            // Checked again at the match: a reason may have
-                            // come while the finger was down.
+                            // Checked again at the match: a reason (or a
+                            // security policy) may have come while the
+                            // finger was down.
                             var why = reason(s2);
                             end();
                             if (why) {
                                 mine.emit(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: why }));
                                 return;
                             }
-                            s2.failures = 0;
-                            save(s2);
-                            mine.emit(ok({ event: "match", id: f ? f.id : "" }));
+                            var id = f ? f.id : "";
+                            policyPending().then(function (pending) {
+                                if (pending) {
+                                    mine.emit(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: "policy" }));
+                                    return;
+                                }
+                                var s3 = load();
+                                s3.failures = 0;
+                                save(s3);
+                                mine.emit(ok({ event: "match", id: id }));
+                            });
                             return;
                         }
                     }

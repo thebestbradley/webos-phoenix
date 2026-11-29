@@ -8091,6 +8091,9 @@
             return l.lockMode === "pin" && l.traits && l.traits.mode === "pin" && l.traits.length > 0 ? l.traits.length : 0;
         }
 
+        // For the fingerprint service: a policy waiting for a new passcode
+        // stops a finger (services/biometric).
+        runtime.devicePolicyState = function () { return policyState(lockState(load())); };
         var stub = runtime.services["com.palm.systemmanager"] || { "*": function (p, reply) { reply(ok()); } };
         register(["com.palm.systemmanager"], {
             // takeScreenShot {file} (SystemService.cpp cbTakeScreenShot): the
@@ -16461,6 +16464,11 @@
                 lockMode: function () {
                     var st = store.get("settings:state", null);
                     return Promise.resolve(st && st.lock && st.lock.lockMode ? st.lock.lockMode : "none");
+                },
+                // The device lock's security policy (the systemmanager block
+                // above: none, active or pending).
+                policy: function () {
+                    return Promise.resolve(runtime.devicePolicyState ? runtime.devicePolicyState() : "none");
                 }
             },
             now: function () { return Date.now(); },
