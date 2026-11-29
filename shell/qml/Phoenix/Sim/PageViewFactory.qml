@@ -174,6 +174,10 @@ QtObject {
             onNavigationRequested: (request) => {
                 if (!page.owner)
                     return;
+                if (page.owner._certificateGate(page, request.url, request.isMainFrame)) {
+                    request.reject();
+                    return;
+                }
                 const kind = page.owner._kind(request.navigationType);
                 if (request.isMainFrame && kind !== "typed" && kind !== "backforward" && kind !== "reload"
                         && !Links.isLocal(request.url) && page.redirected(request.url))

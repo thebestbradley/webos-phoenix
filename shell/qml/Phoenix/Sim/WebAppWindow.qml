@@ -477,8 +477,7 @@ Item {
             return;
         }
         error.defer();
-        if (v.pendingCert)
-            v.pendingCert.error.rejectCertificate();
+        _dropPendingCert(v);
         v.pendingCert = { error: error, host: host, code: PageViews.sslCode(error.type), pem: cert.pem, sha256: cert.sha256 };
         if (!v.parked)
             _askCertificate(v);
@@ -494,8 +493,7 @@ Item {
                 return;
             if (trusted === true) {
                 v.pendingCert = null;
-                PageViews.allow(v.privateMode, c.host);
-                c.error.acceptCertificate();
+                _letThrough(v, c, "always");
                 return;
             }
             v.send("phoenixCertificateError", [c.host, c.code, c.pem, c.sha256]);
@@ -507,12 +505,53 @@ Item {
             return;
         v.pendingCert = null;
         if (response === "1" || response === "2") {
-            PageViews.allow(v.privateMode, c.host);
-            c.error.acceptCertificate();
-        } else {
+            _letThrough(v, c, response === "1" ? "always" : "once");
+        } else if (c.error) {
             v.certRefused = true;
             c.error.rejectCertificate();
+        } else {
+            // Asked before the load (_certificateGate): nothing started.
+            v.send("loadStopped", []);
         }
+    }
+    // Chromium accepts the certificate, and keeps that for the profile's
+    // life; what Phoenix lets through, and for how long, it records
+    // (PageViews.except). A load the gate held goes on now.
+    function _letThrough(v, c, kind) {
+        PageViews.allow(v.privateMode, c.host);
+        PageViews.except(v.privateMode, c.host, c, kind);
+        if (c.error)
+            c.error.acceptCertificate();
+        else
+            v.url = c.url;
+    }
+    function _dropPendingCert(v) {
+        if (v.pendingCert && v.pendingCert.error)
+            v.pendingCert.error.rejectCertificate();
+        v.pendingCert = null;
+    }
+    // A visit to a host whose certificate Chromium accepted, and Phoenix no
+    // longer lets through (Trust Always, then deleted or distrusted in
+    // Settings > Certificate Manager: PageViews.sitesChanged). Chromium
+    // raises no error for a certificate it has accepted, and Qt WebEngine
+    // cannot make it forget one, so the view holds the load (true: the
+    // navigation is refused) and the browser asks as for a new error; a
+    // frame is refused, as _certificateError refuses a frame's error.
+    // Trust Once or Trust Always loads it (_letThrough).
+    function _certificateGate(v, url, mainFrame) {
+        const host = PageViews.hostOf(url);
+        const e = /^https:/i.test(String(url)) ? PageViews.exception(v.privateMode, host) : null;
+        if (!e || e.kind !== "revoked")
+            return false;
+        if (!mainFrame)
+            return true;
+        _dropPendingCert(v);
+        v.pendingCert = { error: null, url: String(url), host: host, code: e.code, pem: e.pem, sha256: e.sha256 };
+        // The store again first (it may trust it again by now); a page
+        // waiting for its card asks there (_webView "create").
+        if (!v.parked)
+            _askCertificate(v);
+        return true;
     }
 
     function _webViewEvent(id, name, args) {
@@ -527,6 +566,9 @@ Item {
     function _viewProfile(privateMode) {
         if (!_hasSimBrowser)
             return phoenixWebProfile;
+        // A new private profile starts with no certificate exceptions.
+        if (privateMode && !simBrowser.hasPrivateProfile())
+            PageViews.forget(true);
         return privateMode ? simBrowser.privateProfile() : simBrowser.profile;
     }
     // A page view in this window. It is made by PageViewFactory, not from

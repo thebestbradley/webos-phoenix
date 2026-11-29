@@ -76,6 +76,53 @@ function allowed(privateMode, host) {
     return !!host && _allowed[privateMode ? "private" : "normal"][host] === true;
 }
 
+// The certificates Chromium was told to accept, per profile and host
+// ({sha256, code, pem, kind}). Chromium keeps such an exception for the
+// profile's life (Qt WebEngine's SSLHostStateDelegateQt, which no Qt API
+// clears: clearHttpCache does not), and asks no more about that
+// certificate there. So Phoenix decides, not the exception: kind is
+//   "once"     Trust Once: for the profile's life, as BrowserServer's
+//   "always"   Trust Always (or the store's Trust Always let it through):
+//              while the certificate store trusts it for the host
+//   "revoked"  the store no longer does (Settings > Certificate Manager
+//              deleted or distrusted it): the next visit asks again
+//              (WebAppWindow._certificateGate), as a new error would.
+var _exceptions = { normal: {}, "private": {} };
+
+function except(privateMode, host, cert, kind) {
+    if (host && cert)
+        _exceptions[privateMode ? "private" : "normal"][host] = { sha256: String(cert.sha256), code: cert.code, pem: cert.pem, kind: kind };
+}
+
+function exception(privateMode, host) {
+    return (host && _exceptions[privateMode ? "private" : "normal"][host]) || null;
+}
+
+// The sites the certificate store trusts now ([{host, sha256}], the
+// runtime's certificateSites after each change): Trust Always exceptions
+// it no longer has are revoked, and those it has again are not.
+function sitesChanged(sites) {
+    var trusted = {};
+    (sites || []).forEach(function (s) { trusted[String(s.host).toLowerCase() + " " + String(s.sha256).toUpperCase()] = true; });
+    ["normal", "private"].forEach(function (mode) {
+        var list = _exceptions[mode];
+        for (var host in list) {
+            var e = list[host], has = trusted[host + " " + e.sha256.toUpperCase()] === true;
+            if (e.kind === "always" && !has)
+                e.kind = "revoked";
+            else if (e.kind === "revoked" && has)
+                e.kind = "always";
+        }
+    });
+}
+
+// A new private profile has no exceptions, and lets nothing through yet.
+function forget(privateMode) {
+    var mode = privateMode ? "private" : "normal";
+    _exceptions[mode] = {};
+    _allowed[mode] = {};
+}
+
 // A page is secure: https, and its host's certificate was not let through.
 function secure(url, privateMode) {
     return /^https:/i.test(String(url)) && !allowed(privateMode, hostOf(url));

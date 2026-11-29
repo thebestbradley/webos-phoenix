@@ -29,6 +29,9 @@
 //             simulator shows it without asking, until it is deleted in
 //             Settings' Certificate Manager. The padlock only over a
 //             secure page: never over one let through or refused.
+//   revoked   a certificate let through with Trust Always, then deleted or
+//             distrusted in Settings, is asked about again in the same
+//             profile (Chromium keeps its exception for the profile's life).
 //   orphan    a page opened in a new card keeps working once the card that
 //             opened it is closed (the view is not the opener's).
 //   new-card certificate  a link to a site with a self-signed certificate
@@ -352,6 +355,32 @@ async function main() {
         await priv2.evaluate(sslAnswer("Don't Trust"));
         await priv2.evaluate(`window.close(), true`);
         await until(async () => (await privateApps()).length === 0, 20000);
+
+        // ---- Revoked: asked again in the profile that let it through ----
+        // The normal cards' profile still has Chromium's exception from
+        // Trust Always (the same certificate, the same host), and Chromium
+        // asks nothing of a certificate it has accepted: deleting or
+        // distrusting it in Settings must still make the next visit ask.
+        const storeCert = () => app.evaluate(`${call("luna://com.palm.certificatemanager/listcertificates")}.then((r) => {
+            const c = r.certificates.find((x) => x.sites && x.sites.length); return c ? JSON.stringify([c.certificateId, c.trusted]) : ""; })`);
+        await app.evaluate(go(alwaysUrl));
+        check(!!await until(() => app.evaluate(SSL), 20000), "revoked: deleted, the card whose profile let it through asks again");
+        check(await dt.count(new RegExp("^" + alwaysUrl.replace(/[.:\/]/g, "\\$&") + "$")) === 0, "revoked: ... before showing the page");
+        await app.evaluate(sslAnswer("Trust Always"));
+        check(!!await until(() => app.evaluate(`enyo.$.browserApp.$.browser.title === "Secure always"`), 20000), "revoked: Trust Always again shows the page");
+        const kept = await storeCert();
+        check(!!kept && JSON.parse(kept)[1] === true, `revoked: ... and keeps the certificate again (${kept})`);
+        await app.evaluate(go(base + "/"));
+        await until(() => app.evaluate(`enyo.$.browserApp.$.browser.title === "Here"`), 20000);
+        const distrusted = kept && await app.evaluate(`${call("luna://com.palm.certificatemanager/setcertificatetrust", { certificateId: JSON.parse(kept)[0], trusted: false })}.then((r) => !!r.returnValue)`);
+        check(distrusted === true, "revoked: Settings' Certificate Manager distrusts it");
+        await app.evaluate(go(alwaysUrl));
+        check(!!await until(() => app.evaluate(SSL), 20000), "revoked: distrusted, the browser asks again");
+        await app.evaluate(sslAnswer("Don't Trust"));
+        await sleep(2500);
+        check(await app.evaluate(SSL) === "" && await app.evaluate(DIALOG) === "", "revoked: Don't Trust stops there, with no error over it");
+        check(await app.evaluate(`enyo.$.browserApp.$.browser.title !== "Secure always"`), "revoked: ... and the page is not shown");
+        shot("browser-revoked.png");
 
         // The browser card whose page says so (fn, an expression), or null.
         const cardWhere = async (fn) => {

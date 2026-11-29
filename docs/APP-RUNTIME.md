@@ -1577,11 +1577,19 @@ so it is let through again without asking until Settings > Certificate
 Manager distrusts or deletes it, and Don't Trust stops the load with no
 error dialog over it. A page opened for a new card that is refused before
 the card's view connects waits, deferred, and the new card's browser asks
-once it takes the page. The padlock (`AddressInput.js:84` showed it for any
+once it takes the page. Chromium keeps a certificate it was told to accept for
+its profile's life, and Qt WebEngine has no way to make it forget one
+(`SSLHostStateDelegateQt` is cleared by none of its APIs; `clearHttpCache`
+does not touch it), so Phoenix decides instead (`PageViews.except`): Trust
+Once holds for the profile's life, as before, while Trust Always holds only
+as long as the store trusts the certificate for that host. The runtime
+tells the shell the sites the store trusts after each change
+(`certificateSites`), and a visit to a site it no longer trusts is held
+before it loads and asked about again (`WebAppWindow._certificateGate`). The padlock (`AddressInput.js:84` showed it for any
 https address) shows only over a page the view says is secure: loaded,
 https, its certificate not one let through (compat `phoenix-browser.js`,
 `runtime.webViewSecure`). Tests: `tools/test-browser-sim.cjs`
-(certificate, new-card certificate), `shell/tests/tst_pageviews.qml`,
+(certificate, revoked, new-card certificate), `shell/tests/tst_pageviews.qml`,
 `apps/settings/src/pages/Certificates.test.tsx`.
 
 **Downloads.** A file the page view does not show (a PDF, a link with

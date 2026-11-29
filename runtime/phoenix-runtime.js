@@ -12362,6 +12362,17 @@
         function save(st) {
             store.set(KEY, st);
             watchers = watchers.filter(function (w) { return w(); });
+            // phoenix-sim's page views: Chromium keeps a certificate it was
+            // told to accept for its profile's life, so the shell has to
+            // know when the store stops trusting one for a site
+            // (WebAppWindow.qml _certificateGate).
+            var sites = [];
+            all(st).forEach(function (c) {
+                if (c.system || !c.trusted || !c.sites.length) return;
+                var fp = sha(c.der, false);
+                c.sites.forEach(function (h) { sites.push({ host: h, sha256: fp }); });
+            });
+            host.postToHost("certificateSites", { sites: sites });
         }
         function listReply() {
             var list = all().map(summary).sort(function (a, b) {

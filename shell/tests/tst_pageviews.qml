@@ -45,6 +45,29 @@ Item {
             compare(PageViews.take(ic), c, "another window's");
         }
 
+        // Chromium keeps an accepted certificate for the profile's life:
+        // what Phoenix lets through is recorded, and a Trust Always the
+        // store no longer has is revoked (WebAppWindow._certificateGate).
+        function test_exceptions() {
+            const cert = { sha256: "AB:CD", code: 18, pem: "pem" };
+            PageViews.except(false, "always.example", cert, "always");
+            PageViews.except(false, "once.example", { sha256: "11:22", code: 18, pem: "p" }, "once");
+            PageViews.except(true, "always.example", cert, "always");
+            compare(PageViews.exception(false, "always.example").kind, "always");
+            compare(PageViews.exception(false, "nope.example"), null);
+            PageViews.sitesChanged([{ host: "always.example", sha256: "ab:cd" }]);
+            compare(PageViews.exception(false, "always.example").kind, "always", "still trusted");
+            PageViews.sitesChanged([{ host: "always.example", sha256: "EF:00" }]);
+            compare(PageViews.exception(false, "always.example").kind, "revoked", "another certificate for the host");
+            compare(PageViews.exception(true, "always.example").kind, "revoked", "the private profile's too");
+            compare(PageViews.exception(false, "once.example").kind, "once", "Trust Once is not the store's");
+            PageViews.sitesChanged([{ host: "always.example", sha256: "AB:CD" }]);
+            compare(PageViews.exception(false, "always.example").kind, "always", "trusted again");
+            PageViews.forget(true);
+            compare(PageViews.exception(true, "always.example"), null, "a new private profile has none");
+            compare(PageViews.exception(false, "always.example").kind, "always");
+        }
+
         function test_hostOf() {
             compare(PageViews.hostOf("https://Example.COM:8443/a?b#c"), "example.com:8443");
             compare(PageViews.hostOf("http://user@example.com/"), "example.com");

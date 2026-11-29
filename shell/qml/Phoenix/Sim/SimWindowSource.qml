@@ -170,6 +170,7 @@ import Phoenix.Shell
 import "../Shell/NotificationPolicy.js" as Policy
 import "../Shell/NotificationStacks.js" as Stacks
 import "Links.js" as Links
+import "PageViews.js" as PageViews
 
 Item {
     id: source
@@ -816,6 +817,11 @@ Item {
             // Behind: the caller's card keeps the front.
             else if (launched !== "" && behind && uid !== "" && uid === focusedUid)
                 cardFocusRequested(uid);
+        } else if (type === "certificateSites") {
+            // The certificate store changed (com.palm.certificatemanager):
+            // the sites it trusts now. A page view's Trust Always that the
+            // store no longer has asks again (PageViews.sitesChanged).
+            PageViews.sitesChanged(payload.sites || []);
         } else if (type === "browserData") {
             // The browser's Clear Cookies and Clear Cache (com.palm.browserServer):
             // the page views' profile (phoenix-sim's simBrowser).
