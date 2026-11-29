@@ -2036,16 +2036,20 @@ FocusScope {
         id: keySurface
         mode: shell.locked || shell.firstUse || shell.emergencyShown ? "none"
             : (!cards.maximized && cards.maximizeProgress === 0 && !launcher.open && !justType.open) ? "cards"
-            : shell.imeClient ? "text" : "scroll"
+            : shell.imeClient || shell._appFieldFocused ? "text" : "scroll"
         shift: (shell.keyboardAccess.heldModifiers & Qt.ShiftModifier) !== 0
         keyHeld: shell.keyboardAccess.keysDown > 0
         screenPixelsPerMm: shell.effectiveDensity * 180 / 25.4
         notchMm: DeviceConfig.keySurface.notchMm > 0 ? DeviceConfig.keySurface.notchMm : 2
         onScrolled: (dx, dy, phase) => shell._keySurfaceScroll(dx, dy, phase)
         onCursorStepped: (direction, select) => {
+            var key = direction < 0 ? Qt.Key_Left : Qt.Key_Right;
+            var mods = select ? Qt.ShiftModifier : Qt.NoModifier;
             var t = shell._imeTarget();
             if (t)
-                KeyInjector.sendImeKey(t, direction < 0 ? Qt.Key_Left : Qt.Key_Right, select ? Qt.ShiftModifier : Qt.NoModifier);
+                KeyInjector.sendImeKey(t, key, mods);
+            else if (shell._appFieldFocused && typeof shell.source.sendInputKey === "function")
+                shell.source.sendInputKey(shell._webInput.uid, key, mods);
         }
         onCardSwiped: (dx, time) => {
             var w = cards.trackpadSwipe;
@@ -2670,6 +2674,13 @@ FocusScope {
     property bool _imeOwnsSpace: false
     property string _keyboardShownUid: ""         // CardWindow::m_keyboardShownMessageSent
     property var _webInput: null                  // {uid, state}: the page's focused field
+    // An app's field has the focus while the shell's keyboard is not the
+    // input method (a device, where maliit-server's is: virtualKeyboard
+    // false, so imeClient stays null): the window source says so
+    // (inputFocusChanged; LsmWindowSource hears it from luna-surfacemanager's
+    // input method) and takes the keys for it (sendInputKey).
+    readonly property bool _appFieldFocused: !virtualKeyboard && !locked && _webInput !== null
+        && _webInput.uid === _focusedWindowUid
     readonly property Item _focusItem: Window.activeFocusItem
     // The window that has the keyboard focus: Just Type's, else the
     // maximized card's, or its modal card's while one is up (CardWindow

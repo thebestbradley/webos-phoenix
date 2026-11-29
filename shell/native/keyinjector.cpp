@@ -26,6 +26,33 @@ bool KeyInjector::sendKey(QQuickItem *item, int key, quint32 nativeScanCode)
     return accepted;
 }
 
+bool KeyInjector::sendKeyWithModifier(QQuickItem *item, int key, quint32 nativeScanCode,
+                                      int modifierKey, quint32 modifierScanCode)
+{
+    if (!item || !item->window())
+        return false;
+    item->forceActiveFocus(Qt::OtherFocusReason);
+
+    Qt::KeyboardModifiers mod = Qt::NoModifier;
+    switch (modifierKey) {
+    case Qt::Key_Shift: mod = Qt::ShiftModifier; break;
+    case Qt::Key_Control: mod = Qt::ControlModifier; break;
+    case Qt::Key_Alt: mod = Qt::AltModifier; break;
+    case Qt::Key_Meta: mod = Qt::MetaModifier; break;
+    default: break;
+    }
+    QKeyEvent modPress(QEvent::KeyPress, modifierKey, mod, modifierScanCode, 0, 0);
+    QCoreApplication::sendEvent(item, &modPress);
+    QKeyEvent press(QEvent::KeyPress, key, mod, nativeScanCode, 0, 0);
+    QCoreApplication::sendEvent(item, &press);
+    const bool accepted = press.isAccepted();
+    QKeyEvent release(QEvent::KeyRelease, key, mod, nativeScanCode, 0, 0);
+    QCoreApplication::sendEvent(item, &release);
+    QKeyEvent modRelease(QEvent::KeyRelease, modifierKey, Qt::NoModifier, modifierScanCode, 0, 0);
+    QCoreApplication::sendEvent(item, &modRelease);
+    return accepted;
+}
+
 static QQuickItem *focusTarget(QQuickItem *client)
 {
     if (!client || !client->window())

@@ -47,7 +47,15 @@ Item {
         id: shell
         anchors.fill: parent
         formFactor: "phone"
-        source: SimWindowSource { id: windows }
+        source: SimWindowSource {
+            id: windows
+            // As LsmWindowSource's: the keys for an app's field (a device's).
+            property var inputKeys: []
+            function sendInputKey(uid, key, modifiers) {
+                inputKeys.push({ uid: uid, key: key, modifiers: modifiers });
+                return true;
+            }
+        }
         system: SimSystemStatus {}
     }
 
@@ -367,6 +375,42 @@ Item {
             }
             ks.touchEnd();
             tryCompare(cv, "position", 2, 2000);
+        }
+
+        // On a device the shell's keyboard is not the input method
+        // (virtualKeyboard false: no imeClient), and the window source tells
+        // of an app's field (LsmWindowSource, from the compositor's input
+        // method): a sideways swipe moves its cursor, the arrows going
+        // through the source; the field gone, it scrolls again.
+        function test_appFieldWithoutTheShellsKeyboard() {
+            compare(shell.virtualKeyboard, false);
+            while (windows.cards.count > 0)
+                windows.close(windows.cards.get(0).uid);
+            shell.unlock();
+            var uid = windows.launch("org.webosphoenix.email", "");
+            shell.cardView.maximize();
+            tryVerify(function() { return shell.maximized; }, 2000);
+            var ks = shell.keySurface;
+            compare(ks.mode, "scroll");
+            windows.inputFocusChanged(uid, true, {});
+            compare(shell.imeClient, null);
+            compare(ks.mode, "text");
+            windows.inputKeys = [];
+            var mm = ks.cursorStep * 2.5;
+            ks.touchBegin(20, 10);
+            for (var i = 1; i <= 10; ++i)
+                ks.touchMove(20 + (ks.lockDistance + mm) * i / 10, 10);
+            ks.touchEnd();
+            verify(windows.inputKeys.length >= 2);
+            windows.inputKeys.forEach(function(k) {
+                compare(k.uid, uid);
+                compare(k.key, Qt.Key_Right);
+                compare(k.modifiers, Qt.NoModifier);
+            });
+            windows.inputFocusChanged(uid, false, {});
+            compare(ks.mode, "scroll");
+            windows.close(uid);
+            shell.cardView.maximizeProgress = 0;
         }
 
         // The keys a swipe would type are dropped while it lasts.

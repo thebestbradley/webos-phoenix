@@ -31,6 +31,15 @@ public:
     // `nativeScanCode` is the XKB keycode (evdev code + 8). Returns whether
     // the item accepted the press.
     Q_INVOKABLE bool sendKey(QQuickItem *item, int key, quint32 nativeScanCode);
+    // The same with a modifier key held around it, as a keyboard sends a
+    // chord: the modifier's press, the key's press and release (with the
+    // modifier's flag), the modifier's release, each with its XKB keycode.
+    // A Wayland surface's client builds its modifier state from the
+    // keycodes it is sent (QWaylandKeyboard), not from an event's flags, so
+    // a held Shift has to come as a key of its own. Returns whether the
+    // item accepted the key's press.
+    Q_INVOKABLE bool sendKeyWithModifier(QQuickItem *item, int key, quint32 nativeScanCode,
+                                         int modifierKey, quint32 modifierScanCode);
 
     // The virtual keyboard's keystrokes, as LunaSysMgr's IME sent them
     // (SysmgrIMEModel::sendKeyEvent, SysmgrIMEDataInterface.cpp:167-190):

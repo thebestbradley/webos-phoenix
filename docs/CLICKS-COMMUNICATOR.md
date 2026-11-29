@@ -161,7 +161,14 @@ tested; the device side is written and waits for units (GAPS V10).
   make it a pointer. The name is empty until units ship; then it is one line
   in device.json. The scroll reaches an app as a wheel event on its window
   (the simulator's web view; on a device the app's Wayland surface,
-  `LsmWindowSource.scrollTarget`, not run).
+  `LsmWindowSource.scrollTarget`, not run). On a device the shell's own
+  keyboard is not the input method (maliit-server's is), so the shell
+  learns of an app's text field from luna-surfacemanager's input method
+  (`compositor.inputMethod.methods[displayId]`: `active` while an app's
+  `wl_text_model` is, `targetSurfaceItem` its surface;
+  `waylandtextmodel.cpp:140-212`), as `LsmWindowSource.inputFocusChanged`;
+  the cursor's arrows go to that surface with their evdev keycodes, a Shift
+  pressed around them to select (`LsmWindowSource.sendInputKey`; not run).
 - **webOS's keyboard:** Orange is the keyboard's Alt and Sym its Control, as
   the Pre's (`WindowServer.cpp:619-625`, `PreKeymap.h:42`); Clicks' 123 key
   is the Orange key (`orangeKey: "alt"`), and Sym has no known key yet

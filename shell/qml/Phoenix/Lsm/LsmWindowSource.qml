@@ -244,11 +244,16 @@ Item {
     function removeSurface(item) {
         if (_justTypeHost && _justTypeHost.surface === item) {
             _justTypeHost.surface = null;
+            _updateField();
             return;
         }
         var uid = uidOf(item);
         if (uid === "")
             return;
+        if (uid === _fieldUid) {
+            _fieldUid = "";
+            inputFocusChanged(uid, false, {});
+        }
         _surfaces = _surfaces.filter(function(s) { return s.uid !== uid; });
         var i = cardIndex(uid);
         if (i >= 0)
@@ -291,6 +296,75 @@ Item {
 
     function windowFor(uid) {
         return _hosts[uid] || _shellAlerts[uid] || null;
+    }
+
+    // ---- An app's text field (the key surface's cursor: Shell.keySurface) -----------
+    // luna-surfacemanager's input method for this display, as its own
+    // KeyboardView takes it (compositor.inputMethod.methods[displayId],
+    // base/qml/WebOSCompositorBase/views/KeyboardView.qml:33-38;
+    // PhoenixViewsRoot sets it). An app's text model activated on its
+    // focused surface (wl_text_model.activate: a page's editable element
+    // focused in WebAppMgr's Chromium, a Qt app's field) makes it active and
+    // that surface its targetSurfaceItem (WaylandTextModel::
+    // textModelActivate and setInputMethod, modules/weboscompositor/input/
+    // waylandtextmodel.cpp:140-212; WaylandInputMethod::contextActivated /
+    // contextDeactivated, waylandinputmethod.cpp:114-134); the field
+    // deactivating it, or the surface losing the focus
+    // (handleActiveFocusChanged, waylandtextmodel.cpp:321), ends it. Told to
+    // the shell as SimWindowSource tells it a page's field
+    // (inputFocusChanged), which field and of what type the input method
+    // (maliit-server) alone knows, so the state is empty.
+    // STATUS: written against luna-surfacemanager's source and tested over a
+    // fake input method (tst_lsm); not yet run on a device.
+    property var inputMethod: null
+    readonly property Item _fieldSurface: inputMethod && inputMethod.active ? inputMethod.targetSurfaceItem : null
+    property string _fieldUid: ""
+    signal inputFocusChanged(string uid, bool focused, var state)
+    on_FieldSurfaceChanged: _updateField()
+    function _surfaceUid(item) {
+        if (!item)
+            return "";
+        if (_justTypeHost && _justTypeHost.surface === item)
+            return "justtype";
+        return uidOf(item);
+    }
+    function _updateField() {
+        var uid = _surfaceUid(_fieldSurface);
+        if (uid === _fieldUid)
+            return;
+        var old = _fieldUid;
+        _fieldUid = uid;
+        if (old !== "")
+            inputFocusChanged(old, false, {});
+        if (uid !== "")
+            inputFocusChanged(uid, true, {});
+    }
+
+    // A key for the field of a window's page (the key surface's cursor
+    // steps; Shell.keySurface): to its surface with its XKB keycode (the
+    // evdev code + 8, linux/input-event-codes.h), as back() sends Back; a
+    // Shift held as a key of its own around it, since the client reads its
+    // modifiers from the keys it is sent (KeyInjector.sendKeyWithModifier).
+    // Returns whether the surface took it.
+    // STATUS: tested over fake surfaces (tst_lsm); not yet run on a device.
+    readonly property int shiftScanCode: 42 + 8             // KEY_LEFTSHIFT
+    function _scanCode(key) {
+        switch (key) {
+        case Qt.Key_Up: return 103 + 8;                     // KEY_UP
+        case Qt.Key_Left: return 105 + 8;                   // KEY_LEFT
+        case Qt.Key_Right: return 106 + 8;                  // KEY_RIGHT
+        case Qt.Key_Down: return 108 + 8;                   // KEY_DOWN
+        }
+        return 0;
+    }
+    function sendInputKey(uid, key, modifiers) {
+        var item = scrollTarget(uid);
+        var code = _scanCode(key);
+        if (!item || code === 0)
+            return false;
+        if (modifiers & Qt.ShiftModifier)
+            return KeyInjector.sendKeyWithModifier(item, key, code, Qt.Key_Shift, shiftScanCode);
+        return KeyInjector.sendKey(item, key, code);
     }
 
     // The shell's own popup alert: its item and height (legacy pixels), in

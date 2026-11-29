@@ -28,6 +28,10 @@ Item {
         // Its change signal is windowPropertiesChanged, as WebOSSurfaceItem's NOTIFY.
         property var windowProperties: ({})
         property bool closed: false
+        // The keys it was sent, as its Wayland client would get them.
+        property var keys: []
+        Keys.onPressed: (e) => { keys.push({ type: "press", key: e.key, code: e.nativeScanCode, mods: e.modifiers }); e.accepted = true; }
+        Keys.onReleased: (e) => { keys.push({ type: "release", key: e.key, code: e.nativeScanCode, mods: e.modifiers }); e.accepted = true; }
         function close() { closed = true; }
         function isProxy() { return false; }
         function isPartOfGroup() { return false; }
@@ -52,6 +56,14 @@ Item {
     }
 
     LsmWindowSource { id: windows }
+    // luna-surfacemanager's input method for the display (WaylandInputMethod:
+    // active while an app's text model is, targetSurfaceItem its surface).
+    QtObject {
+        id: inputMethod
+        property bool active: false
+        property Item targetSurfaceItem: null
+    }
+    SignalSpy { id: fieldSpy; target: windows; signalName: "inputFocusChanged" }
     LsmSystemStatus { id: status }
 
     SignalSpy { id: focusSpy; target: windows; signalName: "cardFocusRequested" }
@@ -123,6 +135,65 @@ Item {
             compare(unhandledSpy.count, 1);
             compare(unhandledSpy.signalArguments[0][0], a);
             [assistant, photos].forEach(function(s) { windows.removeSurface(s); s.destroy(); });
+        }
+
+        // An app's text field, from the compositor's input method: the shell
+        // hears of it as of a page's field in the simulator (inputFocusChanged),
+        // and the key surface's arrows go to its surface with their keycodes,
+        // a Shift held around them (GAPS V10).
+        function test_appTextFieldAndCursorKeys() {
+            var notes = wam("org.webosphoenix.notes");
+            var n = windows._adopt(notes);
+            var mail = wam("org.webosphoenix.email");
+            var m = windows._adopt(mail);
+            fieldSpy.clear();
+            windows.inputMethod = inputMethod;
+            // Notes' page focuses a field.
+            inputMethod.targetSurfaceItem = notes;
+            inputMethod.active = true;
+            compare(fieldSpy.count, 1);
+            compare(fieldSpy.signalArguments[0][0], n);
+            compare(fieldSpy.signalArguments[0][1], true);
+            // Email's does: Notes' is gone.
+            inputMethod.targetSurfaceItem = mail;
+            compare(fieldSpy.count, 3);
+            compare(fieldSpy.signalArguments[1][0], n);
+            compare(fieldSpy.signalArguments[1][1], false);
+            compare(fieldSpy.signalArguments[2][0], m);
+            compare(fieldSpy.signalArguments[2][1], true);
+            // The field lets the focus go (the text model deactivated).
+            inputMethod.active = false;
+            compare(fieldSpy.count, 4);
+            compare(fieldSpy.signalArguments[3][0], m);
+            compare(fieldSpy.signalArguments[3][1], false);
+            // The arrows, with evdev's codes + 8 (KEY_RIGHT 106, KEY_LEFT 105).
+            compare(windows.sendInputKey(m, Qt.Key_Right, Qt.NoModifier), true);
+            compare(mail.keys.length, 2);
+            compare(mail.keys[0], { type: "press", key: Qt.Key_Right, code: 114, mods: Qt.NoModifier });
+            compare(mail.keys[1], { type: "release", key: Qt.Key_Right, code: 114, mods: Qt.NoModifier });
+            // Selecting: KEY_LEFTSHIFT (42) pressed around the arrow.
+            mail.keys = [];
+            compare(windows.sendInputKey(m, Qt.Key_Left, Qt.ShiftModifier), true);
+            compare(mail.keys.map(function(k) { return k.type + " " + k.key + " " + k.code; }),
+                    ["press " + Qt.Key_Shift + " 50", "press " + Qt.Key_Left + " 113",
+                     "release " + Qt.Key_Left + " 113", "release " + Qt.Key_Shift + " 50"]);
+            compare(mail.keys[1].mods, Qt.ShiftModifier);
+            // No surface, or a key without a code: nothing sent.
+            compare(windows.sendInputKey("nope", Qt.Key_Left, 0), false);
+            compare(windows.sendInputKey(m, Qt.Key_A, 0), false);
+            // A surface going away with its field focused.
+            inputMethod.targetSurfaceItem = notes;
+            inputMethod.active = true;
+            compare(fieldSpy.count, 5);
+            windows.removeSurface(notes);
+            compare(fieldSpy.count, 6);
+            compare(fieldSpy.signalArguments[5][0], n);
+            compare(fieldSpy.signalArguments[5][1], false);
+            windows.inputMethod = null;
+            inputMethod.active = false;
+            inputMethod.targetSurfaceItem = null;
+            windows.removeSurface(mail);
+            [notes, mail].forEach(function(s) { s.destroy(); });
         }
 
         function test_systemUiStartsHidden() {
