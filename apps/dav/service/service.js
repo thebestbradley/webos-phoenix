@@ -56,6 +56,9 @@ var methods = davservice.createDavService({
 
 davservice.METHODS.forEach(function (name) {
     service.register(name, function (message) {
-        methods[name](message.payload || {}).then(function (reply) { message.respond(reply); });
+        // createDavService answers every call; a reply even so if it did not.
+        methods[name](message.payload || {}).then(function (reply) { message.respond(reply); }, function (e) {
+            message.respond(synckit.fail(e));
+        });
     });
 });

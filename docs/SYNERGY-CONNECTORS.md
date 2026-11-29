@@ -986,7 +986,12 @@ conflicts are `apps/dav`'s.
   across the end of DST, all-day events between Los Angeles and Tokyo, a
   contact with a photo, several phones and emails and Unicode names,
   groups, 1040 contacts in pages of 40, two accounts, removal during a
-  sync); `tools/test-icloud-sync.cjs` in Chromium (Accounts, add iCloud,
+  sync); `apps/dav/service/failures.test.ts` (200 cases against Radicale:
+  discovery, the collections, the listing, multiget, PUT and DELETE each
+  failing with a network error, 500, 412, 403 or a lost answer, for a
+  contact and an event new, edited, deleted, edited then deleted or
+  deleted on the server: a reply always, nothing lost or brought back,
+  the change kept, and the next sync converging); `tools/test-icloud-sync.cjs` in Chromium (Accounts, add iCloud,
   the account password refused, a mainland-China account told it is not
   supported, contacts and an event both ways, the account deleted;
   `--tablet`).

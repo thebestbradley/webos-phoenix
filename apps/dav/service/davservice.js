@@ -196,7 +196,7 @@ function createDavService(options) {
                     config: { serverUrl: found.serverUrl, principalUrl: found.principalUrl || "",
                               addressbooks: found.addressbooks.length, calendars: found.calendars.length }
                 };
-            }, function (e) {
+            }).then(null, function (e) {
                 var r = fail(e);
                 // iCloud answers 401 to the Apple Account's own password as to a
                 // wrong one: say what it wants (its sign-in page says it too).
@@ -296,6 +296,23 @@ function createDavService(options) {
             }); });
         }
     };
+    // Every call is answered: whatever throws or rejects (a bug included)
+    // becomes the failure reply, so no caller (a sign-in page, the bus)
+    // is left waiting.
+    Object.keys(methods).forEach(function (name) {
+        var method = methods[name];
+        methods[name] = function (p) {
+            try {
+                return Promise.resolve(method(p || {})).then(null, function (e) {
+                    log(name + " failed: " + (e && e.message || e));
+                    return fail(e);
+                });
+            } catch (e) {
+                log(name + " failed: " + (e && e.message || e));
+                return Promise.resolve(fail(e));
+            }
+        };
+    });
     return methods;
 }
 

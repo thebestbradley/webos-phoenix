@@ -254,6 +254,25 @@ describe.skipIf(!icloud.available())("iCloud at its edges", () => {
         }, 30000);
         afterAll(() => ic && ic.stop());
 
+        it("signing in with one host answering 500: a failure reply, not a rejection (the sign-in page gets its answer)", async () => {
+            const d = device(ic);
+            for (const host of ["contacts", "caldav"]) {
+                ic.faults.length = 0;
+                ic.faults.push({ host, method: "PROPFIND", status: 500, times: 50 });
+                const r = await d.svc.checkCredentials({ templateId: TEMPLATE, username: ic.user, password: ic.appPassword, config: {} });
+                expect(r).toMatchObject({ returnValue: false });
+                expect(r.errorText).toMatch(/500/);
+            }
+            ic.faults.length = 0;
+        });
+
+        it("whatever throws inside the service, every method still answers", async () => {
+            const d = device(ic, { request: () => { throw new Error("broken request"); } });
+            const r = await d.svc.checkCredentials({ templateId: TEMPLATE, username: ic.user, password: ic.appPassword, config: {} });
+            expect(r).toMatchObject({ returnValue: false, errorText: "broken request" });
+            expect(await d.svc.sync(undefined)).toMatchObject({ returnValue: false });
+        });
+
         const cases = [
             { host: "contacts", status: 500, what: "HTTP 500" },
             { host: "contacts", status: 502, what: "502 with its retries used up" },
@@ -305,6 +324,43 @@ describe.skipIf(!icloud.available())("iCloud at its edges", () => {
         let ic: Any;
         beforeAll(async () => { ic = await icloud.start(); }, 30000);
         afterAll(() => ic && ic.stop());
+
+        it("an upload whose answer is lost, then deleted on the device: the deletion is sent, nothing comes back", async () => {
+            const d = device(ic);
+            await d.add("acct", ic);
+            expect((await d.svc.sync({ accountId: "acct" })).returnValue).toBe(true);
+            const work = live(d.db, CALENDAR).find((c: Any) => c.name === "Work");
+            const cardsBefore = (await ic.card.list(ic.cardBook)).length;
+            const eventsBefore = (await ic.cal.list(ic.calWork)).length;
+            const [{ id: dana }] = await d.db.put([{ _kind: CONTACT, accountId: "acct", name: { givenName: "Dana", familyName: "Lost" } }]);
+            const [{ id: retro }] = await d.db.put([{ _kind: EVENT, accountId: "acct", calendarId: work._id, subject: "Retro", allDay: false,
+                                                    dtstart: Date.UTC(2026, 11, 10, 17), dtend: Date.UTC(2026, 11, 10, 18), tzId: "America/Los_Angeles" }]);
+            // The contact reaches iCloud, its answer is lost (the sync stops there).
+            ic.faults.push({ host: "contacts-partition", method: "PUT", drop: "after", times: 5 });
+            expect((await d.svc.sync({ accountId: "acct" })).returnValue).toBe(false);
+            ic.faults.length = 0;
+            expect(await ic.card.list(ic.cardBook)).toHaveLength(cardsBefore + 1);
+            // Deleted on the device; the next sync's event upload is lost the same way.
+            await d.db.del([dana]);
+            ic.faults.push({ host: "caldav-partition", method: "PUT", drop: "after", times: 5 });
+            const r1 = await d.svc.sync({ accountId: "acct" });
+            ic.faults.length = 0;
+            expect(r1.returnValue).toBe(false);
+            expect(r1.stats === undefined || r1.stats.uploaded === undefined).toBe(true);
+            expect(await ic.card.list(ic.cardBook)).toHaveLength(cardsBefore);
+            expect(given(d.db, "Dana")).toEqual([]);
+            expect(await ic.cal.list(ic.calWork)).toHaveLength(eventsBefore + 1);
+            await d.db.del([retro]);
+            const r = await d.svc.sync({ accountId: "acct" });
+            expect(r.returnValue).toBe(true);
+            expect(r.stats).toMatchObject({ errors: [], uploaded: { created: 0, deleted: 1 } });
+            expect(given(d.db, "Dana")).toEqual([]);
+            expect(live(d.db, EVENT).filter((e: Any) => e.subject === "Retro")).toEqual([]);
+            expect(await ic.card.list(ic.cardBook)).toHaveLength(cardsBefore);
+            expect(await ic.cal.list(ic.calWork)).toHaveLength(eventsBefore);
+            const again = await d.svc.sync({ accountId: "acct" });
+            expect(again.stats).toMatchObject({ errors: [], contactsChanged: 0, eventsChanged: 0, uploaded: { created: 0, modified: 0, deleted: 0 } });
+        });
 
         it("an upload carried out whose answer is lost: the next sync makes no second copy on either side", async () => {
             const d = device(ic);

@@ -565,12 +565,15 @@ function createEngine(ctx) {
         items.forEach(function (it) { byHref[it.href] = it; });
         return localGroups(capability, col, ctxState.allItems).then(function (groups) {
             var byKey = groupsByKey(groups);
-            // Objects sent up whose answer never came: no item yet, their href kept.
+            // Objects sent up whose answer never came: no item yet, their href
+            // kept. Deleted ones too (db8's tombstones): linked, the push
+            // then sends their deletion, rather than the pull bringing the
+            // server's copy back as a new object.
             var linked = {};
             ctxState.allItems.forEach(function (it) { if (it.localId) linked[it.localId] = true; });
             var unlinked = {};
             groups.forEach(function (g) {
-                if (g.parent && !g.parent._del && g.parent.remoteId && !linked[g.key]) unlinked[g.parent.remoteId] = g;
+                if (g.parent && g.parent.remoteId && !linked[g.key]) unlinked[g.parent.remoteId] = g;
             });
             var chain = Promise.resolve();
             resources.forEach(function (res) {
@@ -583,6 +586,8 @@ function createEngine(ctx) {
                         // Ours: linked to its object, which is then sent again
                         // over it (If-Match), as it may have changed since.
                         log(res.href + " is " + mine.key + ", sent up before without an answer");
+                        // Its person, as for one whose upload was answered (pushGroup).
+                        if (capability === "CONTACTS" && !mine.parent._del) stats.contactsChanged.push(mine.key);
                         return saveItem(col, res, null, mine.key, -1, {});
                     }
                     var group = item ? byKey[item.localId] : null;
