@@ -559,8 +559,10 @@ QT_QPA_PLATFORM=offscreen qmltestrunner -import shell/qml -import build/qml -imp
 | `node tools/test-nova.cjs [--tablet]` | Dev push in the simulator ([DEV-PUSH.md](docs/DEV-PUSH.md)): Settings > Developer Mode's Pair a Computer with `nova pair -d sim`, `nova put` of a shell QML file and a web app's page served from the developer overlay with the restarts asked, Pushed Changes, `nova revert PATH`, Developer Mode off, Revert to Image at the simulator's restart (`services/nova/sim.js` over serve-rootfs.py's data) |
 | `xvfb-run -a node tools/test-instance-sim.cjs` | Two simulators at once with `--instance`: both run, each keeps its own data and web storage |
 | `xvfb-run -a node tools/test-storage-shutdown-sim.cjs` | What a page stores (localStorage, a setting) survives phoenix-sim stopping a few seconds later: SIGTERM, SIGINT, SIGHUP, Device > Quit, `--screenshot`, `--instance`; each a clean exit |
+| `xvfb-run -a node tools/test-screenshot-sim.cjs` | `--screenshot` waits for the scene: `--delay` counts from the start-up scene on the screen, and animations run on the clock, so a slow first run is not caught on the lock screen |
 | `build/siminstances-test` | The simulators' registry behind Window > Simulators: two find each other (in one process and in two), one brings the other forward, a crashed one's entry is dropped |
 | `build/useragent-test` | The user agent every page is told (docs/APP-RUNTIME.md, "The web engine and the user agent"): Chrome's current version on its four-week cadence, the override, the strings and client hints per form factor |
+| `xvfb-run -a node tools/test-browser-sim.cjs` | The browser with phoenix-sim's page view: a server's 404 page is shown with no "Unable to Load Page" over it; a server that is not there still says so |
 | `xvfb-run -a node tools/test-useragent-sim.cjs` | What a site is sent and its page reads in phoenix-sim (a header-echo site in a web app's card and the browser; phone, tablet, a live switch), and the engine in Settings > Device Info |
 
 The table has the main ones. [docs/COMMANDS.md](docs/COMMANDS.md) lists every
