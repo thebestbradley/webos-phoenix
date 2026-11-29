@@ -15,6 +15,7 @@ import Phoenix.Native
 import Phoenix.Shell
 import Phoenix.Sim
 import "../qml/Phoenix/Shell/NotificationLight.js" as Light
+import "../qml/Phoenix/Shell/NotificationStacks.js" as Stacks
 
 Item {
     id: root
@@ -253,6 +254,66 @@ Item {
             compare(light.requests[0].kind, "message");
             windows.newContentIndicator("com.palm.app.email", "nci1-1", false);
             compare(light.pending, 0);
+        }
+
+        // A page's indicators go with it, as a window's request did: gone
+        // (closed) or loading anew (a reload).
+        function test_indicatorsGoWithTheirPage() {
+            windows._deviceMessage("pTest1", "com.palm.app.email", "newContent", { op: "add", id: "nci1" });
+            windows._deviceMessage("pTest1", "com.palm.app.email", "newContent", { op: "add", id: "nci2" });
+            compare(light.pending, 2);
+            windows._pageGone("pTest1");
+            compare(light.pending, 0, "the page gone: its requests too");
+            windows._deviceMessage("pTest2", "com.palm.app.email", "newContent", { op: "add", id: "nci3" });
+            compare(light.pending, 1);
+            windows._releaseIndicators("pTest2");
+            compare(light.pending, 0, "a reload: the old document's");
+            windows._pageGone("pTest2");
+            compare(light.pending, 0);
+        }
+
+        // The last dashboard gone with no popup alert: every request
+        // cleared (DashboardWindowManager.cpp:948-952).
+        function test_lastDashboardClearsAll() {
+            windows.newContentIndicator("com.palm.app.email", "nci9", true);
+            windows.notify("org.webosphoenix.messaging", "Ana", "Hi", {}, {});
+            tryCompare(light, "pending", 2);
+            windows.notifications.remove(0);
+            tryCompare(light, "pending", 0);
+        }
+
+        // A layer popped from a stack: the request takes the new top's
+        // colour where it is, and is no newer than it was.
+        function test_popKeepsTheTopsColour() {
+            windows.notify("org.webosphoenix.phone", "Rosa", "Missed call", {}, { group: "missed-calls", lightColor: "#ff0000" });
+            windows.notify("org.webosphoenix.messaging", "Ana", "Hi", {}, { lightColor: "#00ff00" });
+            wait(5);
+            windows.notify("org.webosphoenix.phone", "Blai", "Missed call", {}, { group: "missed-calls", lightColor: "#0000ff" });
+            tryVerify(function () { return light.requests.length === 2 && light.requests[1].color === "#0000ff"; },
+                      1000, "the pushed layer: new content, at the back");
+            Stacks.pop(windows.notifications, 0);
+            tryVerify(function () { return light.requests.length === 2 && light.requests[1].color === "#ff0000"; },
+                      1000, "the top's colour again");
+            compare(light.requests[1].kind, "missedCall");
+            compare(light.requests[0].color, "#00ff00", "the order kept");
+            // Seen before the pop: still seen after it.
+            light.seen();
+            windows.notify("org.webosphoenix.phone", "Blai", "Missed call", {}, { group: "missed-calls", lightColor: "#0000ff" });
+            tryCompare(light, "pending", 1);
+            light.seen();
+            Stacks.pop(windows.notifications, 0);
+            wait(20);
+            compare(light.pending, 0, "a pop is not new content");
+        }
+
+        // The user's colour for an app changed: what is pending shows it.
+        function test_appColourFollowsSettings() {
+            windows.notify("org.webosphoenix.messaging", "Ana", "Hi", {}, {});
+            tryCompare(light, "pending", 1);
+            sys.notificationLight = { appColors: { "org.webosphoenix.messaging": "#123456" } };
+            compare(light.requests[0].color, "#123456");
+            sys.notificationLight = { appColors: { "org.webosphoenix.messaging": "#654321" } };
+            compare(light.requests[0].color, "#654321");
         }
 
         // Power on the lock screen: seen (DisplayStates.cpp:1289-1293).

@@ -17,7 +17,16 @@
 //     removeNewContentIndicator (indicator(appId, id, on));
 //   - all cleared when the screen is unlocked, or Power turns it off on the
 //     lock screen (seen(); CoreNaviManager.cpp:648-649,
-//     DisplayStates.cpp:1289-1293).
+//     DisplayStates.cpp:1289-1293);
+//   - all cleared, too, once no dashboard and no popup alert is left
+//     (DashboardWindowManager::removeWindow, DashboardWindowManager.cpp:
+//     941-953, "defensive coding to ensure that all requests are cleared").
+// A page's own requests go with its window (the window sources release
+// them: a dashboard's page took its request back as it went,
+// DashboardContent.js:84-86).
+// A request keeps the row's top layer's colour and kind: a layer popped
+// (a missed call dismissed from the stack) shows the one under it, without
+// counting as new content.
 
 import QtQuick
 import Phoenix.Native
@@ -50,8 +59,16 @@ QtObject {
     readonly property bool quiet: Light.inQuietHours(settings.quietHours, now)
                                   || (settings.followDnd && doNotDisturb)
 
-    // [{id, appId, kind, color}], oldest first.
-    property var requests: []
+    // [{id, appId, kind, contactColor, color}], oldest first; color is
+    // worked out as the program is (the user's colours may change).
+    property var _requests: []
+    readonly property var requests: _requests.map(function (r) {
+        return { id: r.id, appId: r.appId, kind: r.kind, contactColor: r.contactColor,
+                 color: Light.colorFor(r.appId, r.contactColor, light.settings.appColors, light.iconColor) };
+    })
+    // The popup alerts (the window source's ListModel): with none and no
+    // dashboard left, every request is cleared.
+    property var alerts: null
     readonly property int pending: requests.length
 
     // A test pulse (the simulator's Device > Notification Light): this
@@ -88,14 +105,28 @@ QtObject {
     }
 
     function _add(id, appId, kind, contactColor) {
-        var rs = requests.filter(function (r) { return r.id !== id; });
-        rs.push({ id: id, appId: appId, kind: Light.kindOf(appId, kind), color: colorOf(appId, contactColor) });
-        requests = rs;
+        var rs = _requests.filter(function (r) { return r.id !== id; });
+        rs.push({ id: id, appId: appId, kind: Light.kindOf(appId, kind), contactColor: contactColor || "" });
+        _requests = rs;
+    }
+    // The same request, its colour and kind from a new top layer, where it
+    // is in the queue (not new content).
+    function _update(id, appId, kind, contactColor) {
+        var changed = false;
+        var rs = _requests.map(function (r) {
+            if (r.id !== id)
+                return r;
+            var next = { id: id, appId: appId, kind: Light.kindOf(appId, kind), contactColor: contactColor || "" };
+            changed = changed || next.kind !== r.kind || next.contactColor !== r.contactColor;
+            return next;
+        });
+        if (changed)
+            _requests = rs;
     }
     function _remove(id) {
-        var rs = requests.filter(function (r) { return r.id !== id; });
-        if (rs.length !== requests.length)
-            requests = rs;
+        var rs = _requests.filter(function (r) { return r.id !== id; });
+        if (rs.length !== _requests.length)
+            _requests = rs;
     }
 
     // PalmSystem.addNewContentIndicator / removeNewContentIndicator.
@@ -109,8 +140,8 @@ QtObject {
 
     // Seen: every request cleared (clearAllStandbyRequests).
     function seen() {
-        if (requests.length)
-            requests = [];
+        if (_requests.length)
+            _requests = [];
     }
 
     // One test pulse in this colour ("" the default), shown for one cycle.
@@ -143,11 +174,22 @@ QtObject {
             // more, and a newer top, DashboardContent.js:126).
             if (!before || (layers >= before.layers && time > before.time))
                 _add(key, n.appId, n.lightKind || "", n.lightColor || "");
+            // Otherwise its top may have changed (a layer popped): the
+            // request, if it is still pending, takes the new top's colour.
+            else
+                _update(key, n.appId, n.lightKind || "", n.lightColor || "");
         }
+        var removed = false;
         for (var k in _rows)
-            if (!next[k])
+            if (!next[k]) {
                 _remove(k);
+                removed = true;
+            }
         _rows = next;
+        // DashboardWindowManager.cpp:948-952: the last dashboard gone with
+        // no popup alert up, nothing is left to blink for.
+        if (removed && Object.keys(next).length === 0 && !(alerts && alerts.count > 0))
+            seen();
     }
     property var _modelWatch: Connections {
         target: light.model

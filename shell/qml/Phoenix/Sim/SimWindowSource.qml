@@ -661,6 +661,9 @@ Item {
         // A page gone lets go of what it held.
         if (win.gone)
             win.gone.connect(function() { source._pageGone(pageKey); });
+        // Loading anew (a reload, a refresh): the old document's indicators go.
+        if (win.loadStarted)
+            win.loadStarted.connect(function() { source._releaseIndicators(pageKey); });
         win.windowRequested.connect(function(request) { source._openWindow(appId, request, uid); });
         if (win.linkRequested)
             win.linkRequested.connect(function(url) { source.openLink(appId, uid, url); });
@@ -909,10 +912,6 @@ Item {
                 var ns = _soundArgs(payload);
                 soundRequested(target, ns[0], ns[1], ns[2]);
             }
-        } else if (type === "newContent") {
-            // PalmSystem.addNewContentIndicator / removeNewContentIndicator:
-            // the notification light's requests (NotificationLight.qml).
-            newContentIndicator(appId, String(payload.id || ""), payload.op !== "remove");
         } else if (type === "activate") {
             // PalmSystem.activate: the app brings its card to the front; a
             // window kept alive without one gets its card back.
@@ -1955,6 +1954,18 @@ Item {
                            proximity: payload.proximity | 0, alsDisabled: payload.alsDisabled | 0 };
             _holdsByPage = h;
             _sumHolds();
+        } else if (type === "newContent") {
+            // PalmSystem.addNewContentIndicator / removeNewContentIndicator:
+            // the notification light's requests (NotificationLight.qml),
+            // kept per page so they go with it (_releaseIndicators).
+            var id = String(payload.id || "");
+            var mine = (_indicatorsByPage[pageKey] || { appId: appId, ids: [] }).ids.filter(function (x) { return x !== id; });
+            if (payload.op !== "remove")
+                mine.push(id);
+            var all = Object.assign({}, _indicatorsByPage);
+            all[pageKey] = { appId: appId, ids: mine };
+            _indicatorsByPage = all;
+            newContentIndicator(appId, id, payload.op !== "remove");
         } else if (type === "vibrate") {
             var v = Object.assign({}, _vibrationsByPage);
             var ids = (v[pageKey] || []).filter(function (id) { return id !== payload.id; });
@@ -1969,7 +1980,25 @@ Item {
         return true;
     }
 
+    // pageKey -> {appId, ids}: the new-content indicators a page holds.
+    property var _indicatorsByPage: ({})
+    // A page gone, or loading anew, takes its indicators with it: the
+    // original kept a request per window, and a dashboard's page took its
+    // own back as it went (DashboardContent.js:84-86); LunaSysMgr cleared
+    // what was left once no dashboard remained
+    // (DashboardWindowManager.cpp:948-952).
+    function _releaseIndicators(pageKey) {
+        var held = _indicatorsByPage[pageKey];
+        if (!held)
+            return;
+        var all = Object.assign({}, _indicatorsByPage);
+        delete all[pageKey];
+        _indicatorsByPage = all;
+        for (var i = 0; i < held.ids.length; ++i)
+            newContentIndicator(held.appId, held.ids[i], false);
+    }
     function _pageGone(pageKey) {
+        _releaseIndicators(pageKey);
         if (_holdsByPage[pageKey]) {
             var h = Object.assign({}, _holdsByPage);
             delete h[pageKey];

@@ -251,8 +251,11 @@ Item {
             return;
         _surfaces = _surfaces.filter(function(s) { return s.uid !== uid; });
         var i = cardIndex(uid);
+        var goneApp = i >= 0 ? cards.get(i).appId : "";
         if (i >= 0)
             cards.remove(i);
+        if (goneApp !== "" && runningUid(goneApp) === "")
+            _releaseIndicators(goneApp);
         delete _backSeen[uid];
         var host = _hosts[uid];
         delete _hosts[uid];
@@ -592,6 +595,21 @@ Item {
     // phoenix-devices drives (com.palm.display/phoenix/light; device.json's
     // notificationLight.led). Its reply says what the light is.
     signal newContentIndicator(string appId, string id, bool on)
+    // appId -> the indicator ids its pages hold.
+    property var _indicators: ({})
+    // The app's last window gone: its indicators go with it (the original
+    // kept a request per window and cleared what was left once no
+    // dashboard remained, DashboardWindowManager.cpp:948-952).
+    function _releaseIndicators(appId) {
+        var held = _indicators[appId];
+        if (!held)
+            return;
+        var ind = Object.assign({}, _indicators);
+        delete ind[appId];
+        _indicators = ind;
+        for (var i = 0; i < held.length; ++i)
+            newContentIndicator(appId, held[i], false);
+    }
     property var notificationLightInfo: ({ available: false })
     function notificationLight(program) {
         lunaCall("luna://com.palm.display/phoenix/light", program || { entries: [] }, function(r) {
@@ -774,8 +792,17 @@ Item {
             }
         } else if (type === "newContent") {
             // PalmSystem.addNewContentIndicator / removeNewContentIndicator
-            // (the light's requests, NotificationLight.qml).
-            newContentIndicator(appId, String(payload.id || ""), payload.op !== "remove");
+            // (the light's requests, NotificationLight.qml), kept per app so
+            // they go with its windows (removeSurface): a page's messages
+            // name its app, not its window.
+            var nid = String(payload.id || "");
+            var held = (_indicators[appId] || []).filter(function (x) { return x !== nid; });
+            if (payload.op !== "remove")
+                held.push(nid);
+            var ind = Object.assign({}, _indicators);
+            ind[appId] = held;
+            _indicators = ind;
+            newContentIndicator(appId, nid, payload.op !== "remove");
         } else if (type === "ongoing") {
             setOngoing(appId, payload);
         } else if (type === "activeCallBanner") {

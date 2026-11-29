@@ -601,6 +601,7 @@ FocusScope {
     NotificationLight {
         id: light
         model: shell.source ? shell.source.notifications : null
+        alerts: shell.source && shell.source.alerts ? shell.source.alerts : null
         system: shell.system
         displayState: backlight.state
         lightRegion: devices.lightRegion

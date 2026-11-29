@@ -43,6 +43,9 @@ Item {
     // calls to the services) ends with it, as when a process leaves the bus.
     signal gone
     Component.onDestruction: gone()
+    // The window's page starts loading (again: a reload): what the old
+    // document held goes (the light's indicators, SimWindowSource).
+    signal loadStarted
     // Until then the card shows the loading card (CardLoading).
     property bool ready: false
     onLoaded: { ready = true; _sendOrientation(); }
@@ -719,7 +722,9 @@ Item {
         }
 
         onLoadingChanged: (info) => {
-            if (info.status === WebEngineView.LoadSucceededStatus)
+            if (info.status === WebEngineView.LoadStartedStatus)
+                win.loadStarted();
+            else if (info.status === WebEngineView.LoadSucceededStatus)
                 win.loaded();
         }
         onNewWindowRequested: (request) => win._newWindow(request)

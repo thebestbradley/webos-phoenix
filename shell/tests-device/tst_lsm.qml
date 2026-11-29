@@ -352,6 +352,26 @@ Item {
         // The Sign In card's bar (services/oauth/signincard.js): drawn by the
         // shell from the OAuth service's message only, over the card; the
         // page goes under it; Cancel closes the card.
+        // The notification light's indicators: the page's, kept per app,
+        // let go when its last window goes (DashboardWindowManager.cpp:948-952).
+        function test_newContentIndicatorsGoWithTheWindow() {
+            indicatorSpy.clear();
+            var mail = wam("com.palm.app.email");
+            windows._adopt(mail);
+            post("com.palm.app.email", "newContent", { op: "add", id: "nci1" });
+            compare(indicatorSpy.count, 1);
+            compare(indicatorSpy.signalArguments[0][0], "com.palm.app.email");
+            compare(indicatorSpy.signalArguments[0][2], true);
+            post("com.palm.app.email", "newContent", { op: "add", id: "nci2" });
+            post("com.palm.app.email", "newContent", { op: "remove", id: "nci1" });
+            compare(indicatorSpy.count, 3);
+            windows.removeSurface(mail);
+            mail.destroy();
+            compare(indicatorSpy.count, 4, "the one still held is let go");
+            compare(indicatorSpy.signalArguments[3][1], "nci2");
+            compare(indicatorSpy.signalArguments[3][2], false);
+        }
+
         function test_signInCardBar() {
             var card = wam("org.webosphoenix.signin");
             card.width = 400;
@@ -518,6 +538,7 @@ Item {
         }
     }
     SignalSpy { id: bannerSpy; target: windows; signalName: "bannerRequested" }
+    SignalSpy { id: indicatorSpy; target: windows; signalName: "newContentIndicator" }
     SignalSpy { id: removedSpy; target: windows; signalName: "bannerRemoved" }
     SignalSpy { id: soundSpy; target: windows; signalName: "soundRequested" }
     SignalSpy { id: sceneSpy; target: windows; signalName: "sceneTransitionRequested" }
