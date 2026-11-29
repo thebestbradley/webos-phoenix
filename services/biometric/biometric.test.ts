@@ -55,6 +55,7 @@ function fakeFprintd(opts: Any = {}) {
                 return Promise.resolve();
             case "DeleteEnrolledFinger": {
                 if (!claimed) return Promise.reject(err("ClaimDevice"));
+                if (opts.deleteFails && opts.deleteFails.includes(String(args[0]))) return Promise.reject(err("PrintsNotDeleted"));
                 const i = prints.indexOf(String(args[0]));
                 if (i < 0) return Promise.reject(err("NoEnrolledPrints"));
                 prints.splice(i, 1);
@@ -92,7 +93,8 @@ function fakeFprintd(opts: Any = {}) {
             if (signal === "EnrollStatus" && result === "enroll-completed") prints.push(operation.slice("enroll:".length));
             (listeners[signal] || []).slice().forEach((fn) => fn(result, done));
         },
-        listening(signal: string) { return (listeners[signal] || []).length; }
+        listening(signal: string) { return (listeners[signal] || []).length; },
+        allowDelete() { opts.deleteFails = []; }
     };
 }
 
@@ -218,7 +220,7 @@ describe("the reader by device.json", () => {
 // The core over the fprintd backend: what Settings and the shell see.
 describe("the service over fprintd", () => {
     function world(opts: Any = {}) {
-        const f = fakeFprintd({ stages: 2 });
+        const f = fakeFprintd({ stages: 2, ...(opts.fprintd || {}) });
         let saved: Any = null;
         let now = 1_000_000;
         const passcode = { code: "2580", mode: opts.mode || "pin", matched: 0 };
@@ -240,8 +242,100 @@ describe("the service over fprintd", () => {
             isSystemManager: (s: string) => s === "sm",
             appOf: (s: string) => s
         });
-        return { f, core, passcode, state: () => JSON.parse(saved || "null"), advance: (ms: number) => { now += ms; } };
+        // A finger enrolled as Settings does it.
+        const enrol = async () => {
+            const { token } = await core.methods.authorize({ passCode: "2580" }, "settings");
+            const stream: Any[] = [];
+            await core.methods.enroll({ token, subscribe: true }, "settings", (r: Any) => stream.push(r));
+            await settle();
+            f.emit("EnrollStatus", "enroll-completed", true);
+            await settle();
+            return stream;
+        };
+        const verify = async () => {
+            const events: Any[] = [];
+            const first = await core.methods["phoenix/verify"]({ session: "unlock", subscribe: true }, "shell", (r: Any) => events.push(r));
+            await settle();
+            return { first, events };
+        };
+        return { f, core, passcode, enrol, verify, state: () => JSON.parse(saved || "null"), advance: (ms: number) => { now += ms; } };
     }
+
+    // Codex on #162: removals ran at once, each claiming the reader; all but
+    // one failed (AlreadyInUse), silently, and the prints stayed.
+    it("turning the passcode off removes every print from the reader, one at a time", async () => {
+        const w = world();
+        await w.enrol();
+        await w.enrol();
+        expect(w.f.prints).toEqual(["right-index-finger", "left-index-finger"]);
+        await w.core.passcodeEvent("removed");
+        await settle();
+        expect(w.f.prints).toEqual([]);
+        expect(w.state().fingers).toEqual([]);
+        expect(w.state().pendingRemoval || []).toEqual([]);
+        expect(w.f.claimed).toBe(false);
+    });
+
+    it("keeps a print the reader would not delete, retries it, and reads no finger until it is gone", async () => {
+        const w = world({ fprintd: { deleteFails: ["left-index-finger"] } });
+        await w.enrol();
+        await w.enrol();
+        await w.core.passcodeEvent("removed");
+        await settle();
+        expect(w.f.prints).toEqual(["left-index-finger"]);
+        expect(w.state().pendingRemoval).toEqual(["left-index-finger"]);
+        // A new passcode and a new finger: the left-over print must not unlock.
+        w.passcode.mode = "pin";
+        await w.core.passcodeEvent("matched");
+        await w.enrol();
+        const r = await w.verify();
+        expect(r.first).toMatchObject({ returnValue: false, errorCode: "NOT_AVAILABLE" });
+        expect(w.f.operation).toBe("");
+        // Once the reader lets it go, reading resumes.
+        w.f.allowDelete();
+        const r2 = await w.verify();
+        expect(r2.first).toMatchObject({ event: "started" });
+        expect(w.f.prints).toEqual(["right-index-finger"]);
+        expect(w.state().pendingRemoval).toEqual([]);
+    });
+
+    it("refuses to read while the reader holds a print Phoenix does not know, removing it first", async () => {
+        const w = world({ fprintd: { prints: ["left-thumb"] } });
+        await w.enrol();
+        expect(w.f.prints).toEqual(["left-thumb", "right-index-finger"]);
+        const r = await w.verify();
+        expect(r.first).toMatchObject({ event: "started" });
+        expect(w.f.prints).toEqual(["right-index-finger"], "the stranger's print is deleted before any verify");
+        // One the reader will not delete: no reading at all.
+        const v = world({ fprintd: { prints: ["left-thumb"], deleteFails: ["left-thumb"] } });
+        await v.enrol();
+        expect((await v.verify()).first).toMatchObject({ returnValue: false, errorCode: "NOT_AVAILABLE" });
+        expect(v.f.operation).toBe("");
+    });
+
+    // Codex on #162: a token from before the passcode changed still enrolled.
+    it("a changed or removed passcode revokes tokens and ends an enrolment", async () => {
+        const w = world();
+        const { token } = await w.core.methods.authorize({ passCode: "2580" }, "settings");
+        await w.core.passcodeEvent("changed");
+        expect(await w.core.methods.enroll({ token }, "settings")).toMatchObject({ returnValue: false, errorCode: "NOT_AUTHORIZED" });
+        const t2 = (await w.core.methods.authorize({ passCode: "2580" }, "settings")).token;
+        const stream: Any[] = [];
+        await w.core.methods.enroll({ token: t2, subscribe: true }, "settings", (r: Any) => stream.push(r));
+        await settle();
+        expect(w.f.operation).toMatch(/^enroll:/);
+        await w.core.passcodeEvent("changed");
+        await settle();
+        expect(stream[stream.length - 1]).toMatchObject({ returnValue: false });
+        expect(w.f.operation).toBe("");
+        expect(w.f.claimed).toBe(false);
+        w.f.emit("EnrollStatus", "enroll-completed", true);
+        await settle();
+        expect(w.state()?.fingers ?? []).toEqual([]);
+        const t3 = (await w.core.methods.authorize({ passCode: "2580" }, "settings")).token;
+        await w.core.passcodeEvent("removed");
+        expect(await w.core.methods.enroll({ token: t3 }, "settings")).toMatchObject({ errorCode: "NOT_AUTHORIZED" });
+    });
 
     it("enrols with the passcode's token, and keeps names and fprintd's finger name only", async () => {
         const w = world();

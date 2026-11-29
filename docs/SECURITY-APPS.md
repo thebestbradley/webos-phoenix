@@ -123,6 +123,8 @@ for, and never in place of it.
 | Matching stays in the reader (libfprint's driver, a match-on-chip sensor) or the TEE (Android's HAL on Halium). Phoenix keeps each finger's name, an id and the reader's handle for it, never a template | A template is biometric data the user cannot change; nothing outside the secure hardware should hold it. The service's file (0600) has nothing worth stealing |
 | Enrolling needs a passcode set, and the passcode entered (a ten-minute token from `authorize`, checked and counted by `com.palm.systemmanager`) | A finger stands in for the passcode, so adding one must need the passcode (else whoever holds an unlocked phone adds their own finger); and the passcode is the way back in when a finger stops counting |
 | No passcode, no fingers: turning it off removes them, from the reader too | There is nothing left for them to stand in for |
+| A removed print stays listed until the reader has deleted it (one removal at a time; retried), and no finger is read while the reader holds a print Phoenix does not know (fprintd's `ListEnrolledFingers`, deleted first); a match that names no print counts only from such a reader | fprintd's `VerifyStart("any")` matches every print it holds without saying which: a left-over print (a removal that failed, one from before a wipe) would otherwise unlock |
+| A changed or removed passcode revokes every enrolment token and ends an enrolment underway | A finger is added only by someone who knows the passcode as it is now |
 | The passcode, not a finger: after a restart, after 48 hours without it, after 5 failed fingers in a row, once it changed (until entered), in a lockdown (the kill switch, lane 4) | Each bounds how long a lifted or forced finger is enough: a restart or a day and a half and the passcode is needed again; a changed passcode is proven known before the finger counts; the lockdown is the user's own "no fingers now" |
 | A failed finger counts toward its own limit (5), never the passcode's tries or a security policy's wipe; a match resets it; partial reads are not counted | The wipe protects the passcode against guessing; a finger is not a guess at it, and readers reject real fingers often. A stranger gets 5 tries, then the passcode with its own tries and wipe |
 | The service decides, not the shell: `phoenix/verify` refuses to read the reader while the passcode is needed | A bug in the lock screen cannot widen when a finger counts |
@@ -130,7 +132,9 @@ for, and never in place of it.
 | Approvals are shown only unlocked, one per app, five at most waiting, and a no after two minutes unanswered | An app in the background cannot stack prompts or approve over the lock screen |
 
 Passwords is the first user: Show and Copy of a password or a protected
-field ask first, once per entry opened. On a device with no passcode the
+field ask first, once per entry opened, and so does the editor's Show of
+the stored password (editing itself does not: the field stays masked and
+cannot be copied from; a password replaced there shows freely). On a device with no passcode the
 API answers `NOT_AVAILABLE` and Passwords shows them as before (its master
 password already guards the file). Simulator: the fake reader's "prints"
 are numbers in `localStorage` (`biometric:reader`), and the simulator's

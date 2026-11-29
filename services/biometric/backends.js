@@ -22,6 +22,9 @@
 //       {type: "retry", message}          a partial read (not counted)
 //       {type: "failed", message}
 //   remove(ref)     -> Promise
+//   list()          -> Promise<[ref]>, optional: the prints the reader holds,
+//                      so the service can delete any it does not know before
+//                      a read (a reader whose match names no print needs it)
 //
 // Matching stays inside the reader: libfprint's driver (or the sensor's own
 // match-on-chip) for fprintd, Android's HAL in the TEE on a Halium device.
@@ -208,6 +211,10 @@ function createFprintdBackend(o) {
                 return "stop";
             }, function (message) { onEvent({ type: "failed", message: message }); });
             return op;
+        },
+        // ListEnrolledFingers needs no claim.
+        list: function () {
+            return device().then(enrolled);
         },
         remove: function (ref) {
             return device().then(function (d) {

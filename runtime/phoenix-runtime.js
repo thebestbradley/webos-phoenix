@@ -16406,6 +16406,7 @@
             },
             enroll: function (onEvent) { return arm("enroll", onEvent); },
             verify: function (onEvent) { return arm("verify", onEvent); },
+            list: function () { return Promise.resolve(readerMemory().templates.slice()); },
             remove: function (ref) {
                 var m = readerMemory();
                 m.templates = m.templates.filter(function (t) { return t !== ref; });

@@ -269,6 +269,25 @@ async function main() {
         await page.click(tid("field-password-copy"));
         await page.waitForSelector(tid("copied"));
         check(!(await promptNow()), "approval: once per entry opened (Copy did not ask again)");
+        // The editor's Show reveals the stored password too (Codex on #162):
+        // it asks the same, a no keeps it masked; a password the user
+        // replaced there is theirs and shows without asking.
+        await page.click(tid("edit-entry"));
+        await page.waitForSelector(tid("entry-editor"));
+        await page.click(tid("edit-show"));
+        await waitForPrompt();
+        check((await promptNow()).reason === "Show the password for Mailbox", "approval: the editor's Show asks the sheet");
+        check((await page.getAttribute(tid("edit-password"), "type")) === "password", "approval: the editor's password stays masked while it waits");
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: false });
+        await page.waitForSelector(tid("edit-denied"));
+        check((await page.getAttribute(tid("edit-password"), "type")) === "password", "approval: no, and the editor's password stays masked");
+        await page.click(tid("edit-show"));
+        await waitForPrompt();
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: true });
+        await page.waitForFunction(() => document.querySelector("[data-testid='edit-password']").getAttribute("type") === "text");
+        check((await page.inputValue(tid("edit-password"))) === password, "approval: yes, and the editor shows it");
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(tid("entry-detail"));
         // The app hears only the answer.
         const reply = page.evaluate(() => new Promise((res) => {
             const b = new PalmServiceBridge();
