@@ -4456,7 +4456,8 @@
             "/usr/palm/public/accounts/com.palm.imap/com.palm.imap.json",
             "/usr/palm/public/accounts/com.palm.pop/com.palm.pop.json",
             "/usr/palm/public/accounts/com.webosphoenix.dav/com.webosphoenix.dav.json",
-            "/usr/palm/public/accounts/com.webosphoenix.webcal/com.webosphoenix.webcal.json"
+            "/usr/palm/public/accounts/com.webosphoenix.webcal/com.webosphoenix.webcal.json",
+            "/usr/palm/public/accounts/com.webosphoenix.icloud/com.webosphoenix.icloud.json"
         ];
         // (The simulated Jabber template that was here is the Jabber connector's now: apps/connectors/xmpp.)
         var PACKAGED = "accountTemplateFiles";   // store: {appId: [paths in the app]}
@@ -7202,6 +7203,11 @@
                 rotationLocked: !!p.rotationLock,
                 rotationLockOrientation: ROTATION_LOCK_ORIENTATIONS.indexOf(p.rotationLock) >= 0 ? p.rotationLock : "",
                 timeFormat: p.timeFormat === "HH24" ? "HH24" : "HH12",
+                // The device's language and region for the shell's strings,
+                // dates and times (LocaleFormat.js, ShellTranslator), as
+                // LunaSysMgr subscribed to localeInfo (luna-sysmgr-common
+                // LocalePreferences.cpp:404-407).
+                localeInfo: (s.settings[""] && s.settings[""].localeInfo) || null,
                 muted: !!s.audio.muted,
                 // What the shell's system sounds follow (SystemSounds.qml):
                 // volumes (master, then pringtones / palerts / pfeedback),
@@ -14362,11 +14368,16 @@
                         del: function (id) { var all = store.get(KEYS, {}); delete all[id]; store.set(KEYS, all); return Promise.resolve(); },
                         wipe: function () { store.set(KEYS, {}); return Promise.resolve(); }
                     },
+                    // A relay sign-in goes the Sign In card's way (a loopback
+                    // redirect) even when the sheet is the default: the relay
+                    // takes only http://127.0.0.1[:port]/oauth/callback
+                    // (docs/SYNERGY-CONNECTORS.md; Codex on #122).
                     redirect: function (requested, opts) {
-                        return useCard() ? fakeLoopback(requested, opts) : Promise.resolve({ redirectUri: requested });
+                        return useCard() || (opts && opts.relay) ? fakeLoopback(requested, opts) : Promise.resolve({ redirectUri: requested });
                     },
                     sheet: function (url, redirectUri, pending) {
-                        return useCard() ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
+                        return useCard() || loadModule("loopback.js").isLoopback(redirectUri)
+                            ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
                     },
                     // The card's page is another page: what it asks is in the store.
                     card: {
@@ -14382,6 +14393,9 @@
                         randomBytes: function (n) { return global.crypto.getRandomValues(new Uint8Array(n)); },
                         sha256: function (bytes) { return subtle.digest("SHA-256", bytes).then(function (d) { return new Uint8Array(d); }); }
                     },
+                    // Phoenix's token relay, as on a device (services/oauth/service.js):
+                    // the account service adds the account's token.
+                    relay: function (params) { return nodeServiceLuna(SERVICE).call("luna://org.webosphoenix.service.account/tokenRelay", params); },
                     // A connector's sign-in page (its template's customUI app)
                     // signs in for the template's service.
                     mayActFor: function (caller, owner) {
@@ -14399,6 +14413,8 @@
                 // The addresses follow the way chosen (redirectUri {}).
                 Object.defineProperty(env, "redirectUri", { get: function () { return useCard() ? LOOPBACK : sheetRedirectUri(); } });
                 Object.defineProperty(env, "fixedRedirectUri", { get: function () { return useCard() ? FIXED_LOOPBACK : sheetRedirectUri(); } });
+                env.relayRedirectUri = LOOPBACK;
+                env.relayFixedRedirectUri = FIXED_LOOPBACK;
                 methods = loadModule("oauthservice.js").createOAuthService(env);
             }
             return methods;
@@ -15176,6 +15192,15 @@
                 methods = davservice.createDavService({
                     luna: luna,
                     request: request,
+                    // The account presets' hosts (iCloud's; apps/dav/service/lib/presets.js),
+                    // if the image's /etc/palm/dav/presets.json names others: the
+                    // simulator's store "systemConfig:dav/presets.json" first (the
+                    // tests' stand-ins), as the connectors' settings.
+                    presetHosts: function () {
+                        var kept = store.get("systemConfig:dav/presets.json", null);
+                        if (kept) return kept;
+                        try { return JSON.parse(PalmSystem.getResource("/etc/palm/dav/presets.json") || "null"); } catch (e) { return null; }
+                    },
                     log: function (m) { console.info("[dav] " + m); }
                 });
             }

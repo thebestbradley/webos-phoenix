@@ -47,6 +47,10 @@ dev bundle.
     tools/install-rootfs.py DESTDIR --only LIST
                                      only the device paths in LIST (a file, - for
                                      standard input), the shell's too (nova's staging)
+    ... --connector-clients FILE     also the connectors' registrations,
+                                     /etc/palm/<name>/clients.json, from FILE (outside
+                                     the checkout; tools/connector-clients.py): public
+                                     client ids, never secrets. Without it, none.
 """
 
 import argparse
@@ -236,6 +240,8 @@ def plan_npm_package(name, start, dest, plan, seen):
     if not src:
         not_built("%s: the npm package %s is not installed (cd apps && npm ci)" % (os.path.relpath(start, REPO), name))
         return
+    if src not in NPM_PACKAGES:
+        NPM_PACKAGES.append(src)
     with open(os.path.join(src, "package.json"), encoding="utf-8") as f:
         info = json.load(f)
     main_dir = os.path.dirname(os.path.normpath(info.get("main", "index.js"))) or "."
@@ -411,6 +417,10 @@ def device_appinfo(data):
 
 STRICT = True
 UNBUILT = []   # what plan(strict=False) could not install: apps and packages not built
+# The npm packages the services carry (plan_npm_package), from the
+# checkout's node_modules: not in git, so tools/pack-apps-dist.sh packs
+# them for the recipe with the built apps (--npm-packages).
+NPM_PACKAGES = []
 
 
 def not_built(message):
@@ -429,6 +439,7 @@ def plan(repo=None, strict=True):
         REPO = os.path.abspath(repo)
     STRICT = strict
     del UNBUILT[:]
+    del NPM_PACKAGES[:]
     try:
         final = build_plan()
     finally:
@@ -461,9 +472,10 @@ def build_plan():
         if target.startswith("server/"):
             continue
         # The simulator's demo servers (chat.example: the Jabber connector's
-        # fake server) and its connector settings (runtime/connector-settings:
-        # a device's come from the image's recipe, never from the tree).
-        if prefix.startswith("/usr/share/phoenix/demo/") or prefix == "/etc/phoenix/connectors/":
+        # fake server) and its connector settings and registrations
+        # (runtime/connector-settings: a device's come from the image's
+        # recipe, never from the tree: --connector-clients).
+        if prefix.startswith("/usr/share/phoenix/demo/") or target.startswith("runtime/connector-settings/"):
             continue
         # The simulator's table of the bus permissions (its runtime checks
         # calls against it): a device has ls-hubd and the sysbus files.
@@ -736,6 +748,22 @@ def make_manifest(final, build="unstamped", compatible=None, repo=None):
     return out
 
 
+def add_connector_clients(final, path):
+    """The connectors' registrations from path (tools/connector-clients.py)
+    into the plan, as generated files."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("connector_clients", os.path.join(os.path.dirname(os.path.abspath(__file__)), "connector-clients.py"))
+    lib = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lib)
+    try:
+        made = lib.load(path)
+    except lib.Invalid as e:
+        sys.exit("install-rootfs --connector-clients: %s" % e)
+    for dev, data in made.items():
+        GENERATED[dev] = data
+        final[dev] = "generated: the connectors' registrations (--connector-clients)"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("destdir", nargs="?")
@@ -747,6 +775,9 @@ def main():
     ap.add_argument("--build", help="the manifest's build id (default: unstamped; --stamp reads /etc/os-release)")
     ap.add_argument("--compatible", help="the manifest's device type (RAUC's compatible), if it is for one")
     ap.add_argument("--repo", help="the checkout to install from (default: this one)")
+    ap.add_argument("--connector-clients", metavar="FILE", help="the connectors' registrations (tools/connector-clients.py)")
+    ap.add_argument("--npm-packages", action="store_true",
+                    help="print the folders of the npm packages the services carry (for tools/pack-apps-dist.sh) and exit")
     args = ap.parse_args()
     global REPO
     if args.repo:
@@ -755,6 +786,11 @@ def main():
     if args.stamp:
         m = stamp(args.stamp, args.build, args.compatible)
         print("Stamped %s: build %s, %d files" % (MANIFEST, m["build"], len(m["files"])), file=sys.stderr)
+        return
+    if args.npm_packages:
+        plan()
+        for d in NPM_PACKAGES:
+            print(os.path.relpath(d, REPO))
         return
     if args.print_manifest:
         # What is not built is named ("unbuilt"), not fatal: nova decides.
@@ -768,6 +804,8 @@ def main():
         ap.error("DESTDIR is needed")
 
     final, _ = plan(strict=not args.only)
+    if args.connector_clients:
+        add_connector_clients(final, args.connector_clients)
 
     if args.list:
         for dev in sorted(final):
@@ -787,8 +825,7 @@ def main():
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             with open(dst, "wb") as f:
                 f.write(content(dev, everything[dev]))
-            if dev not in GENERATED:
-                os.chmod(dst, 0o755 if file_mode(os.stat(everything[dev]).st_mode) == "0755" else 0o644)
+            os.chmod(dst, 0o644 if dev in GENERATED else 0o755 if file_mode(os.stat(everything[dev]).st_mode) == "0755" else 0o644)
         return
 
     for dev, src in sorted(final.items()):
@@ -797,6 +834,7 @@ def main():
         if dev in GENERATED:
             with open(dst, "wb") as f:
                 f.write(GENERATED[dev])
+            os.chmod(dst, 0o644)
             continue
         if dev.startswith(("/usr/palm/applications/", "/media/cryptofs/apps/usr/palm/applications/", "/usr/palm/frameworks/enyo/")) \
                 and dev.endswith(".html") or APPINFO.match(dev):

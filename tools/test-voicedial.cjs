@@ -119,7 +119,7 @@ async function main() {
                 if (ops.length >= n) return ops[n - 1];
                 await page.waitForTimeout(50);
             }
-            throw new Error(`no dictation ${op} #${n}`);
+            throw new Error(`no dictation ${op} #${n}; ops: ${JSON.stringify(dictationOps())}`);
         };
         // The first host message pred matches, once the page has posted it (up to 5 s).
         const hostSays = async (pred) => {
@@ -176,6 +176,8 @@ async function main() {
         check((await page.textContent("[data-testid='heard']")).includes("Call either Palmer."), "what was heard is shown");
         const ask = await waitOp("start", 2);
         check(ask.prompt === "Yes. No." && ask.autoStop, "the confirmation listens for Yes or No (" + JSON.stringify(ask) + ")");
+        // On a failure, every dictation op so far: which start came second, and with what prompt.
+        if (ask.prompt !== "Yes. No." || !ask.autoStop) console.log("     dictation ops: " + JSON.stringify(dictationOps()));
         await say({ state: "listening" });
         await page.waitForTimeout(300);
         await shot("voicedial-confirm");

@@ -4912,6 +4912,7 @@
   "org.webosphoenix.dav": {
    "groups": [
     "accounts.transport",
+    "phoenix.appmanager.open",
     "service.communication",
     "servicebus.communication"
    ]
@@ -6039,6 +6040,7 @@
   },
   "org.webosphoenix.service.oauth": {
    "groups": [
+    "account.cloud",
     "application.launcher",
     "application.operation",
     "phoenix.shellhost.app",
@@ -6047,6 +6049,7 @@
    ],
    "outbound": [
     "com.webos.service.applicationmanager",
+    "org.webosphoenix.service.account",
     "org.webosphoenix.shellhost"
    ]
   },
