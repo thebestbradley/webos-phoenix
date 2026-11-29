@@ -149,13 +149,20 @@ describe("Settings > Certificate Manager", () => {
         expect(rt.siteTrusted("lab.example:8443", SHA)).toBe(true);
         expect(rt.siteTrusted("other.example", SHA)).toBe(false);
         expect(rt.siteTrusted("lab.example:8443", SHA.replace(/^06/, "07"))).toBe(false);
+        // By host name, without the port, as Chromium keeps the exception
+        // (request_url().host(), content/browser/ssl/ssl_manager.cc): the
+        // host's other ports too, and the store names the host.
+        expect(rt.siteTrusted("lab.example:9443", SHA)).toBe(true);
+        expect(rt.siteTrusted("lab.example", SHA)).toBe(true);
         const c = (await list()).find((x) => x.commonname === "Phoenix Lab Root CA")!;
-        expect(c.sites).toEqual(["lab.example:8443"]);
-        expect(certStatus(c)).toBe("Trusted for lab.example:8443 by the browser");
+        expect(c.sites).toEqual(["lab.example"]);
+        expect(certStatus(c)).toBe("Trusted for lab.example by the browser");
         // Forgotten in Settings: distrusted, then deleted.
         render(<CertificatesPage />);
         fireEvent.click(await screen.findByText("Phoenix Lab Root CA"));
-        expect((await screen.findByTestId("cert-sites")).textContent).toContain("lab.example:8443");
+        const sites = (await screen.findByTestId("cert-sites")).textContent!;
+        expect(sites).toContain("lab.example");
+        expect(sites).not.toContain(":8443");
         fireEvent.click(screen.getByTestId("cert-trusted"));
         await waitFor(() => expect(rt.siteTrusted("lab.example:8443", SHA)).toBe(false));
         fireEvent.click(screen.getByTestId("cert-delete"));
@@ -165,5 +172,23 @@ describe("Settings > Certificate Manager", () => {
         expect(rt.siteTrusted("lab.example:8443", SHA)).toBe(true);
         await certificates.remove((await list()).find((x) => x.commonname === "Phoenix Lab Root CA")!.certificateId);
         expect(rt.siteTrusted("lab.example:8443", SHA)).toBe(false);
+    });
+    it("lists a site kept with its port before by its host name, once", async () => {
+        type Rt = { certificates: { siteTrusted(host: string, sha256: string): boolean; trustSite(host: string, pem: string): boolean } };
+        const rt = (window as unknown as { __phoenixRuntime: Rt }).__phoenixRuntime.certificates;
+        const SHA = "06:1E:77:61:18:F8:E6:8D:DC:5B:A0:B8:34:CA:9F:D0:E8:DF:C7:01:8E:49:D1:9B:03:D8:DD:64:7E:56:D8:FD";
+        expect(rt.trustSite("lab.example", LAB_CA)).toBe(true);
+        // The store as a Phoenix before host names kept it: with ports.
+        const st = JSON.parse(localStorage.getItem("phoenix:certificates")!);
+        const mine = st.user.find((u: { sites?: string[] }) => u.sites?.length);
+        mine.sites = ["lab.example:8443", "LAB.example:4443"];
+        localStorage.setItem("phoenix:certificates", JSON.stringify(st));
+        const c = (await list()).find((x) => x.commonname === "Phoenix Lab Root CA")!;
+        expect(c.sites).toEqual(["lab.example"]);
+        expect(certStatus(c)).toBe("Trusted for lab.example by the browser");
+        expect(rt.siteTrusted("lab.example:1234", SHA)).toBe(true);
+        expect(rt.trustSite("lab.example:8443", LAB_CA)).toBe(true);
+        expect((await list()).find((x) => x.commonname === "Phoenix Lab Root CA")!.sites).toEqual(["lab.example"]);
+        await certificates.remove(c.certificateId);
     });
 });

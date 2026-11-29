@@ -12281,7 +12281,7 @@
             });
             st.user.forEach(function (c) {
                 out.push({ certificateId: c.certificateId, der: b64Bytes(c.der), trusted: c.trusted !== false, system: false,
-                           sites: c.sites || [] });
+                           sites: siteNames(c.sites) });
             });
             return out;
         }
@@ -12339,10 +12339,17 @@
             var m = /^(\[[^\]]*\]|[^:]*)/.exec(String(host || "").toLowerCase());
             return m ? m[1] : "";
         }
+        // A certificate's sites by host name, once each: what Settings
+        // lists, what the shell is told and what siteTrusted matches.
+        function siteNames(sites) {
+            var out = [];
+            (sites || []).forEach(function (h) { h = siteName(h); if (h && out.indexOf(h) < 0) out.push(h); });
+            return out;
+        }
         function siteTrusted(host, sha256) {
             host = siteName(host);
             return !!host && all().some(function (c) {
-                return !c.system && c.trusted && c.sites.map(siteName).indexOf(host) >= 0 && sha(c.der, false) === String(sha256).toUpperCase();
+                return !c.system && c.trusted && c.sites.indexOf(host) >= 0 && sha(c.der, false) === String(sha256).toUpperCase();
             });
         }
         function trustSite(host, pem) {
@@ -12356,7 +12363,7 @@
                 mine = { certificateId: "user-" + st.nextId++, der: bytesB64(der), trusted: true, added: Date.now(), sites: [] };
                 st.user.push(mine);
             }
-            mine.sites = mine.sites || [];
+            mine.sites = siteNames(mine.sites);
             if (mine.sites.indexOf(host) < 0) mine.sites.push(host);
             mine.trusted = true;
             save(st);
@@ -12379,7 +12386,7 @@
             all(st).forEach(function (c) {
                 if (c.system || !c.trusted || !c.sites.length) return;
                 var fp = sha(c.der, false);
-                c.sites.forEach(function (h) { sites.push({ host: siteName(h), sha256: fp }); });
+                c.sites.forEach(function (h) { sites.push({ host: h, sha256: fp }); });
             });
             host.postToHost("certificateSites", { sites: sites });
         }
