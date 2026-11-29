@@ -803,4 +803,26 @@ describe("a pending security policy", () => {
         await settle();
         expect(events).toEqual([{ returnValue: false, errorCode: "PASSCODE_REQUIRED", errorText: "Enter the passcode", passcodeRequired: "policy" }]);
     });
+    // Codex on #162 (00be7e06): a lockdown or passcode change while the
+    // match's policy check was out still answered "match" when it said none.
+    for (const late of ["lockdown", "changed"]) {
+        it(`a ${late} while the match's policy check is out ends it without a match`, async () => {
+            let answer: (v: string) => void = () => {};
+            let held = false;
+            const w = world(() => held ? new Promise((r) => { answer = r; }) : Promise.resolve("none"));
+            const events: Any[] = [];
+            expect(await w.core.methods["phoenix/verify"]({ session: "approve", subscribe: true }, "shell", (r: Any) => events.push(r)))
+                .toMatchObject({ event: "started" });
+            held = true;
+            w.event({ type: "match", ref: "t1" });
+            await settle();
+            if (late === "lockdown") await w.core.methods["phoenix/lockdown"]({}, "shell");
+            else await w.core.passcodeEvent("changed");
+            answer("none");
+            await settle();
+            expect(events.some((e) => e.event === "match"), JSON.stringify(events)).toBe(false);
+            expect(events.length).toBe(1);
+            expect(events[0].returnValue).toBe(false);
+        });
+    }
 });

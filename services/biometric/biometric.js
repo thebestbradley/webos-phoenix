@@ -606,7 +606,7 @@ function createBiometric(deps) {
                 if (enrolling()) return release(fail("BUSY", "The reader is enrolling"));
                 mine.emit = emit || function () {};
                 mine.handle = deps.reader.verify(function (ev) {
-                    if (!isLive(mine)) return;
+                    if (!isLive(mine) || mine.matched) return;
                     var s2 = load();
                     if (ev.type === "match") {
                         var hasRef = ev.ref !== undefined && ev.ref !== null;
@@ -622,18 +622,29 @@ function createBiometric(deps) {
                             // security policy) may have come while the
                             // finger was down.
                             var why = reason(s2);
-                            end();
                             if (why) {
+                                end();
                                 mine.emit(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: why }));
                                 return;
                             }
                             var id = f ? f.id : "";
+                            // The finger is done: the reader stops, but the
+                            // request stays registered until the policy check
+                            // answers, so a lockdown or a cancel meanwhile
+                            // still ends it, and the reasons are checked
+                            // again then (Codex on #162: a lockdown during
+                            // the check still gave a match).
+                            mine.matched = true;
+                            stopHandle(mine.handle);
+                            mine.handle = null;
                             policyPending().then(function (pending) {
-                                if (pending) {
-                                    mine.emit(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: "policy" }));
+                                if (!isLive(mine)) return;
+                                settleRequest(mine);
+                                var s3 = load(), why2 = reason(s3);
+                                if (why2 || pending) {
+                                    mine.emit(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: why2 || "policy" }));
                                     return;
                                 }
-                                var s3 = load();
                                 s3.failures = 0;
                                 save(s3);
                                 mine.emit(ok({ event: "match", id: id }));
