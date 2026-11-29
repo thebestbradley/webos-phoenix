@@ -180,7 +180,36 @@ Item {
             }
         }
         function lunaCall(uri, params, cb) { _route(uri, params, cb, false); }
-        function lunaSubscribe(uri, params, cb) { _route(uri, params, cb, true); }
+        // Open subscriptions by method, as a window source keeps them; a
+        // handle's cancel ends one as the bus does (the service hears it).
+        property var open: ({})
+        property int _subId: 0
+        function openCount(method) {
+            return Object.keys(open).filter(function (k) { return open[k].method === method; }).length;
+        }
+        function lunaSubscribe(uri, params, cb) {
+            var id = ++_subId;
+            var method = uri.replace(/^.*\/com\.webosphoenix\.biometric\//, "");
+            var live = true;
+            var o = open;
+            o[id] = { method: method };
+            open = o;
+            var emit = function (r) { if (live) cb(r); };
+            _route(uri, params, emit, true);
+            return {
+                cancel: function () {
+                    if (!live)
+                        return;
+                    live = false;
+                    var t = source.open;
+                    delete t[id];
+                    source.open = t;
+                    root.core.unwatch(emit);
+                    if (method === "phoenix/verify")
+                        root.core.methods["phoenix/cancelVerify"]({ session: params.session }, "com.palm.systemui");
+                }
+            };
+        }
     }
 
     Shell {
@@ -331,6 +360,39 @@ Item {
             tryVerify(function () { return lock.pinEntry; }, 2000, "the passcode is asked for instead");
             source.match("2580");
             tryCompare(bio, "passcodeRequired", "");
+        }
+
+        // Codex on #163: every read kept its subscription open. After lock
+        // and unlock cycles, failures, approvals and a cancelled sheet, no
+        // read's subscription is left; the status and prompts ones stay one each.
+        function test_noSubscriptionLeftBehind() {
+            enrollOne();
+            for (var i = 0; i < 3; ++i) {
+                lockFresh();
+                tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+                reader.touch("unknown");
+                reader.lift();
+                reader.touch("enrolled");
+                reader.lift();
+                tryVerify(function () { return !shell.locked; });
+            }
+            shell.lock();
+            tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+            shell.unlock();
+            for (var j = 0; j < 2; ++j) {
+                var a = ask("Copy the password");
+                tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+                reader.touch("enrolled");
+                reader.lift();
+                tryVerify(function () { return a.answer !== null; });
+            }
+            var c = ask("Copy the password");
+            tryVerify(function () { return sheet.shown; });
+            mouseClick(findChild(sheet, "biometricCancel"));
+            tryVerify(function () { return c.answer !== null; });
+            settle();
+            compare(source.openCount("phoenix/verify"), 0, "no read left open");
+            compare(bio.openSubscriptions(), 2, "the status and the prompts");
         }
 
         function test_afterARestartThePasscode() {

@@ -33,12 +33,25 @@ QtObject {
 
     property bool _watching: false
     property var _sessions: ({})
+    // Each read's subscription, by session, released when the read ends
+    // (Codex on #163: every read kept its Luna subscription and callback
+    // for the shell's life); the status and prompts subscriptions, released
+    // when they are made again.
+    property var _handles: ({})
+    property var _statusSub: null
+    property var _promptsSub: null
 
+    // source.lunaSubscribe: returns {cancel()} (the window sources), or
+    // nothing from an older one. false when there is no source.
     function _subscribe(method, params, cb) {
         if (!source || typeof source.lunaSubscribe !== "function")
             return false;
-        source.lunaSubscribe(service + method, params, cb);
-        return true;
+        var h = source.lunaSubscribe(service + method, params, cb);
+        return h && typeof h.cancel === "function" ? h : true;
+    }
+    function _release(h) {
+        if (h && h !== true && typeof h.cancel === "function")
+            h.cancel();
     }
     function _call(method, params, cb) {
         if (!source || typeof source.lunaCall !== "function") {
@@ -50,17 +63,20 @@ QtObject {
     // Both subscriptions, once the service's page answers (the simulator's
     // system UI page starts with the shell).
     function watch() {
+        _release(_statusSub);
+        _release(_promptsSub);
         var started = _subscribe("getStatus", { subscribe: true }, function (r) {
             if (r && r.returnValue !== false && r.fingers) {
                 bio.status = r;
                 bio._watching = true;
             }
         });
-        _subscribe("phoenix/prompts", { subscribe: true }, function (r) {
+        _statusSub = started;
+        _promptsSub = _subscribe("phoenix/prompts", { subscribe: true }, function (r) {
             if (r && r.returnValue !== false && r.prompt !== undefined)
                 bio.prompt = r.prompt;
         });
-        return started;
+        return !!started;
     }
     // The status again, now (the tests; a subscription keeps it otherwise).
     function refresh() {
@@ -71,6 +87,8 @@ QtObject {
     }
     onSourceChanged: {
         _watching = false;
+        _statusSub = null;
+        _promptsSub = null;
         _retry.restart();
     }
     Component.onCompleted: _retry.start()
@@ -90,31 +108,60 @@ QtObject {
     // replaces it (its answers are dropped).
     property int _generation: 0
     function verify(session, purpose, onEvent) {
+        _endSession(session);
         var gen = ++_generation;
         var s = _sessions;
         s[session] = gen;
         _sessions = s;
-        var ok = _subscribe("phoenix/verify", { session: session, purpose: purpose, subscribe: true }, function (r) {
+        var h = _subscribe("phoenix/verify", { session: session, purpose: purpose, subscribe: true }, function (r) {
             if (bio._sessions[session] !== gen)
                 return;
-            if (!r || r.returnValue === false || r.event === "match" || (r.event === "nomatch" && r.failuresLeft === 0)) {
-                var t = bio._sessions;
-                delete t[session];
-                bio._sessions = t;
-            }
+            // A read's last answer: a match, the last failure, a refusal or
+            // the passcode needed (CANCELLED, FAILED, PASSCODE_REQUIRED...).
+            if (!r || r.returnValue === false || r.event === "match" || (r.event === "nomatch" && r.failuresLeft === 0))
+                bio._endSession(session);
             onEvent(r);
         });
-        if (!ok)
+        if (!h) {
+            _endSession(session);
             onEvent(null);
-    }
-    function verifying(session) { return _sessions[session] !== undefined; }
-    function cancelVerify(session) {
-        if (_sessions[session] === undefined)
             return;
+        }
+        // Ended before the call returned (an answer at once): released now.
+        if (_sessions[session] !== gen) {
+            _release(h);
+            return;
+        }
+        var hs = _handles;
+        hs[session] = h;
+        _handles = hs;
+    }
+    // The session's generation and its subscription, gone.
+    function _endSession(session) {
         var t = _sessions;
         delete t[session];
         _sessions = t;
+        var h = _handles[session];
+        if (h !== undefined) {
+            var hs = _handles;
+            delete hs[session];
+            _handles = hs;
+            _release(h);
+        }
+    }
+    function verifying(session) { return _sessions[session] !== undefined; }
+    // The read stopped: the service is told (phoenix/cancelVerify, for a
+    // source whose subscriptions cannot be cancelled) and the subscription
+    // is released (its cancel reaches the service too).
+    function cancelVerify(session) {
+        if (_sessions[session] === undefined)
+            return;
         _call("phoenix/cancelVerify", { session: session });
+        _endSession(session);
+    }
+    // Subscriptions this object holds open (the tests).
+    function openSubscriptions() {
+        return Object.keys(_handles).length + (_statusSub && _statusSub !== true ? 1 : 0) + (_promptsSub && _promptsSub !== true ? 1 : 0);
     }
     function answer(token, approved) {
         _call("phoenix/answer", { token: token, approved: !!approved });

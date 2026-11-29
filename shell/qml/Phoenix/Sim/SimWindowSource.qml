@@ -2150,19 +2150,42 @@ Item {
     }
 
     // A subscription ({subscribe: true}): callback hears every reply.
+    // Returns {cancel()}: the callback is dropped and the runtime's call
+    // ends (its ctx.cancelled() true, its onCancel run), as cancelling an
+    // LS2 call does on a device (Codex on #163: every fingerprint read kept
+    // its subscription open for the shell's life). null when no page.
+    property var _lunaSubs: ({})
+    function lunaSubscriptionCount() { return Object.keys(_lunaSubs).length; }
     function lunaSubscribe(uri, params, callback) {
         var page = _headless["com.palm.systemui"] || _webPages()[0];
         if (!page) {
             callback(null);
-            return;
+            return null;
         }
         var id = _nextLunaCall++;
         _lunaCallbacks[id] = callback;
+        var subs = _lunaSubs;
+        subs[id] = page;
+        _lunaSubs = subs;
         _lunaSend(page, id, "(function () { var id = " + id + ";"
             + " if (!window.__phoenixRuntime) return false;"
-            + " function back(r) { phoenixHost.postToHost('lunaReply', { id: id, reply: r, keep: true }); }"
-            + " __phoenixRuntime.dispatch(" + JSON.stringify(uri) + ", " + JSON.stringify(params || {}) + ", back,"
-            + " { cancelled: function () { return false; }, onCancel: null }); return true; })()");
+            + " var ctx = { done: false, cancelled: function () { return ctx.done; }, onCancel: null };"
+            + " (window.__phoenixSubs = window.__phoenixSubs || {})[id] = ctx;"
+            + " function back(r) { if (!ctx.done) phoenixHost.postToHost('lunaReply', { id: id, reply: r, keep: true }); }"
+            + " __phoenixRuntime.dispatch(" + JSON.stringify(uri) + ", " + JSON.stringify(params || {}) + ", back, ctx); return true; })()");
+        return {
+            cancel: function () {
+                if (!source._lunaSubs[id])
+                    return;
+                var t = source._lunaSubs;
+                delete t[id];
+                source._lunaSubs = t;
+                delete source._lunaCallbacks[id];
+                if (page.runScript)
+                    page.runScript("(function () { var c = window.__phoenixSubs && __phoenixSubs[" + id + "]; if (!c) return;"
+                                   + " c.done = true; delete __phoenixSubs[" + id + "]; if (c.onCancel) c.onCancel(); })()");
+            }
+        };
     }
 
     // Run a call's script in the page: it returns true once the runtime has
@@ -2189,6 +2212,11 @@ Item {
             }
             var cb = _lunaCallbacks[id];
             delete _lunaCallbacks[id];
+            if (_lunaSubs[id]) {
+                var t = _lunaSubs;
+                delete t[id];
+                _lunaSubs = t;
+            }
             if (cb)
                 cb(null);
         });

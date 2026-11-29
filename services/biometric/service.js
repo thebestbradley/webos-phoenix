@@ -26,7 +26,8 @@ var Service = require("webos-service");
 var bio = require("./biometric");
 var backends = require("./backends");
 
-var DIR = "/var/lib/phoenix/biometric";
+// PHOENIX_BIOMETRIC_DIR: elsewhere (the tests).
+var DIR = process.env.PHOENIX_BIOMETRIC_DIR || "/var/lib/phoenix/biometric";
 var STATE = path.join(DIR, "state.json");
 var DEVICE = process.env.PHOENIX_DEVICE_CONFIG || "/etc/phoenix/device.json";
 // The shell's bus name (luna-surfacemanager).
@@ -134,6 +135,14 @@ function cancelled(message) {
     if (stop) stop();
 }
 
+// The answers after which a stream says no more.
+function terminal(name, r) {
+    if (!r || r.returnValue === false) return true;
+    if (name === "phoenix/verify") return r.event === "match" || (r.event === "nomatch" && r.failuresLeft === 0);
+    if (name === "enroll") return r.stage === "done";
+    return false;
+}
+
 bio.METHODS.forEach(function (name) {
     var streams = bio.STREAMS.indexOf(name) >= 0;
     var cancellable = streams || name === "authenticate";
@@ -143,7 +152,17 @@ bio.METHODS.forEach(function (name) {
         var token = message.uniqueToken;
         var emit = null;
         if (streams && p.subscribe && message.isSubscription) {
-            emit = function (r) { if (live[token] === stop) message.respond(r); };
+            // A last answer (a read's match, its last failure, an
+            // enrolment done, any refusal) ends the subscription here too:
+            // nothing of it stays in live (Codex on #163).
+            emit = function (r) {
+                if (live[token] !== stop) return;
+                message.respond(r);
+                if (terminal(name, r)) {
+                    delete live[token];
+                    core.unwatch(emit);
+                }
+            };
             var stop = function () {
                 core.unwatch(emit);
                 if (name === "enroll") core.methods.cancelEnroll({}, sender);
@@ -159,8 +178,9 @@ bio.METHODS.forEach(function (name) {
         core.methods[name](p, sender, emit).then(function (reply) {
             if (name === "authenticate" && live[token] === asked) delete live[token];
             message.respond(reply);
-            // A refused subscription keeps nothing.
-            if (emit && reply.returnValue === false && live[token] === stop) {
+            // A refused subscription, or one whose first answer is its last,
+            // keeps nothing.
+            if (emit && live[token] === stop && terminal(name, reply)) {
                 delete live[token];
                 core.unwatch(emit);
             }
@@ -170,3 +190,6 @@ bio.METHODS.forEach(function (name) {
 
 // Kept running: enrolments in progress and the approvals waiting live here.
 service.activityManager.create("keepAlive", function () {});
+
+// The open subscriptions and approvals, for the tests.
+module.exports = { live: live };

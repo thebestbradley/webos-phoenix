@@ -12,6 +12,10 @@
 
 import { createRequire } from "node:module";
 import Module from "node:module";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
@@ -33,10 +37,11 @@ function fakeWebosService(answers: Record<string, Any> = {}) {
     return { Service, methods };
 }
 
-function loadWith(file: string, fake: Any) {
+function loadWith(file: string, fake: Any, dbus?: Any) {
     const M = Module as Any;
     const load = M._load;
     M._load = function (request: string, ...rest: Any[]) {
+        if (request === "dbus-next" && dbus) return dbus;
         return request === "webos-service" ? fake.Service : load.call(this, request, ...rest);
     };
     try {
@@ -94,6 +99,96 @@ describe("com.webosphoenix.biometric's service.js on webos-service", () => {
         fake.methods.cancelAuthenticate.request(message("c1", {}, "org.example.app").m);
         await tick();
         expect(prompts.replies.length).toBe(heard);
+    });
+});
+
+// Codex on #163: a read's last answer left its message in the service's
+// table for the service's life.
+describe("the service's open subscriptions", () => {
+    it("a read's terminal answer and a refused subscription leave nothing behind", async () => {
+        const fake = fakeWebosService({ "/getDeviceLockMode": { returnValue: true, lockMode: "pin", policyState: "none" } });
+        const svc = loadWith("./service.js", fake);
+        const SHELL = "com.webos.surfacemanager";
+        // No reader on this machine: the read is refused at once.
+        const read = message("v1", { session: "unlock", subscribe: true }, SHELL);
+        fake.methods["phoenix/verify"].request(read.m);
+        await tick();
+        expect(read.replies[0]).toMatchObject({ returnValue: false });
+        expect(Object.keys(svc.live)).toEqual([]);
+        // The status stays until cancelled.
+        const status = message("s1", { subscribe: true }, SHELL);
+        fake.methods.getStatus.request(status.m);
+        await tick();
+        expect(Object.keys(svc.live)).toEqual(["s1"]);
+        fake.methods.getStatus.cancel!(status.m);
+        expect(Object.keys(svc.live)).toEqual([]);
+        // An approval's call is kept only while it waits.
+        const ask = message("a1", { reason: "Copy" }, "org.example.app");
+        fake.methods.authenticate.request(ask.m);
+        await tick();
+        expect(Object.keys(svc.live)).toEqual(["a1"]);
+        fake.methods.cancelAuthenticate.request(message("c1", {}, "org.example.app").m);
+        await tick();
+        expect(ask.replies[0]).toEqual({ returnValue: true, approved: false });
+        expect(Object.keys(svc.live)).toEqual([]);
+    });
+});
+
+// fprintd as dbus-next shows it (its proxy objects, interfaces and
+// Properties), with one print, for service.js's own adapter.
+function fakeDbusNext() {
+    const dev = new EventEmitter() as Any;
+    const calls: string[] = [];
+    let claimed = false;
+    Object.assign(dev, {
+        Claim: async () => { calls.push("Claim"); if (claimed) throw Object.assign(new Error("AlreadyInUse"), { type: "net.reactivated.Fprint.Error.AlreadyInUse" }); claimed = true; },
+        Release: async () => { calls.push("Release"); claimed = false; },
+        ListEnrolledFingers: async () => ["right-index-finger"],
+        VerifyStart: async () => { calls.push("VerifyStart"); },
+        VerifyStop: async () => { calls.push("VerifyStop"); },
+    });
+    const manager = { GetDefaultDevice: async () => "/net/reactivated/Fprint/Device/0" };
+    const props = { Get: async () => ({ value: 5 }) };
+    return {
+        dev, calls, get claimed() { return claimed; },
+        module: { systemBus: () => ({ getProxyObject: async (_n: string, p: string) => ({
+            getInterface: (iface: string) => iface.endsWith(".Manager") ? manager : iface.endsWith("Properties") ? props : dev,
+        }) }) },
+    };
+}
+
+describe("a fprintd read through service.js", () => {
+    it("its match ends the subscription: nothing stays in live, the reader is released", async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "phoenix-biometric-"));
+        const bootId = fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+        fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ fingers: [{ id: "f1", name: "Finger 1", ref: "right-index-finger" }],
+            nextId: 2, unlockEnabled: true, failures: 0, required: null, passcodeBoot: bootId, lastPasscodeAt: Date.now(), pendingRemoval: [] }));
+        fs.writeFileSync(path.join(dir, "device.json"), JSON.stringify({ fingerprint: { backend: "fprintd", sensor: "usb" } }));
+        const env = { dir: process.env.PHOENIX_BIOMETRIC_DIR, cfg: process.env.PHOENIX_DEVICE_CONFIG };
+        process.env.PHOENIX_BIOMETRIC_DIR = dir;
+        process.env.PHOENIX_DEVICE_CONFIG = path.join(dir, "device.json");
+        try {
+            const fake = fakeWebosService({ "/getDeviceLockMode": { returnValue: true, lockMode: "pin", policyState: "none" } });
+            const dbus = fakeDbusNext();
+            const svc = loadWith("./service.js", fake, dbus.module);
+            const read = message("v1", { session: "unlock", subscribe: true }, "com.webos.surfacemanager");
+            fake.methods["phoenix/verify"].request(read.m);
+            await tick();
+            expect(read.replies[0]).toMatchObject({ event: "started" });
+            expect(Object.keys(svc.live)).toEqual(["v1"]);
+            expect(dbus.calls).toContain("VerifyStart");
+            dbus.dev.emit("VerifyStatus", "verify-match", true);
+            await tick();
+            expect(read.replies[read.replies.length - 1]).toMatchObject({ event: "match" });
+            expect(Object.keys(svc.live)).toEqual([]);
+            expect(dbus.claimed).toBe(false);
+        } finally {
+            process.env.PHOENIX_BIOMETRIC_DIR = env.dir;
+            process.env.PHOENIX_DEVICE_CONFIG = env.cfg;
+            if (env.dir === undefined) delete process.env.PHOENIX_BIOMETRIC_DIR;
+            if (env.cfg === undefined) delete process.env.PHOENIX_DEVICE_CONFIG;
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 });
 
