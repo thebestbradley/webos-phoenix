@@ -60,6 +60,8 @@ Item {
             surface.shift = false;
             surface.keyHeld = false;
             surface.stopMomentum();
+            // The keys free again after the last test's swipe (keyGuard).
+            tryVerify(function () { return !surface.suppressKeys; }, 1000);
             root.scrolls = [];
             root.steps = [];
             root.cardMoves = [];
@@ -124,6 +126,80 @@ Item {
             init();
             drag(10, 20, 10, 10, 20, 100);
             verify(!surface.coasting);
+        }
+
+        // A fast swipe, then the finger held still on the keys, then
+        // lifted: no flick. A touch that stops moving sends no events, so
+        // the speed of the last move is old news (Android's
+        // VelocityTracker: ASSUME_POINTER_STOPPED_TIME, 40 ms). A wheel's
+        // touch ends by its quiet timer, its last notch being the lift: it
+        // still coasts.
+        function test_staleVelocityDoesNotFlick() {
+            surface.touchBegin(10, 20, 1000);
+            surface.touchMove(10, 10, 1020);       // 10 mm in 20 ms
+            surface.touchEnd(2020);                // a second later
+            verify(!surface.coasting, "held still, then lifted: no momentum");
+            compare(root.scrolls[root.scrolls.length - 1].phase, Qt.ScrollEnd);
+            // Lifted as it moved: a flick.
+            init();
+            surface.touchBegin(10, 20, 1000);
+            surface.touchMove(10, 10, 1020);
+            surface.touchEnd(1030);
+            verify(surface.coasting, "a real flick coasts");
+            surface.stopMomentum();
+            // A quick wheel turn coasts after its quiet end.
+            init();
+            for (var i = 0; i < 6; ++i)
+                surface.wheel(0, -120, 1000 + i * 8);
+            tryVerify(function () { return !surface.touching; }, 1000);
+            verify(surface.coasting, "a wheel's flick coasts");
+            surface.stopMomentum();
+        }
+
+        // The shell's mode changing under a swipe (a card maximized, a
+        // field focused) does not change the swipe: card view's swipe
+        // still ends (cardSwipeEnded), a scroll still gets its ScrollEnd.
+        function test_swipeKeepsItsMode() {
+            surface.mode = "cards";
+            surface.touchBegin(30, 10, 1000);
+            surface.touchMove(20, 10, 1100);
+            surface.mode = "scroll";
+            surface.touchMove(15, 10, 1200);
+            surface.touchEnd(1210);
+            compare(root.cardEnds, 1, "card view's swipe ended");
+            compare(root.scrolls.length, 0, "and scrolled nothing");
+            init();
+            surface.mode = "scroll";
+            surface.touchBegin(10, 20, 1000);
+            surface.touchMove(10, 10, 1500);
+            surface.mode = "cards";
+            surface.touchMove(10, 5, 1800);
+            surface.touchEnd(1810);
+            compare(root.scrolls[0].phase, Qt.ScrollBegin);
+            compare(root.scrolls[root.scrolls.length - 1].phase, Qt.ScrollEnd, "the scroll ended");
+            compare(root.cardMoves.length, 0);
+        }
+
+        // The device's surface going away with a finger down ends the
+        // touch (no touch left held, the keys dropped for good).
+        function test_inputGoneEndsTheTouch() {
+            input.kind = "touch";
+            input.unitsPerMm = 1;
+            ended.clear();
+            input.feed(3, 0x39, 1, 0);
+            input.feed(3, 0x35, 10, 0);
+            input.feed(3, 0x36, 10, 0);
+            input.feed(0, 0, 0, 0);
+            input.close();
+            compare(ended.count, 1);
+            // And the next one starts afresh.
+            began.clear();
+            input.feed(3, 0x39, 2, 10);
+            input.feed(3, 0x35, 12, 10);
+            input.feed(0, 0, 0, 10);
+            compare(began.count, 1);
+            input.feed(3, 0x39, -1, 20);
+            input.feed(0, 0, 0, 20);
         }
 
         // In a text field, sideways moves the cursor a character every

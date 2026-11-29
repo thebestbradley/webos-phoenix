@@ -76,6 +76,12 @@ Item {
     property real notchMm: 2
     property int wheelEndDelay: Theme.wheelGestureEndDelay
     property real flickVelocity: 0.3            // px/ms
+    // A finger still for this long before it lifts made no flick: a touch
+    // that stops sends no events, so the last move's speed is stale
+    // (Android's VelocityTracker, ASSUME_POINTER_STOPPED_TIME: 40 ms,
+    // "Some input devices do not send ACTION_MOVE events in the case where
+    // a pointer has stopped"; about two reports of a 60 Hz touch panel).
+    property int stoppedTime: 40
     property real stopVelocity: 0.02            // px/ms
     property real deceleration: 0.998           // per ms
     property int frameInterval: 16
@@ -99,6 +105,10 @@ Item {
     signal cardSwipeEnded()
 
     property bool _down: false
+    // The mode the touch began in: a swipe ends as it began, whatever
+    // changes under it (card view's swipe ends in card view, a scroll
+    // with its ScrollEnd), as `mode` follows the shell.
+    property string _mode: "scroll"
     property real _startX: 0
     property real _startY: 0
     property real _lastX: 0
@@ -125,6 +135,7 @@ Item {
         _vx = _vy = 0;
         _cursorRest = 0;
         // A key held as the finger lands: it is that key's press.
+        _mode = mode;
         axis = keyHeld || mode === "none" ? "key" : "";
     }
 
@@ -158,19 +169,23 @@ Item {
     function touchEnd(t) {
         if (!_down)
             return;
+        var time = t === undefined ? now() : t;
+        // A wheel's touch ends by its quiet timer: its last notch was the
+        // lift. Any other: still too long before lifting, no flick.
+        var stopped = !_wheelTouch && time - _lastT > stoppedTime;
         _down = false;
         _wheelTouch = false;
         wheelEnd.stop();
         var was = axis;
         axis = "";
-        if (was === "h" && mode === "cards") {
+        if (was === "h" && _mode === "cards") {
             cardSwipeEnded();
         } else if ((was === "h" || was === "v") && _scrollOpen) {
             var v = was === "h" ? _vx : _vy;
-            if (Math.abs(v) > flickVelocity) {
+            if (!stopped && Math.abs(v) > flickVelocity) {
                 _mvx = was === "h" ? _vx : 0;
                 _mvy = was === "v" ? _vy : 0;
-                _mT = t === undefined ? now() : t;
+                _mT = now();
                 _coast = true;
                 return;
             }
@@ -213,11 +228,11 @@ Item {
     // ---- What a locked swipe does ---------------------------------------------
 
     function _apply(dxMm, dyMm, time) {
-        if (axis === "h" && mode === "cards") {
+        if (axis === "h" && _mode === "cards") {
             cardSwiped(dxMm * pixelsPerMm, time);
             return;
         }
-        if (axis === "h" && mode === "text") {
+        if (axis === "h" && _mode === "text") {
             _cursorRest += dxMm;
             while (Math.abs(_cursorRest) >= cursorStep) {
                 var dir = _cursorRest > 0 ? 1 : -1;
@@ -226,7 +241,7 @@ Item {
             }
             return;
         }
-        if (mode === "cards" || mode === "none")
+        if (_mode === "cards" || _mode === "none")
             return;
         var dx = axis === "h" ? dxMm * pixelsPerMm : 0, dy = axis === "v" ? dyMm * pixelsPerMm : 0;
         if (!_scrollOpen) {

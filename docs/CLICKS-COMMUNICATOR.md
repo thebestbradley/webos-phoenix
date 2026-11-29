@@ -124,7 +124,8 @@ tested; the device side is written and waits for units (GAPS V10).
 - **The touch surface** (`KeySurface.qml`, one component for both kinds):
   past 3 mm (half a key's pitch) a swipe locks to an axis; up or down it
   scrolls what has the focus, with momentum after a flick (0.998 a ms,
-  UIScrollView's normal deceleration); sideways in a text field it moves the
+  UIScrollView's normal deceleration; a finger held still 40 ms before it
+  lifts makes no flick, as Android's VelocityTracker assumes then); sideways in a text field it moves the
   cursor a character every 1.6 mm (a quarter key, as GAPS V4's cursor
   control), selecting with Shift held; in card view sideways it moves
   between the cards through `TrackpadSwipe`, and up or down does nothing. A

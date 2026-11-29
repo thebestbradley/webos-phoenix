@@ -125,6 +125,15 @@ bool KeySurfaceInput::open()
 
 void KeySurfaceInput::close()
 {
+    // Gone with a finger down: that touch ends (no event will).
+    if (m_down) {
+        m_down = false;
+        m_touching = false;
+        emit touchEnded(QDateTime::currentMSecsSinceEpoch());
+    }
+    m_slot = 0;
+    m_moved = false;
+    m_wheelX = m_wheelY = 0;
     delete m_notifier;
     m_notifier = nullptr;
 #ifdef __linux__

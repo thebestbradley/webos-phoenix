@@ -182,6 +182,12 @@ private:
     // keyRemap's target for a key ("" when not remapped).
     QString remapTarget(int key) const;
     Qt::KeyboardModifiers strippedModifiers() const;
+    // The keyboard went to another window (or none): its keys' releases
+    // go there, so nothing is held here any more (keysDown, Shift for the
+    // key surface, a key a swipe dropped, a lone Sym).
+    void letGoOfHeldKeys();
+    // The character Orange looks up for a key: its own in the layout.
+    QString orangeBase(const QKeyEvent *key) const;
     // Whether this modifier key latches (sticky keys, or a latching one).
     bool latches(int key) const;
 

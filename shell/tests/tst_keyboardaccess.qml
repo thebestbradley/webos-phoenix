@@ -40,6 +40,8 @@ Item {
             access.alternates = ({});
             access.symKey = 0;
             access.suppressTyping = false;
+            access.layout = "auto";
+            access.keyRemap = ({});
             wait(access.bounceKeysDelay + 50);
         }
 
@@ -256,6 +258,61 @@ Item {
             compare(field.text.replace(/1/g, ""), "", "custom repeat: " + field.text);
         }
 
+        // Orange held or latched types the same character with a layout
+        // that moves keys: the alternate of the key's character in that
+        // layout (held, the layout was skipped: QWERTZ's Z typed Y's ")",
+        // latched it typed "7").
+        function test_orangeWithLayout() {
+            access.latchingModifiers = Qt.ShiftModifier | Qt.AltModifier;
+            access.alternates = { q: "#", w: "1", y: ")", z: "7", a: "*", m: ".", ",": "0" };
+            var cases = { qwertz: [Qt.Key_Y, Qt.Key_Z], azerty: [Qt.Key_Q, Qt.Key_A, Qt.Key_W, Qt.Key_Z, Qt.Key_Semicolon, Qt.Key_M] };
+            for (var layout in cases) {
+                access.layout = layout;
+                cases[layout].forEach(function (k) {
+                    field.text = "";
+                    keyPress(Qt.Key_Alt);
+                    keyClick(k, Qt.AltModifier);
+                    keyRelease(Qt.Key_Alt);
+                    var held = field.text;
+                    field.text = "";
+                    keyClick(Qt.Key_Alt);
+                    keyClick(k);
+                    var latched = field.text;
+                    compare(held, latched, layout + " key " + k + ": held and latched Orange");
+                    verify(held.length === 1, layout + " key " + k + " typed " + held);
+                });
+            }
+            // QWERTZ's Z (the US Y key) is "7".
+            access.layout = "qwertz";
+            field.text = "";
+            keyPress(Qt.Key_Alt);
+            keyClick(Qt.Key_Y, Qt.AltModifier);
+            keyRelease(Qt.Key_Alt);
+            compare(field.text, "7");
+            access.layout = "auto";
+        }
+
+        // Keys held when the window loses the keyboard (their releases go
+        // elsewhere) are not held for ever: the key surface would never
+        // scroll again (keysDown), Shift would always select.
+        function test_heldKeysLetGoOnFocusLoss() {
+            keyPress(Qt.Key_Shift);
+            keyPress(Qt.Key_A);
+            compare(access.keysDown, 1);
+            verify(access.heldModifiers & Qt.ShiftModifier);
+            // Another window takes the keyboard.
+            var other = Qt.createQmlObject("import QtQuick; Window { width: 50; height: 50; visible: true }", root);
+            other.requestActivate();
+            tryCompare(access, "keysDown", 0, 1000);
+            compare(access.heldModifiers & Qt.ShiftModifier, 0);
+            other.destroy();
+            root.Window.window.requestActivate();
+            tryVerify(function () { return root.Window.active; }, 1000);
+            keyRelease(Qt.Key_A);
+            keyRelease(Qt.Key_Shift);
+            compare(access.keysDown, 0);
+        }
+
         // The Sym key on its own (the Pre's: Control, PreKeymap.h:42).
         function test_symKey() {
             access.symKey = Qt.Key_Control;
@@ -266,6 +323,26 @@ Item {
             keyClick(Qt.Key_A, Qt.ControlModifier);
             keyRelease(Qt.Key_Control);
             compare(spy.count, 1, "with another key it is a modifier");
+            spy.destroy();
+        }
+
+        // Sym and the held modifiers follow the modifier keys as Settings
+        // remaps them: a Control made nothing is no Sym; an Alt made
+        // Control is; Caps Lock made Control is held Control.
+        function test_symAndHeldFollowRemap() {
+            access.symKey = Qt.Key_Control;
+            var spy = signalSpy.createObject(root, { target: access, signalName: "symKeyTapped" });
+            access.keyRemap = { control: "none" };
+            keyClick(Qt.Key_Control);
+            compare(spy.count, 0, "Control made nothing");
+            access.keyRemap = { alt: "control" };
+            keyClick(Qt.Key_Alt);
+            compare(spy.count, 1, "Alt made Control is Sym");
+            access.keyRemap = { capslock: "control" };
+            keyPress(Qt.Key_CapsLock);
+            verify(access.heldModifiers & Qt.ControlModifier, "Caps Lock made Control is held Control");
+            keyRelease(Qt.Key_CapsLock);
+            compare(access.heldModifiers & Qt.ControlModifier, 0);
             spy.destroy();
         }
 

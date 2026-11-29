@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QTimerEvent>
 #include <QWindow>
@@ -35,6 +36,38 @@ KeyboardAccess::KeyboardAccess(QObject *parent)
 {
     if (QCoreApplication::instance())
         QCoreApplication::instance()->installEventFilter(this);
+    if (auto *app = qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+        connect(app, &QGuiApplication::focusWindowChanged, this, &KeyboardAccess::letGoOfHeldKeys);
+}
+
+void KeyboardAccess::letGoOfHeldKeys()
+{
+    m_symAlone = false;
+    m_suppressed.clear();
+    const bool mods = m_physicalMods != Qt::KeyboardModifiers();
+    m_physicalMods = {};
+    if (mods)
+        emit modifiersChanged();
+    if (!m_down.isEmpty()) {
+        m_down.clear();
+        emit keysDownChanged();
+    }
+}
+
+QString KeyboardAccess::orangeBase(const QKeyEvent *key) const
+{
+    // The layout was applied before (eventFilter) unless the event came
+    // with Alt, Control or Meta, which it leaves alone; Orange held is Alt,
+    // so it is applied here, and held and latched Orange find the same key.
+    QString text = key->text();
+    if (m_layout != QLatin1String("auto") && (key->modifiers() & Qt::AltModifier)
+        && !(key->modifiers() & (Qt::ControlModifier | Qt::MetaModifier))) {
+        int k = key->key();
+        QString t = text;
+        if (translate(m_layout, key->key(), key->modifiers() & Qt::ShiftModifier, &k, &t))
+            text = t;
+    }
+    return text.toLower();
 }
 
 KeyboardAccess::~KeyboardAccess()
@@ -193,7 +226,7 @@ bool KeyboardAccess::deliverPress(QWindow *window, QKeyEvent *key)
         // Orange (Alt) with a key that has an Orange character: that.
         bool alternate = false;
         if ((mods & Qt::AltModifier) && !m_alternates.isEmpty() && text.size() == 1) {
-            const QString alt = m_alternates.value(text.toLower()).toString();
+            const QString alt = m_alternates.value(orangeBase(key)).toString();
             if (!alt.isEmpty()) {
                 text = alt;
                 const QChar upper = alt.at(0).toUpper();
@@ -429,19 +462,24 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
 
     // ---- What is held (the key surface's), a swipe's keys dropped, Sym.
     const bool down = type == QEvent::KeyPress;
+    // The key as Settings remaps it (keyRemap): Sym and the modifiers held
+    // are what the key is now, not what it was ("none": nothing).
+    const QString remapped = remapTarget(code);
+    const int effective = remapped.isEmpty() ? code : remapKey(remapped);
     if (!key->isAutoRepeat()) {
-        if (isModifierKey(code)) {
+        if (isModifierKey(code) || isModifierKey(effective)) {
             const Qt::KeyboardModifiers before = m_physicalMods;
-            if (down) m_physicalMods |= modifierFor(code); else m_physicalMods &= ~modifierFor(code);
+            const Qt::KeyboardModifier mod = modifierFor(effective);
+            if (down) m_physicalMods |= mod; else m_physicalMods &= ~mod;
             if (before != m_physicalMods)
                 emit modifiersChanged();
-        } else {
+        } else if (code != Qt::Key_CapsLock) {
             const int before = m_down.size();
             if (down) m_down.insert(code); else m_down.remove(code);
             if (before != m_down.size())
                 emit keysDownChanged();
         }
-        if (m_symKey && code == m_symKey) {
+        if (m_symKey && effective == m_symKey) {
             // Let go with no other key since it went down: on its own.
             if (!down && m_symAlone)
                 emit symKeyTapped();
