@@ -35,6 +35,9 @@ Item {
         width: 16
         height: 16
         property string fill: "#000000"
+        // Paints finished: a test waits for its own, not for one before it.
+        property int paints: 0
+        onPainted: paints++
         onPaint: {
             var ctx = getContext("2d");
             ctx.clearRect(0, 0, width, height);
@@ -156,10 +159,14 @@ Item {
         }
 
         function test_iconColour() {
+            // Waits for this paint (CI's macOS read the canvas before it,
+            // 29 Nov 2026): "available" was already true from the first
+            // paint, and a fixed wait measured the runner, not the canvas.
+            tryVerify(function () { return canvas.available; });
+            var before = canvas.paints;
             canvas.fill = "#d02020";
             canvas.requestPaint();
-            tryVerify(function () { return canvas.available; });
-            wait(50);
+            tryVerify(function () { return canvas.paints > before; }, 5000, "the red paint landed");
             var c = ImageTools.dominantColor(canvas.toDataURL("image/png"));
             // The red, not the white, at full value (the edges blend a little).
             compare(c.slice(0, 3), "#ff", c);
