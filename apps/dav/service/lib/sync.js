@@ -800,12 +800,7 @@ function createEngine(ctx) {
                     });
                     return chain;
                 })
-                .then(function () {
-                    if (ctx.linkPersons === false) return null;
-                    var removed = stats.contactsRemoved;
-                    var changed = stats.contactsChanged.filter(function (id, i, a) { return a.indexOf(id) === i && removed.indexOf(id) < 0; });
-                    return linker.updatePersons(db, changed, removed);
-                })
+                .then(linkPersons)
                 .then(function () {
                     return db.merge([{ _id: rec._id, lastSync: Date.now() }]);
                 })
@@ -819,10 +814,24 @@ function createEngine(ctx) {
                 }, function (e) {
                     // The provider's own words for a password it no longer takes (an app-specific one revoked).
                     if (e && e.status === 401 && ctx.passwordRefused) e.message = ctx.passwordRefused;
-                    return Promise.all(capabilities.map(function (cap) { return setSyncState(cap, "ERROR", e); }))
-                        .then(function () { throw e; });
+                    // What was saved before the failure (contacts with their
+                    // etags and the sync-token) is not brought again by the
+                    // next sync: its persons are made now, or never.
+                    return linkPersons().catch(function (le) {
+                        log("linking persons after a failed sync of " + accountId + ": " + (le && le.message));
+                    }).then(function () {
+                        return Promise.all(capabilities.map(function (cap) { return setSyncState(cap, "ERROR", e); }));
+                    }).then(function () { throw e; });
                 });
         });
+    }
+
+    // The persons of the contacts this sync changed or removed (synckit's linker).
+    function linkPersons() {
+        if (ctx.linkPersons === false || !stats) return Promise.resolve(null);
+        var removed = stats.contactsRemoved;
+        var changed = stats.contactsChanged.filter(function (id, i, a) { return a.indexOf(id) === i && removed.indexOf(id) < 0; });
+        return linker.updatePersons(db, changed, removed);
     }
 
     function summary(s) {

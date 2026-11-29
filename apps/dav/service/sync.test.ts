@@ -421,3 +421,37 @@ describe.skipIf(!radicale.available())("a 403 on an upload", () => {
         expect(persons(ctx.db).map((p: Any) => p.sortKey)).toEqual(["palmer\tada"]);
     });
 });
+
+// A sync that fails while uploading (a fatal error: the connection lost)
+// still makes the persons of what it downloaded first: their etags and the
+// sync-token are saved, so the next sync would not bring them again.
+describe.skipIf(!radicale.available())("a sync that fails after downloading", () => {
+    let server: Any;
+    afterAll(() => server && server.stop());
+
+    it("links the contacts it downloaded before failing", async () => {
+        server = await radicale.start();
+        await server.mkAddressbook("contacts", "Contacts");
+        await server.mkCalendar("calendar", "Personal");
+        await server.put("/alice/contacts/ada-1.vcf", VCARD_ADA);
+        const inner = createRequest();
+        let down = true;
+        const request = (req: Any) => {
+            if (down && req.method === "PUT") {
+                const e: Any = new Error("socket hang up");
+                e.code = "ECONNRESET";
+                return Promise.reject(e);
+            }
+            return inner(req);
+        };
+        const ctx = setup(server, { request });
+        await ctx.svc.onCreate({ accountId: ACCOUNT, config: { serverUrl: server.url } });
+        await ctx.db.put([{ _kind: "com.palm.contact.dav:1", accountId: ACCOUNT, name: { givenName: "Carol", familyName: "Nguyen" } }]);
+        const failed = await ctx.svc.sync({ accountId: ACCOUNT });
+        expect(failed.returnValue).toBe(false);
+        expect(byGiven(ctx.db, "Ada")).toBeTruthy();
+        down = false;
+        expect((await ctx.svc.sync({ accountId: ACCOUNT })).stats).toMatchObject({ errors: [], uploaded: { created: 1 } });
+        expect(persons(ctx.db).map((p: Any) => p.sortKey).sort()).toEqual(["nguyen\tcarol", "palmer\tada"]);
+    });
+});
