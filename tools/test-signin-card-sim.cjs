@@ -69,10 +69,20 @@ async function connect(target) {
         const m = JSON.parse(e.data);
         if (m.id && waiting[m.id]) { waiting[m.id](m); delete waiting[m.id]; }
     };
+    // A page that goes away (the card's window.close()) can take its
+    // socket with it before it answers: settle what is waiting then, or
+    // the evaluate never returns and the job hangs to its timeout (CI's
+    // simulator job on #130, 29 Nov 2026).
+    let closed = false;
+    ws.onclose = () => {
+        closed = true;
+        for (const n of Object.keys(waiting)) { waiting[n]({}); delete waiting[n]; }
+    };
     return {
         url: target.url,
         evaluate(expression) {
             return new Promise((resolve) => {
+                if (closed) return resolve(undefined);
                 const n = ++id;
                 waiting[n] = (m) => resolve(m.result && m.result.result ? m.result.result.value : undefined);
                 ws.send(JSON.stringify({ id: n, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
