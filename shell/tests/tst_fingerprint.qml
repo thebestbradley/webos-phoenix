@@ -312,6 +312,27 @@ Item {
             source.policyPending = false;
         }
 
+        // Codex on #162 (1957cd4c): a lockdown after the match, while the
+        // lock screen still waited for the device lock's answer, unlocked
+        // all the same when the answer came.
+        function test_aLockdownWhileTheMatchWaitsStopsTheUnlock() {
+            enrollOne();
+            lockFresh();
+            tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+            source.holdLockMode = true;
+            reader.touch("enrolled");
+            tryVerify(function () { return source.held.length > 0; });
+            shell.fingerprintLockdown();
+            tryCompare(bio, "passcodeRequired", "lockdown");
+            source.releaseLockMode();
+            wait(50);
+            compare(unlocked.count, 0, "not unlocked");
+            verify(shell.locked);
+            tryVerify(function () { return lock.pinEntry; }, 2000, "the passcode is asked for instead");
+            source.match("2580");
+            tryCompare(bio, "passcodeRequired", "");
+        }
+
         function test_afterARestartThePasscode() {
             enrollOne();
             device.boot = "boot-2";
