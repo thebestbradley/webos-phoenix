@@ -52,8 +52,38 @@ def source_dir(root, vars_):
     return os.path.join(root, (m.group(1) or "").lstrip("/"))
 
 
+# BitBake (since 4.0, honister) refuses the old override syntax: a variable
+# or function whose name has _append, _prepend or _remove as a part stops the
+# whole parse ("contains an operation using the old override syntax"), as
+# phoenix_remove_macos_files did on 28 Nov 2026.
+OLD_OVERRIDE = re.compile(r"(?:_append|_prepend|_remove)(?:_|$)")
+DEFINES = re.compile(r"^(?:export\s+|python\s+|fakeroot\s+)*([A-Za-z0-9_${}.-]+)\s*(?:\(\)\s*\{|\??\??[:+.]?=)", re.M)
+
+
+def old_override_names(root):
+    """[(name, where, line)] of the names defined in meta-phoenix's
+    metadata that BitBake would read as the old override syntax."""
+    out = []
+    base = os.path.join(root, "meta-phoenix")
+    for d, dirs, files in os.walk(base):
+        for fn in sorted(files):
+            if not fn.endswith((".bb", ".bbappend", ".bbclass", ".inc", ".conf")):
+                continue
+            path = os.path.join(d, fn)
+            text = read(path)
+            for m in DEFINES.finditer(text):
+                name = m.group(1).split(":")[0]
+                if OLD_OVERRIDE.search(name):
+                    out.append((name, rel(root, path), text.count("\n", 0, m.start()) + 1))
+    return out
+
+
 def check(root):
     f = Findings(CHECKER)
+    for name, where, line in old_override_names(root):
+        f.add("old-override", "%s:%s" % (where.split("/")[-1], name),
+              "%s (%s:%d): _append, _prepend or _remove in a name is the old override syntax, which stops "
+              "BitBake's parse; rename it" % (name, where, line), "%s:%d" % (where, line))
     units = {}
     for path in recipe_files(root):
         where = rel(root, path)
