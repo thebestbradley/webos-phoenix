@@ -135,8 +135,9 @@ for, and never in place of it.
 
 Passwords is the first user: Show and Copy of a password or a protected
 field ask first, once per entry opened, and so does the editor's Show of
-the stored password (editing itself does not: the field stays masked and
-cannot be copied from; a password replaced there shows freely). On a device with no passcode the
+the stored password, whatever was typed in the field, once per editor
+opened (editing itself does not: the field stays masked and cannot be
+copied from). On a device with no passcode the
 API answers `NOT_AVAILABLE` and Passwords shows them as before (its master
 password already guards the file). Simulator: the fake reader's "prints"
 are numbers in `localStorage` (`biometric:reader`), and the simulator's
