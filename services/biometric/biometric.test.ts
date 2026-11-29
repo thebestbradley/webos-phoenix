@@ -28,6 +28,7 @@ function fakeFprintd(opts: Any = {}) {
     let claimed = false;
     let operation = "";
     const stopping: (() => void)[] = [];
+    const listing: (() => void)[] = [];
     const err = (name: string) => Object.assign(new Error(name), { type: "net.reactivated.Fprint.Error." + name });
     const device = {
         call(method: string, ...args: Any[]) {
@@ -42,8 +43,11 @@ function fakeFprintd(opts: Any = {}) {
                 if (!claimed) return Promise.reject(err("ClaimDevice"));
                 claimed = false;
                 return Promise.resolve();
-            case "ListEnrolledFingers":
-                return prints.length ? Promise.resolve(prints.slice()) : Promise.reject(err("NoEnrolledPrints"));
+            case "ListEnrolledFingers": {
+                const answer = () => (prints.length ? Promise.resolve(prints.slice()) : Promise.reject(err("NoEnrolledPrints")));
+                if (opts.holdList) return new Promise((res) => { listing.push(() => res(answer())); });
+                return answer();
+            }
             case "EnrollStart":
             case "VerifyStart":
                 if (!claimed) return Promise.reject(err("ClaimDevice"));
@@ -99,6 +103,9 @@ function fakeFprintd(opts: Any = {}) {
         listening(signal: string) { return (listeners[signal] || []).length; },
         allowDelete() { opts.deleteFails = []; },
         holdStop() { opts.holdStop = true; },
+        // holdList: ListEnrolledFingers answers when let go (finishList).
+        holdList() { opts.holdList = true; },
+        finishList() { opts.holdList = false; listing.splice(0).forEach((f) => f()); },
         finishStopping() { opts.holdStop = false; stopping.splice(0).forEach((f) => f()); }
     };
 }
@@ -490,5 +497,127 @@ describe("cancelled while setting up", () => {
         w.fast();
         expect(await w.core.methods.enroll({ token, subscribe: true }, "settings", () => {})).toMatchObject({ stage: "started" });
         expect(w.calls.enroll).toBe(1);
+    });
+});
+
+// Codex on #162 (51a560d3): an enrolment cancelled after its claim, while
+// fprintd still listed the prints, went on to EnrollStart, and its error
+// path then released the next operation's claim.
+describe("fprintd: a cancelled operation never touches the reader again", () => {
+    it("an enrolment cancelled during its set-up starts nothing and releases only its own claim", async () => {
+        const f = fakeFprintd({ stages: 3 });
+        const r = backends.createFprintdBackend({ bus: f.bus, user: "root" });
+        f.holdList();
+        const events: Any[] = [];
+        const h = r.enroll((e: Any) => events.push(e));
+        await settle();
+        expect(f.calls).toEqual(["Manager.GetDefaultDevice", "Claim(root)", "ListEnrolledFingers(root)"]);
+        await h.cancel();
+        expect(f.claimed).toBe(false);
+        // The next operation claims the reader.
+        const v = r.verify(() => {});
+        await settle();
+        expect(f.operation).toBe("verify");
+        f.finishList();
+        await settle();
+        expect(f.calls.filter((c) => c.startsWith("EnrollStart"))).toEqual([]);
+        expect(f.claimed).toBe(true, "the read's claim is still the read's");
+        expect(f.operation).toBe("verify");
+        expect(events).toEqual([]);
+        await v.cancel();
+        expect(f.claimed).toBe(false);
+    });
+
+    it("a read cancelled after a no-match does not start again", async () => {
+        const f = fakeFprintd({ prints: ["right-index-finger"], holdStop: false });
+        const r = backends.createFprintdBackend({ bus: f.bus, user: "root" });
+        const h = r.verify(() => {});
+        await settle();
+        f.holdStop();
+        f.emit("VerifyStatus", "verify-no-match", true);
+        const done = h.cancel();
+        f.finishStopping();
+        await done;
+        await settle();
+        expect(f.calls.filter((c) => c === "VerifyStart(any)").length).toBe(1);
+        expect(f.claimed).toBe(false);
+    });
+
+    it("a removal that could not claim the reader releases nobody's claim", async () => {
+        const f = fakeFprintd({ prints: ["left-thumb"] });
+        const r = backends.createFprintdBackend({ bus: f.bus, user: "root" });
+        r.verify(() => {});
+        await settle();
+        await expect(r.remove("left-thumb")).rejects.toThrow();
+        expect(f.claimed).toBe(true);
+        expect(f.operation).toBe("verify");
+    });
+});
+
+// Codex on #162 (51a560d3): a failed lock-mode query read as "no passcode",
+// so authenticate answered NOT_AVAILABLE and Passwords showed the secret.
+describe("a lock mode that cannot be read is not \"no passcode\"", () => {
+    function core(lockMode: () => Promise<string>) {
+        let saved: Any = JSON.stringify({ ...bio.emptyState(), fingers: [{ id: "f1", name: "Finger 1", ref: "t1" }],
+                                          passcodeBoot: "boot-1", lastPasscodeAt: 1_000_000 });
+        return bio.createBiometric({
+            state: { load: () => JSON.parse(saved), save: (o: Any) => { saved = JSON.stringify(o); } },
+            reader: { info: async () => ({ available: true, sensor: "", stages: 3 }), verify: () => ({ cancel() {} }),
+                      enroll: () => ({ cancel() {} }), remove: async () => {}, list: async () => ["t1"] },
+            passcode: { verify: async () => true, lockMode },
+            now: () => 1_000_000, bootId: () => "boot-1", random: () => "tok",
+            isShell: (s: string) => s === "shell", isSystemManager: () => false, appOf: (s: string) => s,
+        });
+    }
+    it("authenticate, authorize, verify and the status fail closed", async () => {
+        const c = core(() => Promise.reject(new Error("systemmanager is down")));
+        expect(await c.methods.authenticate({ reason: "Copy" }, "app")).toMatchObject({ returnValue: false, errorCode: "LOCK_STATE_UNKNOWN" });
+        expect(await c.methods.authorize({ passCode: "2580" }, "settings")).toMatchObject({ errorCode: "LOCK_STATE_UNKNOWN" });
+        expect(await c.methods["phoenix/verify"]({ session: "unlock" }, "shell")).toMatchObject({ returnValue: false });
+        const st = await c.methods.getStatus({}, "settings");
+        expect(st.lockMode).toBe("unknown");
+        expect(st.canUnlock).toBe(false);
+        // Only a confirmed "none" is "no passcode".
+        expect(await core(async () => "none").methods.authenticate({ reason: "Copy" }, "app")).toMatchObject({ errorCode: "NOT_AVAILABLE" });
+        expect(await core(async () => "pinn").methods.authenticate({ reason: "Copy" }, "app")).toMatchObject({ errorCode: "LOCK_STATE_UNKNOWN" });
+    });
+});
+
+// Read end to end for #162: a sixth print the reader made (another
+// enrolment finished first) was removed beside the enrolment's release and
+// its failure ignored.
+describe("a print enrolled past the limit", () => {
+    it("is removed in turn and kept listed until the reader deletes it", async () => {
+        let saved: Any = JSON.stringify({ ...bio.emptyState(), passcodeBoot: "boot-1", lastPasscodeAt: 1_000_000,
+            fingers: [1, 2, 3, 4].map((n) => ({ id: "f" + n, name: "Finger " + n, ref: "t" + n })) });
+        let onEvent: Any = null;
+        const removed: string[] = [];
+        let refuse = true;
+        const core = bio.createBiometric({
+            state: { load: () => JSON.parse(saved), save: (o: Any) => { saved = JSON.stringify(o); } },
+            reader: { info: async () => ({ available: true, sensor: "", stages: 1 }),
+                      enroll: (fn: Any) => { onEvent = fn; return { cancel: () => Promise.resolve() }; },
+                      verify: () => ({ cancel: () => Promise.resolve() }),
+                      remove: async (ref: string) => { if (refuse) throw new Error("in use"); removed.push(ref); },
+                      list: async () => JSON.parse(saved).fingers.map((f: Any) => f.ref).concat(removed.includes("t6") || !onEvent ? [] : ["t6"]) },
+            passcode: { verify: async () => true, lockMode: async () => "pin" },
+            now: () => 1_000_000, bootId: () => "boot-1", random: () => "tok",
+            isShell: () => true, isSystemManager: () => false, appOf: (s: string) => s,
+        });
+        const { token } = await core.methods.authorize({ passCode: "2580" }, "settings");
+        const stream: Any[] = [];
+        await core.methods.enroll({ token, subscribe: true }, "settings", (r: Any) => stream.push(r));
+        // Another finger made it to five meanwhile.
+        const st = JSON.parse(saved);
+        st.fingers.push({ id: "f5", name: "Finger 5", ref: "t5" });
+        saved = JSON.stringify(st);
+        onEvent({ type: "done", ref: "t6" });
+        await settle();
+        expect(stream[stream.length - 1]).toMatchObject({ errorCode: "FULL" });
+        expect(JSON.parse(saved).pendingRemoval).toEqual(["t6"]);
+        refuse = false;
+        expect(await core.methods["phoenix/verify"]({ session: "unlock" }, "shell")).toMatchObject({ event: "started" });
+        expect(removed).toEqual(["t6"]);
+        expect(JSON.parse(saved).pendingRemoval).toEqual([]);
     });
 });

@@ -122,6 +122,8 @@ Item {
         id: source
         // getDeviceLockMode answers only when let go (releaseLockMode).
         property bool holdLockMode: false
+        // The shell's getDeviceLockMode answers with an error.
+        property bool failLockMode: false
         property var held: []
         function releaseLockMode() {
             holdLockMode = false;
@@ -146,6 +148,10 @@ Item {
             var m = /^(?:luna|palm):\/\/com\.webosphoenix\.biometric\/(.+)$/.exec(uri);
             if (m) {
                 root.core.methods[m[1]](params || {}, "com.palm.systemui", subscribe ? cb : null).then(cb);
+                return;
+            }
+            if (/getDeviceLockMode$/.test(uri) && failLockMode) {
+                cb({ returnValue: false, errorText: "busy" });
                 return;
             }
             if (/getDeviceLockMode$/.test(uri) && holdLockMode) {
@@ -226,6 +232,7 @@ Item {
             reader.active = null;
             reader.available = true;
             source.holdLockMode = false;
+            source.failLockMode = false;
             source.held = [];
             device.now = 1800000000000;
             device.boot = "boot-1";
@@ -514,6 +521,24 @@ Item {
             compare(sheet.mode, "passcode");
             compare(reader.active, null, "no read behind the passcode panel");
             "2580".split("").forEach(function (d) { keyClick(d); });
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, true);
+        }
+        // Codex on #162: a lock mode the sheet could not read is not "no
+        // passcode": it asks for one, in a password's field (the kind is
+        // not known), and the right one approves.
+        function test_sheetLockModeUnreadable() {
+            enrollOne();
+            shell.unlock();
+            source.failLockMode = true;
+            var a = ask("Copy the password");
+            tryVerify(function () { return sheet.shown; });
+            settle();
+            sheet.usePasscode();
+            verify(sheet.panel.shown);
+            verify(!sheet.panel.isPINEntry, "a password's field");
+            "2580".split("").forEach(function (d) { keyClick(d); });
+            keyClick(Qt.Key_Return);
             tryVerify(function () { return a.answer !== null; });
             compare(a.answer.approved, true);
         }

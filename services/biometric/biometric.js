@@ -48,7 +48,8 @@
 //
 // Methods (sysbus/: the ACG groups):
 //   getStatus {subscribe} -> {available, reason?, sensor, maxFingers,
-//       fingers: [{id, name}], unlockEnabled, lockMode, canUnlock,
+//       fingers: [{id, name}], unlockEnabled, lockMode ("unknown" when the
+//       device lock could not be read), canUnlock,
 //       passcodeRequired: reason | null, failuresLeft}       biometric.manage, .shell
 //   authorize {passCode} -> {token, expiresIn}: the passcode, checked by the
 //       device lock service (it counts as a try there), for enroll   biometric.manage
@@ -59,7 +60,9 @@
 //   rename {id, name}, remove {id}, setUnlockEnabled {enabled} biometric.manage
 //   authenticate {reason} -> {approved}: the shell's sheet, "Use fingerprint
 //       for <app>: <reason>", with the passcode as its fallback; the app hears
-//       only yes or no                                         biometric.authenticate
+//       only yes or no. NOT_AVAILABLE only when the device has no passcode
+//       (confirmed); LOCK_STATE_UNKNOWN when its lock could not be read
+//                                                              biometric.authenticate
 //   phoenix/verify {session, purpose: "unlock" | "prompt", subscribe} ->
 //       {event: "started"}, {event: "match", id}, {event: "nomatch",
 //       failuresLeft, passcodeRequired?}, {event: "retry", message}; or
@@ -170,17 +173,29 @@ function createBiometric(deps) {
         notifyStatus();
     }
     function reason(s) { return fallbackReason(s, deps.now(), deps.bootId()); }
+    // The device's lock mode: "none", "pin", "password", or "unknown" when
+    // the device lock service could not say. Only a confirmed "none" means
+    // no passcode; a failed query never does (Codex on #162: it read as
+    // "none", authenticate answered NOT_AVAILABLE and Passwords showed the
+    // secret without asking).
+    function lockMode() {
+        return Promise.resolve().then(function () { return deps.passcode.lockMode(); }).then(function (m) {
+            return m === "none" || m === "pin" || m === "password" ? m : "unknown";
+        }, function () { return "unknown"; });
+    }
+    function hasPasscode(mode) { return mode === "pin" || mode === "password"; }
+    function lockUnknown() { return fail("LOCK_STATE_UNKNOWN", "The device lock could not be read; try again"); }
 
     function status() {
         var s = load();
         return Promise.all([Promise.resolve(deps.reader.info()).catch(function (e) { return { available: false, reason: String(e && e.message || e) }; }),
-                            Promise.resolve(deps.passcode.lockMode()).catch(function () { return "none"; })]).then(function (r) {
-            var info = r[0] || {}, mode = r[1] || "none";
+                            lockMode()]).then(function (r) {
+            var info = r[0] || {}, mode = r[1];
             var why = reason(s);
             var out = ok({ available: !!info.available, sensor: info.sensor || "", maxFingers: MAX_FINGERS,
                            fingers: s.fingers.map(function (f) { return { id: f.id, name: f.name }; }),
                            unlockEnabled: s.unlockEnabled !== false, lockMode: mode,
-                           canUnlock: !!info.available && s.fingers.length > 0 && s.unlockEnabled !== false && mode !== "none",
+                           canUnlock: !!info.available && s.fingers.length > 0 && s.unlockEnabled !== false && hasPasscode(mode),
                            passcodeRequired: why, failuresLeft: Math.max(0, MAX_FAILURES - (s.failures | 0)) });
             if (!info.available) out.reason = info.reason || "No fingerprint reader";
             return out;
@@ -344,8 +359,9 @@ function createBiometric(deps) {
             });
         },
         authorize: function (p) {
-            return Promise.resolve(deps.passcode.lockMode()).then(function (mode) {
+            return lockMode().then(function (mode) {
                 if (mode === "none") return fail("NO_PASSCODE", "Set a PIN or password first");
+                if (!hasPasscode(mode)) return lockUnknown();
                 return Promise.resolve(deps.passcode.verify(String(p.passCode || ""))).then(function (good) {
                     if (!good) return fail("WRONG_PASSCODE", "Incorrect passcode");
                     var t = deps.random();
@@ -367,10 +383,11 @@ function createBiometric(deps) {
             enrolling = mine;
             var gone = function () { return enrolling !== mine; };
             var release = function (r) { if (!gone()) enrolling = null; return r; };
-            return Promise.all([Promise.resolve(deps.reader.info()), Promise.resolve(deps.passcode.lockMode())]).then(function (r) {
+            return Promise.all([Promise.resolve(deps.reader.info()), lockMode()]).then(function (r) {
                 if (gone()) return fail("CANCELLED", "Cancelled");
                 if (!r[0] || !r[0].available) return release(fail("NOT_AVAILABLE", (r[0] && r[0].reason) || "No fingerprint reader"));
                 if (r[1] === "none") return release(fail("NO_PASSCODE", "Set a PIN or password first"));
+                if (!hasPasscode(r[1])) return release(lockUnknown());
                 // One user of the reader at a time (fprintd's claim): a
                 // verify in progress gives way, and removals finish first.
                 endSessions(fail("CANCELLED", "The reader is enrolling"));
@@ -391,7 +408,13 @@ function createBiometric(deps) {
                         stopHandle(mine.handle);
                         var s2 = load();
                         if (s2.fingers.length >= MAX_FINGERS) {
-                            Promise.resolve(deps.reader.remove(ev.ref)).catch(function () {});
+                            // Off the reader, in turn and kept until it is
+                            // gone (it was removed at once, beside the
+                            // enrolment's own release, and its failure
+                            // ignored: a print left for "any" to match).
+                            if (s2.pendingRemoval.indexOf(ev.ref) < 0) s2.pendingRemoval.push(ev.ref);
+                            save(s2);
+                            drainRemovals();
                             mine.emit(fail("FULL", "At most " + MAX_FINGERS + " fingerprints"));
                             return;
                         }
@@ -464,11 +487,13 @@ function createBiometric(deps) {
             if (!why || why.length > REASON_MAX)
                 return Promise.resolve(fail("BAD_PARAMS", "reason: what the approval is for, up to " + REASON_MAX + " characters"));
             var appId = String(deps.appOf(sender) || "");
-            return Promise.all([status(), Promise.resolve(deps.passcode.lockMode()).catch(function () { return "none"; })]).then(function (r) {
+            return Promise.all([status(), lockMode()]).then(function (r) {
                 var st = r[0];
-                // Nothing to approve with: no passcode (an app then goes on
-                // as it would without the API).
+                // Nothing to approve with: no passcode, confirmed (an app
+                // then goes on as it would without the API). A lock that
+                // could not be read is an error, never "no passcode".
                 if (r[1] === "none") return fail("NOT_AVAILABLE", "No passcode is set");
+                if (!hasPasscode(r[1])) return lockUnknown();
                 var fingerprint = st.available && st.fingers.length > 0 && !st.passcodeRequired;
                 return broker.ask({ appId: appId, reason: why, fingerprint: fingerprint }).then(function (a) {
                     if (a && a.error) return fail(a.error, a.errorText || a.error);
@@ -506,6 +531,7 @@ function createBiometric(deps) {
                 if (!st.available) return release(fail("NOT_AVAILABLE", st.reason || "No fingerprint reader"));
                 if (!s.fingers.length) return release(fail("NOT_AVAILABLE", "No fingerprints"));
                 if (st.lockMode === "none") return release(fail("NOT_AVAILABLE", "No passcode is set"));
+                if (!hasPasscode(st.lockMode)) return release(lockUnknown());
                 if (purpose === "unlock" && s.unlockEnabled === false) return release(fail("NOT_AVAILABLE", "Unlock with fingerprint is off"));
                 if (st.passcodeRequired) return release(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: st.passcodeRequired }));
                 if (enrolling) return release(fail("BUSY", "The reader is enrolling"));

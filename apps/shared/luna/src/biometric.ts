@@ -120,12 +120,16 @@ export const biometric = {
     },
 };
 
-/** The user approved, by finger or passcode, or the device has no passcode to ask for (true then too). */
+/**
+ * The user approved, by finger or passcode, or the device confirmed it has
+ * no passcode to ask with (NOT_AVAILABLE: true then too). Anything else is
+ * not approved: a refusal, the device lock that could not be read
+ * (LOCK_STATE_UNKNOWN), the service missing or failing (Codex on #162).
+ */
 export async function approved(reason: string): Promise<boolean> {
     try {
         return await biometric.authenticate(reason);
     } catch (e) {
-        if (e instanceof LunaError && String(e.reply.errorCode) === "NOT_AVAILABLE") return true;
-        throw e;
+        return e instanceof LunaError && String(e.reply.errorCode) === "NOT_AVAILABLE";
     }
 }

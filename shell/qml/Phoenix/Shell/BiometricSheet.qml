@@ -71,8 +71,12 @@ Item {
         _lunaSystem("getDeviceLockMode", {}, function (r) {
             if (sheet._token !== token)
                 return;
-            sheet._lockMode = r && r.lockMode === "password" ? "password" : "pin";
-            sheet._pinLength = r && r.lockMode === "pin" && r.pinLength > 0 ? r.pinLength : 0;
+            // A lock that could not be read is never "no passcode": the
+            // passcode is still asked, its kind unknown, in a password's
+            // field, which takes a PIN too (Codex on #162).
+            var known = !!r && r.returnValue !== false && (r.lockMode === "pin" || r.lockMode === "password");
+            sheet._lockMode = known && r.lockMode === "pin" ? "pin" : "password";
+            sheet._pinLength = known && r.lockMode === "pin" && r.pinLength > 0 ? r.pinLength : 0;
             // The user may have picked the passcode (or the sheet gone to it)
             // while this was asked: no read behind its panel (Codex on #162).
             // Its panel set up before the lock mode was known: the right
