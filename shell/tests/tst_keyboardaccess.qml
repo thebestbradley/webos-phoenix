@@ -31,6 +31,10 @@ Item {
         when: windowShown
 
         function init() {
+            // A key QTest cannot map to a character (qasciikey.cpp
+            // keyToAscii) is a warning on Qt 6.11 but QTEST_ASSERT(false), an
+            // abort, on 6.8, the device's Qt: fail on the warning here too.
+            failOnWarning(/keyToAscii/);
             field.text = "";
             field.forceActiveFocus();
         }
@@ -388,7 +392,10 @@ Item {
             keyPress(Qt.Key_VolumeUp);
             compare(a.keysDown, 0);
             keyRelease(Qt.Key_VolumeUp);
-            keyClick(Qt.Key_PowerOff);
+            // Power through the platform's queue as the keyboard's keys
+            // come: QTest has no character for Key_PowerOff (see init()).
+            KeyInjector.sendHardwareKey(field, true, Qt.Key_PowerOff, 0, "");
+            KeyInjector.sendHardwareKey(field, false, Qt.Key_PowerOff, 0, "");
             keyClick(Qt.Key_F9);
             compare(sysPressed.count, 3);
             compare(pressedSpy.count, 0);
