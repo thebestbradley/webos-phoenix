@@ -413,6 +413,57 @@ Item {
             shell.cardView.maximizeProgress = 0;
         }
 
+        // The device's reports keep their own times (input_event's): a fast
+        // swipe whose reports were read together, in one millisecond (the
+        // GUI thread busy), still flicks; its speed is the reports'.
+        function test_deviceReportsKeepTheirTimes() {
+            while (windows.cards.count > 0)
+                windows.close(windows.cards.get(0).uid);
+            shell.unlock();
+            var uid = windows.launch("org.webosphoenix.email", "");
+            shell.cardView.maximize();
+            tryVerify(function() { return shell.maximized; }, 2000);
+            var ks = shell.keySurface, input = shell.keySurfaceInput;
+            compare(ks.mode, "scroll");
+            input.kind = "touch";
+            input.unitsPerMm = 10;
+            // A finger at 20 mm, then up 5 mm every 10 ms, then lifted:
+            // fed at once, as readEvents() drains a backlog.
+            var t0 = 5000000;
+            function report(y, t, lift) {
+                if (lift) {
+                    input.feed(3, 0x39, -1, t);
+                } else {
+                    input.feed(3, 0x2f, 0, t);
+                    if (y === 200)
+                        input.feed(3, 0x39, 7, t);
+                    input.feed(3, 0x35, 100, t);
+                    input.feed(3, 0x36, y, t);
+                }
+                input.feed(0, 0, 0, t);
+            }
+            report(200, t0);
+            report(150, t0 + 10);
+            report(100, t0 + 20);
+            report(50, t0 + 30);
+            report(0, t0 + 30, true);
+            verify(!ks.touching);
+            verify(ks.coasting, "a fast swipe coasts, whenever its reports are read");
+            ks.stopMomentum();
+            // The same swipe held still a second before the lift (its
+            // report's time, read with the rest): no flick.
+            t0 += 100000;
+            report(200, t0);
+            report(150, t0 + 10);
+            report(100, t0 + 20);
+            report(50, t0 + 30);
+            report(0, t0 + 1030, true);
+            verify(!ks.touching);
+            verify(!ks.coasting, "held still, then lifted: no momentum");
+            windows.close(uid);
+            shell.cardView.maximizeProgress = 0;
+        }
+
         // The keys a swipe would type are dropped while it lasts.
         function test_shellDropsKeysWhileSwiping() {
             var ks = shell.keySurface;

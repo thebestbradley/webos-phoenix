@@ -2066,14 +2066,29 @@ FocusScope {
     }
     // The device's surface itself (device.json keySurface; none in the
     // simulator, whose keyboard drawing feeds keySurface directly).
+    readonly property alias keySurfaceInput: keySurfaceInput
     KeySurfaceInput {
         id: keySurfaceInput
         config: DeviceConfig.keySurface
         Component.onCompleted: open()
-        onTouchBegan: (x, y, time) => keySurface.touchBegin(x, y)
-        onTouchMoved: (x, y, time) => keySurface.touchMove(x, y)
-        onTouchEnded: (time) => keySurface.touchEnd()
-        onWheelTurned: (dx, dy, time) => keySurface.wheel(dx, dy)
+        // Each report at its own time (input_event's), not when it is
+        // handled: reports read together (readEvents drains a backlog while
+        // the GUI thread was busy) keep their spacing, so a swipe's speed,
+        // and its flick, are the finger's (_keySurfaceTime).
+        onTouchBegan: (x, y, time) => keySurface.touchBegin(x, y, shell._keySurfaceTime(time, true))
+        onTouchMoved: (x, y, time) => keySurface.touchMove(x, y, shell._keySurfaceTime(time, false))
+        onTouchEnded: (time) => keySurface.touchEnd(shell._keySurfaceTime(time, false))
+        onWheelTurned: (dx, dy, time) => keySurface.wheel(dx, dy, shell._keySurfaceTime(time, !keySurface.touching))
+    }
+    // A report's time on the key surface's clock (its momentum, timers and
+    // key guard run on now()): the evdev clock moved by an offset fixed at
+    // the gesture's first report, so the reports after it keep their
+    // intervals.
+    property real _keySurfaceClockOffset: 0
+    function _keySurfaceTime(time, starts) {
+        if (starts)
+            _keySurfaceClockOffset = keySurface.now() - time;
+        return time + _keySurfaceClockOffset;
     }
     property point _keySurfaceRest: Qt.point(0, 0)
     function _keySurfaceTarget() {
