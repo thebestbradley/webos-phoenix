@@ -65,7 +65,8 @@ describe("com.webosphoenix.biometric's service.js on webos-service", () => {
         loadWith("./service.js", fake);
         for (const name of ["getStatus", "enroll", "phoenix/verify", "phoenix/prompts"])
             expect(typeof fake.methods[name].cancel, name).toBe("function");
-        expect(fake.methods.authenticate.cancel).toBeUndefined();
+        expect(typeof fake.methods.authenticate.cancel).toBe("function");
+        expect(fake.methods.rename.cancel).toBeUndefined();
         const SHELL = "com.webos.surfacemanager";
         const status = message("s1", { subscribe: true }, SHELL);
         expect(() => fake.methods.getStatus.request(status.m)).not.toThrow();
@@ -78,6 +79,14 @@ describe("com.webosphoenix.biometric's service.js on webos-service", () => {
         fake.methods.authenticate.request(message("a1", { reason: "Copy" }, "org.example.app").m);
         await tick();
         expect(prompts.replies[prompts.replies.length - 1].prompt).toMatchObject({ appId: "org.example.app", reason: "Copy" });
+        // The app's call cancelled (it went): the sheet stops asking.
+        const ask2 = message("a2", { reason: "Show" }, "org.example.other");
+        fake.methods.authenticate.request(ask2.m);
+        await tick();
+        fake.methods.authenticate.cancel!(ask2.m);
+        await tick();
+        expect(ask2.replies[0]).toEqual({ returnValue: true, approved: false });
+        expect(prompts.replies[prompts.replies.length - 1].prompt).toMatchObject({ appId: "org.example.app" });
         // Cancelled: it hears nothing more; twice is nothing.
         expect(() => fake.methods["phoenix/prompts"].cancel!(prompts.m)).not.toThrow();
         expect(() => fake.methods["phoenix/prompts"].cancel!(prompts.m)).not.toThrow();

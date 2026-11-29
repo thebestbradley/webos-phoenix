@@ -116,7 +116,8 @@ var core = bio.createBiometric({
 // per-message "cancel" event (message.on is not a function: the devmode
 // service died of it, N16; Codex on #163): a method's cancel callback, given
 // at register, is told which message went. What a cancel stops: the
-// status and prompt watchers, an enrolment, a read.
+// status and prompt watchers, an enrolment, a read, and an app's approval
+// (its call cancelled: the app went), which the sheet then stops asking.
 var live = {};
 function cancelled(message) {
     var stop = live[message.uniqueToken];
@@ -126,6 +127,7 @@ function cancelled(message) {
 
 bio.METHODS.forEach(function (name) {
     var streams = bio.STREAMS.indexOf(name) >= 0;
+    var cancellable = streams || name === "authenticate";
     service.register(name, function (message) {
         var p = message.payload || {};
         var sender = message.applicationID || message.senderServiceName || message.sender || "";
@@ -141,7 +143,12 @@ bio.METHODS.forEach(function (name) {
             if (live[token]) live[token]();
             live[token] = stop;
         }
+        if (name === "authenticate") {
+            var asked = function () { core.methods.cancelAuthenticate({}, sender); };
+            live[token] = asked;
+        }
         core.methods[name](p, sender, emit).then(function (reply) {
+            if (name === "authenticate" && live[token] === asked) delete live[token];
             message.respond(reply);
             // A refused subscription keeps nothing.
             if (emit && reply.returnValue === false && live[token] === stop) {
@@ -149,7 +156,7 @@ bio.METHODS.forEach(function (name) {
                 core.unwatch(emit);
             }
         });
-    }, streams ? cancelled : undefined);
+    }, cancellable ? cancelled : undefined);
 });
 
 // Kept running: enrolments in progress and the approvals waiting live here.
