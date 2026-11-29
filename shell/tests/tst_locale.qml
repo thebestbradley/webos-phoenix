@@ -292,13 +292,32 @@ Item {
         // Every locale Qt knows (qt-locales.js, tools/qt-locales.sh), in
         // 12 h and 24 h: the status bar's clock without the day period, the
         // lock screen's only digits and one separator (each picture a digit
-        // or the colon), the dates there.
+        // or the colon), the dates there. The list is the simulator's Qt's;
+        // the device's (QtLocales.MINIMUM_QT, 6.8.1) has an older CLDR
+        // without some of its languages (QtLocales.UNKNOWN_TO_MINIMUM), which
+        // there are Qt's "C" locale, and the shell's clock and dates must
+        // still work in it.
         function test_everyLocale_data() {
             return QtLocales.NAMES.map(function(n) { return { tag: n, locale: n }; });
         }
         function test_everyLocale(data) {
             var n = data.locale, l = LF.locale(n);
-            verify(l.name !== "C", "Qt knows " + n);
+            if (l.name === "C")
+                verify(QtLocales.UNKNOWN_TO_MINIMUM.indexOf(n) >= 0,
+                       "Qt knows " + n + " (only " + QtLocales.UNKNOWN_TO_MINIMUM.join(" ")
+                       + " are new since Qt " + QtLocales.MINIMUM_QT + ")");
+            checkClocksAndDates(n, l);
+        }
+
+        // A language no Qt knows: the device's Qt for the languages it
+        // lacks, on every Qt.
+        function test_languageQtDoesNotKnow() {
+            var l = LF.locale("tlh");
+            compare(l.name, "C");
+            checkClocksAndDates("tlh", l);
+        }
+
+        function checkClocksAndDates(n, l) {
             compare(LF.latinDigits(l.zeroDigit), "0", "the locale's digits map to 0-9");
             status.localeInfo = info(n);
             var bar = findChild(shell, "statusBar");

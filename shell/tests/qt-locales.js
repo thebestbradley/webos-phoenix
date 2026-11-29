@@ -96,3 +96,7 @@ var NAMES = [
     "za", "zgh", "zh", "zh-HK", "zh-Hans-HK", "zh-Hans-MO", "zh-Hant-MY", "zh-Latn",
     "zh-MO", "zh-MY", "zh-SG", "zh-TW", "zu"
 ];
+
+// The tags Qt 6.8.1 (MINIMUM_QT) has no language for: "C" there.
+var MINIMUM_QT = "6.8.1";
+var UNKNOWN_TO_MINIMUM = ["cop", "csw", "ht", "kaa", "kaa-Latn", "lld", "pi", "shn", "shn-TH"];
