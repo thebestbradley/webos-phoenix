@@ -1568,6 +1568,8 @@
     }
     busFetch("/usr/share/phoenix/host.json");
     busFetch("/usr/share/phoenix/sim/bus-permissions.json");
+    // Reads host.json's mode: true once read, false when it cannot be yet
+    // (the page going; its calls go unchecked).
     function busHost() {
         if (bus.mode !== undefined) return true;
         var f = busFile("/usr/share/phoenix/host.json");
@@ -1582,6 +1584,10 @@
         // '{"busGrants": {"<app id>": ["group", ...]}}' gives that app those
         // groups for the test, said in the test beside its calls.
         bus.grants = h.busGrants && typeof h.busGrants === "object" ? h.busGrants : {};
+        // Read: true the first time too, or a page's first checked call (a
+        // service's, which no bridge call before it read host.json for)
+        // would go unchecked.
+        return true;
     }
     function busTable() {
         if (bus.table === undefined) {
@@ -1708,8 +1714,11 @@
             if (pat === id || busGlob(pat).test(id)) return allow[pat];
         return null;
     }
+    // serviceLuna(id): the luna a service run in the page has
+    // (nodeServiceLuna, below), for tests of a service's calls.
     runtime.bus = { refusal: busRefusal, pageCaller: busPageCaller,
-                    mode: function () { busHost(); return bus.mode; } };
+                    mode: function () { busHost(); return bus.mode; },
+                    serviceLuna: function (id) { return nodeServiceLuna(id); } };
     // A call's check: true when the hub would refuse it and the simulator
     // does (reply has had the refusal), false when the call goes on.
     function busCheck(url, caller, service, reply, stack) {

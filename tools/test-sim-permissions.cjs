@@ -13,7 +13,8 @@
 //      way; a legacy name is checked as the name it is on a device; an
 //      allowed call is answered;
 //   2. a service outside its role's outbound list: "Not permitted to send
-//      to <service>.";
+//      to <service>."; each from a page's first call, a service's or the
+//      page's own;
 //   3. PHOENIX_BUS_PERMISSIONS=log: the same call is answered, with a
 //      warning in the console;
 //   4. a frame in Accounts' card calls with Accounts' groups (#116): a
@@ -181,6 +182,28 @@ async function main() {
         const out = await fl.evaluate((s) => __phoenixRuntime.bus.refusal("luna://com.palm.db/find", s, true), svc);
         check(!!out && out.reply.errorCode === -1 && out.reply.errorText === "Not permitted to send to com.palm.db.",
             svc + " calling com.palm.db, outside its outbound list: \"Not permitted to send to com.palm.db.\" (" + JSON.stringify(out && out.reply) + ")");
+
+        // ... from its first call in the page: a fresh page whose first
+        // checked call is a service's (nodeServiceLuna, as a service run in
+        // the page calls), with no call of the page's own before it to read
+        // host.json; then one whose first is the page's own, by
+        // PalmServiceBridge; then the check itself first.
+        const firstOut = await open(enforcing.origin, lamp, []);
+        const svcFirst = await firstOut.evaluate(() => __phoenixRuntime.bus.serviceLuna("com.palm.applicationManager")
+            .call("luna://com.palm.db/find", { query: { from: "com.palm.app.nothing:1" } }));
+        const svcAgain = await firstOut.evaluate(() => __phoenixRuntime.bus.serviceLuna("com.palm.applicationManager")
+            .call("luna://com.palm.db/find", { query: { from: "com.palm.app.nothing:1" } }));
+        check(svcFirst.returnValue === false && svcFirst.errorText === "Not permitted to send to com.palm.db." && svcAgain.returnValue === false,
+            "a page's first checked call, a service's (com.palm.applicationManager -> com.palm.db/find), is refused, and again (" +
+            JSON.stringify(svcFirst) + ", " + JSON.stringify(svcAgain) + ")");
+        const firstPage = await open(enforcing.origin, lamp, []);
+        r = await luna(firstPage, "luna://com.webos.service.devmode/setDevMode", { enabled: true });
+        check(r.returnValue === false && r.errorText === "Denied method call \"setDevMode\" for category \"/\"",
+            "a page's first call, by PalmServiceBridge, is refused (" + JSON.stringify(r) + ")");
+        const firstCheck = await open(enforcing.origin, lamp, []);
+        const checkedFirst = await firstCheck.evaluate((s) => __phoenixRuntime.bus.refusal("luna://com.palm.db/find", s, true), "com.palm.applicationManager");
+        check(!!checkedFirst && checkedFirst.kind === "outbound", "a page's first check, bus.refusal, refuses too (" + JSON.stringify(checkedFirst && checkedFirst.reply) + ")");
+        await Promise.all([firstOut, firstPage, firstCheck].map((p) => p.context().close()));
 
         // 3. Log only.
         const logged = [];
