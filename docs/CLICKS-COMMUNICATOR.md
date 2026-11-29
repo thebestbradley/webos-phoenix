@@ -69,9 +69,16 @@ PCIe modem modules (`t7xx`). So:
 phone":
 - the same Dimensity 8300;
 - a QWERTY keyboard under a 3.92" 1080×1240 AMOLED (90 Hz);
-- 8 GB, or 12 GB in the founders' edition;
+- 12 GB for units ordered in the Kickstarter and pre-orders, 8 GB after
+  (12 GB on the 512 GB model);
 - unlockable, per its Kickstarter FAQ;
-- due December 2026, so it may arrive before the Communicator.
+- shipping 1-8 February 2027, per the maker
+  ([minimalcompany.com](https://minimalcompany.com/products/minimal-phone-2),
+  29 November 2026), a week or two after the Communicator's first deliveries.
+
+Its keyboard is "touch-capacitive" and "can also detect touch" (the maker's
+page); whether a swipe scrolls, and how the touch reaches the system, isn't
+said.
 
 The Halium port, the keyboard work and the simulator profile serve both, and
 `--device minimal-phone-2` gets its own profile. Its touch surface,

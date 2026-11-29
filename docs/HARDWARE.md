@@ -15,7 +15,7 @@ says so.
 the golden device for webOS"): a keyboard phone with a notification light, due
 from late January 2027, on a MediaTek Dimensity 8300 through Halium. Its plan
 is [CLICKS-COMMUNICATOR.md](CLICKS-COMMUNICATOR.md). The Minimal Phone 2 (the same
-SoC, QWERTY, due December 2026) is a target with it (the owner, 29 November
+SoC, QWERTY, shipping 1-8 February 2027) is a target with it (the owner, 29 November
 2026). A tablet goes on in
 parallel. The PineTab2 is out of production until mid-2027, so the main
 tablet is now the Lenovo Xiaoxin Pad Pro 12.7 (TB375FC; the owner, 29
