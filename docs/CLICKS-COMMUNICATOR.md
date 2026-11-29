@@ -17,7 +17,7 @@ anything not confirmed says so.
 | --- | --- |
 | Shipping | **Not yet.** Clicks' 20 November update: circuit-board materials arrive late December, assembly starts early January, and **deliveries start late January 2027**. About two-thirds of orders ship before Chinese New Year and the rest at the end of February. New orders ship in Q2 2027 ([update](https://discover.clicks.tech/communicator-manufacturing-update); [9to5Google](https://9to5google.com/2026/11/20/clicks-communicator-minor-timeline-delay/)) |
 | Price | $649; $499 for pre-orders until 1 October 2026 ([clicksphone.com](https://clicksphone.com/communicator)) |
-| Bootloader | **Unlockable, not yet official.** Users report replies from Clicks support saying it can be unlocked ([Lemmy](https://l.hostux.net/post/1054965), [/e/OS forum](https://community.e.foundation/t/clicks-communicator/78653)). Clicks' own pages say nothing yet about the process, the warranty, or relocking with our own verified-boot keys. The owner's "on request" is the newest word |
+| Bootloader | **Unlockable through Clicks.** Clicks' CEO has said a buyer can order an unlocked device and Clicks will provide a code to unlock the bootloader, which may affect the warranty (the owner, 29 November 2026). Reddit users report that Clicks support confirmed this by email; other user reports are on [Lemmy](https://l.hostux.net/post/1054965) and the [/e/OS forum](https://community.e.foundation/t/clicks-communicator/78653). Clicks' own pages don't describe the process yet, nor whether we can relock with our own verified-boot keys. The owner's decision: go ahead on this; a Linux port of the SoC widens support anyway |
 | Kernel source | Not published; no developer program yet |
 | FCC | Clicks' grantee code is 2BVEP. Only the Power Keyboard accessory is filed; the phone isn't yet ([fccid.io](https://fccid.io/2BVEP)) |
 
@@ -69,7 +69,7 @@ PCIe modem modules (`t7xx`). So:
 
 | Subsystem | Verdict, 29 Nov 2026 |
 | --- | --- |
-| Bootloader unlock | Unofficial reports only; ask Clicks |
+| Bootloader unlock | An unlock code from Clicks, per its CEO (warranty may be affected); the process isn't published yet |
 | Boot, display, GPU | Halium: needs porting. Mainline: works on the same SoC's tablet |
 | Wi-Fi, Bluetooth | Needs porting |
 | Modem | Halium: needs porting, feasible. Mainline: blocked |
@@ -171,7 +171,7 @@ Portal stays the alternative (mainline, Snapdragon 8 Gen 2).
    - the Dimensity 8300 pieces: panthor, MediaTek's audio, CCCI through
      Android's radio driver;
    - tested in the arm64 VM until a phone exists.
-4. **Ask Clicks (the owner, or cloud with the owner's OK):**
+4. **Ask Clicks** (worth doing, but not a blocker; the owner, 29 Nov):
    - the unlock process and its warranty terms;
    - relocking with our own verified-boot keys;
    - the kernel source date;
