@@ -50,10 +50,15 @@ Item {
             verify(loading.visible);
             app.ready = true;
             verify(!card.loading);
-            // Cross-fades away over 300 ms.
-            wait(100);
-            verify(loading.opacity > 0 && loading.opacity < 1);
-            tryCompare(loading, "visible", false, 1000);
+            // Cross-fades away (CardLoading::finish) rather than vanishing:
+            // still fully shown the moment the app is ready, then gone once
+            // the fade has run. Not a mid-fade sample at a fixed time: a
+            // stalled runner (CI's macOS, 29 Nov 2026) jumps an animation
+            // to its end, so "half faded after 100 ms" measured the clock.
+            verify(loading.visible);
+            compare(loading.opacity, 1);
+            tryCompare(loading, "visible", false, 5000);
+            compare(loading.opacity, 0);
         }
 
         function test_windowsWithoutReadyAreNotLoading() {

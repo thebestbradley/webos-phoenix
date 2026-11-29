@@ -69,10 +69,20 @@ async function connect(target) {
         const m = JSON.parse(e.data);
         if (m.id && waiting[m.id]) { waiting[m.id](m); delete waiting[m.id]; }
     };
+    // A page that goes away (the card's window.close()) can take its
+    // socket with it before it answers: settle what is waiting then, or
+    // the evaluate never returns and the job hangs to its timeout (CI's
+    // simulator job on #130, 29 Nov 2026).
+    let closed = false;
+    ws.onclose = () => {
+        closed = true;
+        for (const n of Object.keys(waiting)) { waiting[n]({}); delete waiting[n]; }
+    };
     return {
         url: target.url,
         evaluate(expression) {
             return new Promise((resolve) => {
+                if (closed) return resolve(undefined);
                 const n = ++id;
                 waiting[n] = (m) => resolve(m.result && m.result.result ? m.result.result.value : undefined);
                 ws.send(JSON.stringify({ id: n, method: "Runtime.evaluate", params: { expression, awaitPromise: true, returnByValue: true } }));
@@ -100,7 +110,12 @@ async function main() {
     fs.mkdirSync(outDir, { recursive: true });
     const provider = await createFakeProvider({ redirectUris: ["http://127.0.0.1/oauth/callback"] }).start(0);
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "phoenix-signin-sim-"));
-    const sim = spawn(SIM, ["--" + form, "--stay-awake", "--no-boot-animation", "--quiet", "--qml-dir", QML_DIR, "--repo-dir", REPO, "--launch", "org.webosphoenix.settings"], {
+    // --no-marketplace, as every other simulator test: without it the
+    // simulator starts the Marketplace's catalog service (shell/sim/main.cpp,
+    // serve.sh), which writes into this HOME's .local/share/phoenix/catalog
+    // and outlives a killed simulator, so removing HOME raced it (ENOTEMPTY,
+    // CI on #115, 29 Nov 2026).
+    const sim = spawn(SIM, ["--" + form, "--stay-awake", "--no-boot-animation", "--quiet", "--no-marketplace", "--qml-dir", QML_DIR, "--repo-dir", REPO, "--launch", "org.webosphoenix.settings"], {
         env: Object.assign({}, process.env, { HOME: home, QTWEBENGINE_REMOTE_DEBUGGING: String(DEBUG_PORT), QTWEBENGINE_DISABLE_SANDBOX: "1" }),
         stdio: ["ignore", "pipe", "pipe"]
     });
@@ -165,9 +180,15 @@ async function main() {
         console.log("FAIL " + (e && e.stack || e));
         console.log(simLog.split("\n").filter((l) => /oauth|signin|Error|error/i.test(l)).slice(-30).join("\n"));
     } finally {
+        // The simulator gone (its exit seen, not assumed after a pause)
+        // before its HOME is removed.
+        const exited = sim.exitCode !== null || sim.signalCode !== null
+            ? Promise.resolve() : new Promise((r) => sim.once("exit", r));
         sim.kill("SIGTERM");
-        await sleep(500);
-        try { sim.kill("SIGKILL"); } catch (e) { /* gone */ }
+        if (!await Promise.race([exited.then(() => true), sleep(5000).then(() => false)])) {
+            try { sim.kill("SIGKILL"); } catch (e) { /* gone */ }
+            await exited;
+        }
         await provider.stop();
         fs.rmSync(home, { recursive: true, force: true });
     }
