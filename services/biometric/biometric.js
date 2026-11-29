@@ -322,7 +322,11 @@ function createBiometric(deps) {
     }
     // Enrolling needs a fresh passcode: a change or removal revokes every
     // token and ends an enrolment underway (Codex on #162).
+    // Bumped on every revocation: an authorize that began before it issues
+    // no token after it (Codex on #163).
+    var passcodeGeneration = 0;
     function revokeEnrolment(why) {
+        passcodeGeneration++;
         tokens = Object.create(null);
         stopEnrolling(fail("NOT_AUTHORIZED", why));
     }
@@ -386,11 +390,13 @@ function createBiometric(deps) {
             });
         },
         authorize: function (p) {
+            var generation = passcodeGeneration;
             return lockMode().then(function (mode) {
                 if (mode === "none") return fail("NO_PASSCODE", "Set a PIN or password first");
                 if (!hasPasscode(mode)) return lockUnknown();
                 return Promise.resolve(deps.passcode.verify(String(p.passCode || ""))).then(function (good) {
                     if (!good) return fail("WRONG_PASSCODE", "Incorrect passcode");
+                    if (generation !== passcodeGeneration) return fail("NOT_AUTHORIZED", "The passcode changed; enter it again");
                     var t = deps.random();
                     tokens[t] = deps.now() + TOKEN_MS;
                     return ok({ token: t, expiresIn: TOKEN_MS / 1000 });

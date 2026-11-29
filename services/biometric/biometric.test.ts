@@ -235,15 +235,17 @@ describe("the service over fprintd", () => {
         const f = fakeFprintd({ stages: 2, ...(opts.fprintd || {}) });
         let saved: Any = null;
         let now = 1_000_000;
-        const passcode = { code: "2580", mode: opts.mode || "pin", matched: 0 };
+        const passcode: Any = { code: "2580", mode: opts.mode || "pin", matched: 0, hold: false, release: null };
         const core = bio.createBiometric({
             state: { load: () => (saved ? JSON.parse(saved) : null), save: (o: Any) => { saved = JSON.stringify(o); } },
             reader: backends.createFprintdBackend({ bus: f.bus, user: "root" }),
             passcode: {
                 verify: (p: string) => {
                     const good = p === passcode.code;
-                    if (good) { passcode.matched++; core.passcodeEvent("matched"); }
-                    return Promise.resolve(good);
+                    const answer = () => { if (good) { passcode.matched++; core.passcodeEvent("matched"); } return good; };
+                    // hold: the check waits until the test calls release().
+                    if (passcode.hold) return new Promise((r) => { passcode.release = () => r(answer()); });
+                    return Promise.resolve(answer());
                 },
                 lockMode: () => Promise.resolve(passcode.mode)
             },
@@ -365,6 +367,29 @@ describe("the service over fprintd", () => {
         await v.enrol();
         expect((await v.verify()).first).toMatchObject({ returnValue: false, errorCode: "NOT_AVAILABLE" });
         expect(v.f.operation).toBe("");
+    });
+
+    // Codex on #163 (05206f95): a passcode change while authorize was still
+    // checking the old passcode issued a token after the revocation.
+    it("a passcode change while authorize is checking issues no token", async () => {
+        for (const ev of ["changed", "removed"]) {
+            const w = world();
+            w.passcode.hold = true;
+            const pending = w.core.methods.authorize({ passCode: "2580" }, "settings");
+            await settle();
+            await w.core.passcodeEvent(ev);
+            w.passcode.release();
+            const r = await pending;
+            expect(r, ev).toMatchObject({ returnValue: false, errorCode: "NOT_AUTHORIZED" });
+            expect(r.token, ev).toBeUndefined();
+        }
+        // Without a change in between, the same check gives a token.
+        const w = world();
+        w.passcode.hold = true;
+        const pending = w.core.methods.authorize({ passCode: "2580" }, "settings");
+        await settle();
+        w.passcode.release();
+        expect(await pending).toMatchObject({ token: expect.any(String) });
     });
 
     // Codex on #162: a token from before the passcode changed still enrolled.
