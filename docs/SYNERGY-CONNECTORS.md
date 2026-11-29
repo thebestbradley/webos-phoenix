@@ -94,7 +94,8 @@ the earlier pages.
 | Account | Protocol / API | Auth | Reg | Terms / notes | P |
 | --- | --- | --- | --- | --- | --- |
 | Any CardDAV/CalDAV server | CardDAV, CalDAV | PW | none | Built (`com.webosphoenix.dav`) | done |
-| iCloud, Fastmail, Nextcloud, Yahoo presets | DAV with fixed hosts | PW, LF | none | Presets planned (SM 4.1) | P1 |
+| iCloud | CardDAV, CalDAV with fixed hosts | PW (app-specific) | none | *Built (`com.webosphoenix.icloud`, a preset; section 8)* | done |
+| Fastmail, Nextcloud, Yahoo presets | DAV with fixed hosts | PW, LF | none | Presets planned (SM 4.1); iCloud's is the pattern | P1 |
 | Subscribed calendars (webcal) | HTTPS `.ics` | none | none | Built (`com.webosphoenix.webcal`) | done |
 | Microsoft 365 / Outlook.com | Graph | OAuth | Entra app | SM 1.3; EWS ends 2026-27. *Built (section 8), waiting on the registration* | P1 |
 | Google | People + Calendar API | OAuth | Cloud project + verification | SM 1.2. *Built (section 8), waiting on the registration* | P2 |
@@ -546,6 +547,102 @@ Chromium and phoenix-sim; not yet run on hardware.
   fake provider and the fake Mastodon server), `shell/tests-device/tst_lsm.qml`
   and `shell/tests/tst_signinbar.qml` (the bar).
 
+**The token relay** (28 November 2026; OPEN-QUESTIONS Q49, Q78, Q123).
+Some providers' token endpoints ask for the client secret even with PKCE
+(Box, Todoist, LinkedIn; Zoom and Slack too), and a secret cannot ship in
+an image: anyone can read it there. For those the secret stays on
+Phoenix's server, which does only the token-endpoint calls:
+
+```
+device: authorize as for any provider (PKCE S256, state, its loopback redirect, the Sign In card)
+device ──POST /v1/oauth-broker/<provider>/exchange {code, code_verifier, redirect_uri}──► relay   (Bearer: the device's Phoenix token)
+relay  ──POST the provider's token endpoint, with Phoenix's client_id and client_secret──► provider
+relay  ◄── tokens ──  provider;   device ◄── the same tokens ── relay   (nothing stored there)
+device ──POST /v1/oauth-broker/<provider>/refresh {refresh_token}──► relay ──► provider   (the same way)
+```
+
+- **Device**: a connector's `clients.json` entry says `"relay": true` and
+  holds no secret (`{"box": {"clientId": "...", "relay": true}}`). The kit's
+  `viaRelay` (`apps/shared/connector-kit/src/registered.ts`) and the
+  drives' `clientOf` pass `relay: "<provider>"` to the OAuth service's
+  `authorize` (`services/oauth/oauthservice.js`), which still shows the
+  page and keeps the verifier, hands the code to the account service's
+  `tokenRelay` (`services/account/accountservice.js`, the OAuth service
+  its only caller; it adds the device's Phoenix token), keeps the tokens in
+  its sealed store with no secret, and refreshes the same way. A key made
+  through the relay is not revoked at the provider on sign-out (the
+  provider asks for the secret there too): it is deleted here. Without the
+  relay in a build (the OAuth service's `redirectUri` says `relay`), or
+  without a Phoenix account signed in, such a provider is "not available"
+  or fails with the account service's reason. A secret left in
+  `clients.json` beside `"relay": true` is dropped as it is read, never
+  sent.
+- **When it fails** (the OAuth service's `viaRelay`): a code or refresh
+  token the provider refused there (`PROVIDER_REFUSED`) is
+  `401_UNAUTHORIZED`, which puts "sign in again" on the account; the relay
+  busy (429) or resting (503) is `503_SERVICE_UNAVAILABLE` with `retryAt`
+  from its `Retry-After` (a minute without one), kept as the account's
+  backoff by the kit (`oauth.token`) and the drives; the relay or the
+  provider away, the provider misbehaving, Phoenix's own sign-in ended
+  (`SIGNED_OUT`, `DEVICE_REQUIRED`): an error with its reason, the account
+  not flagged, the key and its refresh token kept for the next try. A call
+  waits 30 s at most (`RELAY_DEADLINE_MS` in the account service; the
+  server gives the provider 15). A key forgotten (the account removed)
+  while its refresh is in flight is not written back.
+- **Server** (Phoenix-Web-Services `OAuthTokenRelayController`,
+  `App\Domain\Account\OAuthTokenRelay`, its `docs/OAUTH-TOKEN-RELAY.md`):
+  only a token of the account scope bound to a registered device; only the
+  providers on its list, each with its token endpoint fixed in code (Box,
+  Todoist, LinkedIn): the device names a provider, never an address, so it
+  is no open proxy; `redirect_uri` only this device's loopback address
+  (`http://127.0.0.1[:1-65535]/oauth/callback`) and a real RFC 7636
+  verifier; no other field taken; a code sent to the provider once (a
+  replay or a parallel exchange refused there, without the secret);
+  redirects not followed, no more than 64 KiB of an answer read; the
+  provider's own error text not passed on, and its refusal of Phoenix's
+  own client (`invalid_client`) a 502, the operator's to fix, not the
+  device's sign-in; 10 calls a minute and 200 a day per account, 600 a
+  minute in all. It stores nothing but a used code's hash and logs only the
+  provider, the grant and the provider's HTTP status. The secrets are the server's configuration
+  (`services.relay.<provider>.client_id` and `client_secret`), never in a
+  repository.
+- **Slack** takes only an https redirect, so it needs the broker's own
+  callback (PLATFORM.md 6.5.4, steps 1 to 6), not built; it is not on the
+  relay's list. **Zoom** wants the secret by HTTP Basic (Q122) and is not
+  on it yet either.
+- **Tests**: `services/oauth/oauth.test.ts` "Phoenix's token relay" (a
+  stand-in provider that asks for the secret, the relay in the test),
+  `services/account/accountservice.test.ts` (the exchange and refresh
+  against `tools/platform-mock`), `apps/shared/connector-kit/src/pim.test.ts`
+  (`"relay": true`), `apps/connectors/drives/service/drives.test.ts` (Box
+  through the relay, and refused without it); Phoenix-Web-Services
+  `tests/Feature/OAuthTokenRelayTest.php`; and end to end,
+  `apps/connectors/drives/service/relay-e2e.test.ts`: the drives, the OAuth
+  and account services against a real Phoenix-Web-Services (`php -S`) and
+  the Box stand-in, with the provider failing every way, the relay
+  unreachable and at its limit, a refresh refused, and the account removed
+  or Phoenix signed out while a refresh is in flight (`PWS_DIR=... npx vitest run
+  connectors/drives/service/relay-e2e.test.ts`; skipped without it).
+
+**The registrations in an image and the simulator** (28 November 2026;
+OPEN-QUESTIONS Q76). Each connector reads `/etc/palm/<name>/clients.json`
+(`drives`, `microsoft`, `google`, `todoist`, `bluesky`, `linkedin`,
+`slack`, `zoom`, `x`). They come from one JSON file outside the
+repository, `{"<name>": {"<provider>": {"clientId": ...}}}`:
+`PHOENIX_CONNECTOR_CLIENTS = "/path/connector-clients.json"` in local.conf
+or site.conf (meta-phoenix `phoenix-apps`, whose `do_install` passes it to
+`tools/install-rootfs.py --connector-clients`; reinstalled when the file
+changes), and in the simulator `tools/connector-clients.py FILE --sim`,
+which writes `runtime/connector-settings/clients/<name>/clients.json`
+(served at `/etc/palm/<name>/`, git-ignored). `tools/connector-clients.py`
+checks the file: known connectors and providers, a client id each, and no
+secret (only Google's installed-app one, which Google says is not
+confidential); a provider that needs its secret says `"relay": true`.
+Unset, no file is installed and those connectors say "not available in
+this build". Tested by `tools/test-connector-clients.py` (the recipe's
+`do_install` run in sh, install-rootfs placing the files, the simulator
+serving them).
+
 ### 4.2 Keep
 
 Template format and `capabilityProviders`; the callbacks; db8 kinds
@@ -668,7 +765,9 @@ presets): contacts (CardDAV, `contacts.icloud.com`), calendars (CalDAV,
 `smtp.mail.me.com:587`). The user makes the password at account.apple.com
 (Sign-In and Security, App-Specific Passwords; two-factor on); it reaches
 only mail, contacts and calendars and can be revoked. The setup page says
-how, with a link to Apple's page. Not reachable: iCloud Drive and Photos
+how, with a link to Apple's page. *Contacts and calendars built (28
+November 2026, section 8, "iCloud"); iCloud Mail is not part of it yet (an Email IMAP account with Apple's hosts, entered by hand).*
+Not reachable: iCloud Drive and Photos
 (no public API; the tools that reach them use Apple's private web API with
 the real password, against Apple's terms), the new Reminders (since iOS
 13), Notes beyond the old IMAP ones.
@@ -897,9 +996,114 @@ library's Tasks switch shows (a compat overlay of `modify.js`, which hid
 TASKS "until there is a tasks app"); Messaging knows `type_bluesky` and
 `type_slack`.
 
-**Not done in this round** (the brief's "if time"): the iCloud presets,
-CalDAV tasks, Immich, Jellyfin and Navidrome (`MEDIA`), FreshRSS and
-Miniflux (`FEEDS`). None needs a registration.
+**Not done in this round** (the brief's "if time"): the Fastmail and
+Nextcloud presets (iCloud's is below), CalDAV tasks, Immich, Jellyfin and
+Navidrome (`MEDIA`), FreshRSS and Miniflux (`FEEDS`). None needs a
+registration.
+
+**iCloud** (28 November 2026; template `com.webosphoenix.icloud`, `status:
+"beta"`, featured, built in with CardDAV & CalDAV). Not a connector of its
+own: a preset of the CardDAV & CalDAV transport, as webOS had one transport
+under several templates (Email's `com.palm.imap` and `com.palm.othermail`
+on mojomail's IMAP). The preset (`apps/dav/service/lib/presets.js`) names
+the hosts and the template's capability providers; discovery, sync and
+conflicts are `apps/dav`'s.
+
+- **Sign-in** (`apps/dav/accounts/icloud.html`, `IcloudWizard.js`): the
+  Apple Account's email and an app-specific password, no server field. The
+  page says how to make the password (account.apple.com, Sign-In and
+  Security, App-Specific Passwords; two-factor authentication must be on;
+  Apple's support.apple.com/102654), links both pages, and says Reminders
+  are not included. iCloud answers the account's own password with 401
+  like a wrong one, so a 401 says to use an app-specific password (the
+  validator's `errorText` too); the code stays `401_UNAUTHORIZED`, so a
+  password revoked later puts the warning on the account in Accounts.
+- **Discovery** (`davclient.js`, `services`): each service on its own host,
+  RFC 6764's `/.well-known/carddav` on `https://contacts.icloud.com/` and
+  `/.well-known/caldav` on `https://caldav.icloud.com/`, then the host
+  itself; `current-user-principal` (`/<dsid>/principal/`); the principal's
+  home set on the account's partition
+  (`https://pNN-contacts.icloud.com:443/<dsid>/carddavhome/`,
+  `https://pNN-caldav.icloud.com:443/<dsid>/calendars/`), which every later
+  request follows. A server the page sends is ignored: the hosts are the
+  preset's. Apple does not document these servers; the hosts, the
+  app-specific password and the partitions are what Apple's help and the
+  clients that use them report (DAVx5's iCloud page, vdirsyncer).
+- **What syncs**: the address book and the calendars with events, both
+  ways. Not: contact groups (Apple keeps each as a vCard,
+  `X-ADDRESSBOOKSERVER-KIND:group`; now left alone on every DAV account
+  instead of showing as a contact), and **Reminders**: Apple stopped
+  serving them over CalDAV when Reminders was upgraded (iOS 13, macOS
+  10.15); only an account never upgraded still has VTODO lists, which, as on
+  any DAV account, Calendar does not show (CalDAV tasks for Tasks are not
+  built).
+- **Edges** (28 November 2026): only iCloud's hosts are reached
+  (`*.icloud.com` and the image's own; `presets.js` `checkUrl`, before
+  every request and redirect), so the password goes nowhere else; an
+  account of iCloud in mainland China (home sets or a redirect on
+  `*.icloud.com.cn`) is told `REGION_NOT_SUPPORTED` at once, with why, on
+  the sign-in page; a password revoked later flags the account
+  (`401_UNAUTHORIZED`) with a sync state text saying so. A partition move
+  (pNN to pMM, same paths) keeps every collection, object and id, and
+  uploads what changed meanwhile. 429 and 503 go through synckit's
+  `createHttp` (short `Retry-After` waited out, a long one ends the sync as
+  `503_SERVICE_UNAVAILABLE` with `retryAt`, nothing sent before then; a
+  503 while uploading stops the sync). An upload whose answer is lost makes
+  no second copy (the href is kept on the object before it is sent; the
+  server's resource at it is linked, a 412 on create is sent over).
+  Sync-collection pages (507) are followed to the end, and a listing cut
+  short never removes anything. A calendar shared read-only (its
+  privileges: `write-properties` alone is not write; or a 403 on a change,
+  `need-privileges` or naming no precondition, remembered) shows read-only, and a change made on the device anyway is
+  undone and named in the sync's `refused` and `errors`. Two accounts keep
+  apart (a new contact's photo is keyed by its account); removing one, or
+  turning a capability off, waits for a sync that is running. A 403 that
+  names a precondition about the item (`valid-calendar-data`,
+  `valid-address-data`, `max-resource-size`...; RFC 4791 5.3.2.1, RFC 6352
+  6.3.2.1) is that item's upload error only: kept, sent again next sync.
+  The password goes only over HTTPS once the account's server is HTTPS
+  (no home set, collection or redirect to `http:`; no redirect from
+  `https:` to `http:` for any server), a preset's only to its domains over
+  HTTPS (plain HTTP only to hosts the image itself names so), a server
+  the user entered keeps it off a redirect to another host (a 401 there
+  says which server to enter), and a password in an address is dropped
+  from it, so never logged (`credentials.test.ts`). A partition move
+  also moves uploads whose answer was lost, and their deletions.
+  A service whose host fails during discovery (5xx, retries used up, no
+  answer) is no answer about its collections: none is removed, the sync
+  fails for that service (its sync state ERROR, the other's synced), and
+  signing in fails; only a definite answer (a listing without them, 404,
+  403, 405, 501) removes collections.
+- **Hosts from the image**: `/etc/palm/dav/presets.json`
+  (`{"com.webosphoenix.icloud": {"carddav", "caldav"}}`, http(s) only; the
+  simulator's store `systemConfig:dav/presets.json`) points a preset
+  elsewhere: the tests' stand-in, or a mirror.
+- **Tests**: a stand-in that behaves like iCloud
+  (`apps/dav/service/test/icloud.cjs`: two front hosts with the well-known
+  redirect and the principal, partition hosts in front of Radicale,
+  only the app-specific password, a group card, a VTODO-only list; and on
+  a test's asking: several Apple Accounts, a partition move, 503 / 429 with
+  `Retry-After`, dropped connections, slow answers, sync-collection in
+  pages, expired sync-tokens, a calendar shared read-only, a mainland-China
+  account); `apps/dav/service/icloud.test.ts` (9 tests) and
+  `icloud-edges.test.ts` (23: the edges above, conflicts both ways, deleted
+  on iCloud while edited on the device, a recurring event with exceptions
+  across the end of DST, all-day events between Los Angeles and Tokyo, a
+  contact with a photo, several phones and emails and Unicode names,
+  groups, 1040 contacts in pages of 40, two accounts, removal during a
+  sync); `apps/dav/service/failures.test.ts` (200 cases against Radicale:
+  discovery, the collections, the listing, multiget, PUT and DELETE each
+  failing with a network error, 500, 412, 403 or a lost answer, for a
+  contact and an event new, edited, deleted, edited then deleted or
+  deleted on the server: a reply always, nothing lost or brought back,
+  the change kept, and the next sync converging); `tools/test-icloud-sync.cjs` in Chromium (Accounts, add iCloud,
+  the account password refused, a mainland-China account told it is not
+  supported, contacts and an event both ways, the account deleted;
+  `--tablet`).
+- **Not yet**: a run against a live Apple Account (needs an Apple Account
+  with two-factor authentication and an app-specific password; nothing to
+  register). Accounts of iCloud in mainland China are refused clearly,
+  not synced (their hosts, `*.icloud.com.cn`, untried).
 
 **Known limits.** An edit made on the device (a task ticked in Tasks, an
 event moved in Calendar) reaches the provider at the account's next sync
@@ -972,7 +1176,8 @@ Screenshots from phoenix-sim with the stand-ins:
 [a Bluesky conversation in Messaging](screenshots/connectors-bluesky-messaging.png).
 
 ```sh
-cd apps && npx vitest run connectors shared/connector-kit
+cd apps && npx vitest run connectors shared/connector-kit dav
 NODE_PATH="$(npm root -g)" node tools/test-connectors.cjs   # Todoist and Bluesky in Chromium
+NODE_PATH="$(npm root -g)" node tools/test-icloud-sync.cjs  # iCloud against its stand-in (needs Radicale)
 node apps/connectors/testing/fake-providers.cjs 8098       # the stand-ins, for the simulator
 ```
