@@ -157,7 +157,9 @@ function defaultName(fingers) {
 //   log        optional (message)
 function createBiometric(deps) {
     var statusWatchers = [];
-    var tokens = {};
+    // Without a prototype: a token named "constructor" or "__proto__" must
+    // find nothing (Codex on #162).
+    var tokens = Object.create(null);
     // ---- Requests that can be cancelled -------------------------------------
     // Every one (an approval, a read, an enrolment) registers a record under
     // its key before its first wait: "auth:" + the app, "verify:" + the
@@ -321,13 +323,16 @@ function createBiometric(deps) {
     // Enrolling needs a fresh passcode: a change or removal revokes every
     // token and ends an enrolment underway (Codex on #162).
     function revokeEnrolment(why) {
-        tokens = {};
+        tokens = Object.create(null);
         stopEnrolling(fail("NOT_AUTHORIZED", why));
     }
 
+    // Only a token authorize issued: an own entry holding its expiry time.
     function validToken(t) {
-        var exp = tokens[String(t || "")];
-        if (!exp) return false;
+        if (typeof t !== "string" || !t) return false;
+        if (!Object.prototype.hasOwnProperty.call(tokens, t)) return false;
+        var exp = tokens[t];
+        if (typeof exp !== "number" || !(exp > 0)) return false;
         if (deps.now() > exp) {
             delete tokens[t];
             return false;
