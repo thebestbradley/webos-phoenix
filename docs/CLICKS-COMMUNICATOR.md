@@ -480,6 +480,19 @@ In the simulator, tested; the device side is written and waits for units
   (found in the simulator: muted came back after the switch went off).
   `shell.fingerprintLockdown()` (lane 3) is not one of the jobs: Clicks
   lists three, and none is lockdown.
+- **With the screen off** the two keys still act, as Power does: asleep,
+  the shell's `UserActivity` drops every key but those it is told to let
+  through, and it now lets the keys' scan codes through
+  (`passScanCodes`, from `DeviceKeys.scanCodes`). The Prompt Key wakes
+  the screen (the Assistant opens only once unlocked, as above); the Clicks
+  Key's flashlight toggles and the screen stays dark; an app or action
+  wakes it. The switch is not a key event (phoenix-devices reports it on
+  the bus), so the screen being off never stopped it. Letting them through
+  the asleep filter, rather than installing DeviceKeys' filter ahead of it,
+  keeps the rule in the one place that decides what reaches the device
+  while asleep; filter order is only creation order (found in #163's
+  review: the simulator's menu called the shell directly, which hid it;
+  its entries now send the keys' real scan codes through the platform).
 - **The simulator:** Device > Clicks Keys: Press Prompt Key (Ctrl+F1), Hold
   Prompt Key (Ctrl+F3, checked while held: choose again to let go), Press
   Clicks Key (Ctrl+F9), Kill Switch On (Ctrl+F12, checked while on). The

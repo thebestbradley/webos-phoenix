@@ -744,6 +744,22 @@ Item {
                 simSettings.setValue("device/killSwitchApplied", status.killSwitchApplied);
         }
     }
+    // The Communicator's Prompt Key and Clicks Key, pressed (down) or let go
+    // as the device's keyboard sends them: a key event with the key's scan
+    // code through the platform's queue (KeyInjector.sendHardwareKey), so it
+    // meets every filter a real one does (UserActivity with the screen
+    // off, SystemKeys); calling the shell's functions directly hid that the
+    // keys went nowhere with the screen off. A profile whose code is not
+    // known (0) still presses them, directly.
+    function deviceKey(which, down) {
+        var scanCode = which === "prompt" ? shell.deviceKeys.promptScanCode : shell.deviceKeys.clicksScanCode;
+        if (scanCode > 0)
+            KeyInjector.sendHardwareKey(shell, down, Qt.Key_unknown, 0, "", false, scanCode);
+        else if (which === "prompt")
+            shell.promptKey(down);
+        else if (down)
+            shell.clicksKey();
+    }
     function savedValue(key) {
         return typeof simSettings !== "undefined" && simSettings ? String(simSettings.value(key) || "") : "";
     }
@@ -1162,16 +1178,16 @@ Item {
         { id: "promptPress", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Press Prompt Key"), keys: ["Ctrl+F1"],
           tip: qsTr("A tap: the Assistant opens listening, and stops when you stop speaking"),
           enabled: function () { return DeviceConfig.hasPromptKey; },
-          run: function () { shell.promptKey(true); shell.promptKey(false); } },
+          run: function () { root.deviceKey("prompt", true); root.deviceKey("prompt", false); } },
         { id: "promptHold", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Hold Prompt Key"), keys: ["Ctrl+F3"],
           tip: qsTr("Held down until chosen again: push to talk; let go, what was said is asked"),
           enabled: function () { return DeviceConfig.hasPromptKey; },
-          run: function () { shell.promptKey(!shell.deviceKeys.promptDown); },
+          run: function () { root.deviceKey("prompt", !shell.deviceKeys.promptDown); },
           checked: function () { return shell.deviceKeys.promptDown; } },
         { id: "clicksPress", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Press Clicks Key"), keys: ["Ctrl+F9"],
           tip: qsTr("The shortcut chosen in Settings > Screen & Lock > Keys and Switch (the flashlight unless changed)"),
           enabled: function () { return DeviceConfig.hasClicksKey; },
-          run: function () { shell.clicksKey(); } },
+          run: function () { root.deviceKey("clicks", true); root.deviceKey("clicks", false); } },
         { id: "killSwitch", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Kill Switch On"), keys: ["Ctrl+F12"],
           tip: qsTr("The switch's position: on does what Settings > Screen & Lock > Keys and Switch says (Do Not Disturb unless changed)"),
           enabled: function () { return DeviceConfig.hasKillSwitch; },

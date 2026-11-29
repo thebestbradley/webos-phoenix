@@ -292,6 +292,61 @@ Item {
                 shell.deviceKeys.promptScanCode = 0;
             });
         }
+        // ---- Asleep: the keys from the keyboard, with the screen off ----------------------
+        // The touch panel and keyboard are off while asleep (UserActivity
+        // stops their events); the device's own keys are not: they went
+        // nowhere, so the Prompt Key could not wake the screen and the
+        // Clicks Key's flashlight did nothing (#163's review).
+        function key(code, down) {
+            KeyInjector.sendHardwareKey(shell, down, Qt.Key_unknown, 0, "", false, code);
+        }
+        // The Prompt Key wakes the screen; locked, the Assistant does not
+        // open (as the launcher button's hold).
+        function test_promptKeyWakesTheScreen() {
+            withAssistant(function (ov) {
+                shell.deviceKeys.promptScanCode = 583 + 8;
+                shell.display.turnOff();
+                compare(shell.display.state, "off");
+                key(583 + 8, true);
+                compare(shell.deviceKeys.promptDown, true, "the key got through");
+                compare(shell.display.state, "on", "and woke the screen");
+                key(583 + 8, false);
+                compare(shell.deviceKeys.promptDown, false);
+                wait(50);
+                compare(ov.open, !shell.locked);
+                shell.unlock();
+                shell.deviceKeys.promptScanCode = 0;
+            });
+        }
+        // The Clicks Key's flashlight with the screen off: on, the screen
+        // left dark (as a torch key should); an app's wakes it.
+        function test_clicksKeyAsleep() {
+            var k = shell.deviceKeys;
+            k.hasClicksKey = true;
+            k.clicksScanCode = 148 + 8;
+            clicksSpy.clear();
+            try {
+                sys.deviceKeys = {};
+                shell.display.turnOff();
+                key(148 + 8, true);
+                key(148 + 8, false);
+                compare(clicksSpy.count, 1, "the key got through");
+                compare(clicksSpy.signalArguments[0][0].kind, "flashlight");
+                compare(shell.display.state, "off", "the flashlight leaves the screen dark");
+                sys.deviceKeys = { clicksKey: { kind: "app", appId: "org.webosphoenix.email" } };
+                key(148 + 8, true);
+                key(148 + 8, false);
+                compare(clicksSpy.count, 2);
+                compare(shell.display.state, "on", "an app's wakes it");
+                compare(windows.cards.count, shell.locked ? 0 : 1);
+            } finally {
+                shell.unlock();
+                k.hasClicksKey = false;
+                k.clicksScanCode = 0;
+                sys.deviceKeys = {};
+            }
+        }
+
         // No Prompt Key on this device: nothing.
         function test_noPromptKey() {
             shell.deviceKeys.hasPromptKey = false;

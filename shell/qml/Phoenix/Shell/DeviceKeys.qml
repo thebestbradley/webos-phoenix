@@ -48,6 +48,12 @@
 // The keys reach the shell as key events known by their scan code (the
 // evdev code + 8: SystemKeys.scanCodes), the switch through phoenix-devices
 // (com.palm.keys /switches "killswitch"; system.killSwitch "on"/"off").
+// With the screen off the keys still go through, as Power does
+// (UserActivity.passScanCodes: scanCodes): the Prompt Key wakes the
+// screen (and opens the Assistant only unlocked); the Clicks Key's
+// flashlight toggles with the screen left dark, an app or action wakes it
+// (and opens only unlocked). The switch is no key event: UserActivity
+// never sees it, so it acts asleep as awake.
 
 import QtQuick
 import Phoenix.Native
@@ -131,10 +137,13 @@ Item {
             clicksPressed(clicksShortcut);
     }
 
+    // The keys' scan codes this device has (UserActivity lets them through
+    // with the screen off).
+    readonly property var scanCodes: [hasPromptKey ? promptScanCode : 0, hasClicksKey ? clicksScanCode : 0]
+                                     .filter(function (c) { return c > 0; })
     // The keys from the keyboard, whatever has the focus.
     SystemKeys {
-        scanCodes: [keys.hasPromptKey ? keys.promptScanCode : 0, keys.hasClicksKey ? keys.clicksScanCode : 0]
-                   .filter(function (c) { return c > 0; })
+        scanCodes: keys.scanCodes
         onScanPressed: (code, autoRepeat) => {
             if (autoRepeat)
                 return;

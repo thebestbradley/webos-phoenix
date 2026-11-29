@@ -706,6 +706,13 @@ FocusScope {
         onWakeRequested: backlight.turnOn()
         passKeys: [Qt.Key_Home, Qt.Key_F3, Qt.Key_PowerOff, Qt.Key_VolumeUp, Qt.Key_VolumeDown, Qt.Key_F10, Qt.Key_F11]
                   .concat(lockKeys.enabled ? lockScreen.keyboardKeys : [])
+        // The Communicator's Prompt Key and Clicks Key (DeviceKeys), known
+        // only by their scan codes: they act with the screen off, as Power
+        // does (the Prompt Key wakes it, the Clicks Key's flashlight
+        // leaves it dark). Passed here, where the asleep policy lives,
+        // rather than by putting DeviceKeys' filter ahead of this one: the
+        // order of application event filters is only their creation order.
+        passScanCodes: deviceKeys.scanCodes
         onActivity: backlight.activity()
         tapRadius: Theme.tapRadius
         onTapped: (pos) => {
