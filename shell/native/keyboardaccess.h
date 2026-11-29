@@ -32,6 +32,24 @@
 // or hides the virtual keyboard (SystemUiController.cpp:620-623,
 // IMEController::setIMEActive).
 //
+// A keyboard built into the device, as the Pre's and the Clicks
+// Communicator's (DeviceConfig.hardwareKeyboard; docs/CLICKS-COMMUNICATOR.md):
+//   latchingModifiers  modifiers that behave as sticky keys do whatever
+//                the setting: Shift and Orange, pressed once, hold for the
+//                next key, twice lock (the Pre's keyboard; Clicks' guide:
+//                "press the 123 key, then the key"; double-tap locks)
+//   alternates   with Alt (Orange) held, latched or locked, the character a
+//                key types instead, by its own character ({"w": "1"}); Alt
+//                then goes, as the key typed its own Orange character
+//   symKey       the Pre's Sym key (Qt::Key_Control there, PreKeymap.h:42;
+//                0 none): pressed and let go with no other key between,
+//                symKeyTapped() (the shell shows the symbols, where the Pre
+//                opened WebKit's symbol picker)
+// And for the key surface (KeySurface.qml): keysDown, the keyboard's keys
+// held down now (not modifiers), heldModifiers, the modifiers held, latched
+// or locked now, and suppressTyping, which drops the keyboard's keys (not
+// modifiers) while a swipe across them is under way: a swipe never types.
+//
 // Only keys from the keyboard (spontaneous events) are changed; the
 // virtual keyboard's (KeyInjector) and the ones this sends go through.
 
@@ -39,6 +57,8 @@
 
 #include <QBasicTimer>
 #include <QEvent>
+#include <QHash>
+#include <QPair>
 #include <QObject>
 #include <QPointer>
 #include <QSet>
@@ -70,6 +90,12 @@ class KeyboardAccess : public QObject
     Q_PROPERTY(bool hardwareKeySeen READ hardwareKeySeen NOTIFY hardwareKeySeenChanged)
     Q_PROPERTY(QString layout READ layout WRITE setLayout NOTIFY settingsChanged)
     Q_PROPERTY(QVariantMap keyRemap READ keyRemap WRITE setKeyRemap NOTIFY settingsChanged)
+    Q_PROPERTY(int latchingModifiers READ latchingModifiers WRITE setLatchingModifiers NOTIFY settingsChanged)
+    Q_PROPERTY(QVariantMap alternates READ alternates WRITE setAlternates NOTIFY settingsChanged)
+    Q_PROPERTY(int symKey READ symKey WRITE setSymKey NOTIFY settingsChanged)
+    Q_PROPERTY(int heldModifiers READ heldModifiers NOTIFY modifiersChanged)
+    Q_PROPERTY(int keysDown READ keysDown NOTIFY keysDownChanged)
+    Q_PROPERTY(bool suppressTyping READ suppressTyping WRITE setSuppressTyping NOTIFY suppressTypingChanged)
 
 public:
     explicit KeyboardAccess(QObject *parent = nullptr);
@@ -99,6 +125,17 @@ public:
     QVariantMap keyRemap() const { return m_remap; }
     void setKeyRemap(const QVariantMap &m);
 
+    int latchingModifiers() const { return int(m_latching); }
+    void setLatchingModifiers(int mods);
+    QVariantMap alternates() const { return m_alternates; }
+    void setAlternates(const QVariantMap &m);
+    int symKey() const { return m_symKey; }
+    void setSymKey(int key);
+    int heldModifiers() const { return int(m_physicalMods | m_latched | m_locked); }
+    int keysDown() const { return int(m_down.size()); }
+    bool suppressTyping() const { return m_suppress; }
+    void setSuppressTyping(bool on);
+
     // A US keyboard's key (Qt key, its text, Shift) in `layout`: the key and
     // text it types there. False when the layout leaves it as it is.
     static bool translate(const QString &layout, int key, bool shift, int *outKey, QString *outText);
@@ -117,6 +154,10 @@ signals:
     // A key the accessibility rules held back or dropped (for tests and a
     // future click sound).
     void keyIgnored(int key);
+    // The Sym key on its own.
+    void symKeyTapped();
+    void keysDownChanged();
+    void suppressTypingChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -136,6 +177,8 @@ private:
     // keyRemap's target for a key ("" when not remapped).
     QString remapTarget(int key) const;
     Qt::KeyboardModifiers strippedModifiers() const;
+    // Whether this modifier key latches (sticky keys, or a latching one).
+    bool latches(int key) const;
 
     bool m_sticky = false;
     bool m_slow = false;
@@ -150,6 +193,20 @@ private:
     QVariantMap m_remap;
     Qt::KeyboardModifiers m_remapHeld;   // modifiers held by keys remapped to them
     QSet<int> m_remapDown;               // remapped keys down (their releases are ours)
+
+    // A built-in keyboard's (above).
+    Qt::KeyboardModifiers m_latching;
+    QVariantMap m_alternates;
+    int m_symKey = 0;
+    bool m_symAlone = false;        // the Sym key down, nothing else yet
+    // The key surface's.
+    Qt::KeyboardModifiers m_physicalMods;
+    QSet<int> m_down;
+    bool m_suppress = false;
+    QSet<int> m_suppressed;         // presses dropped: their releases too
+    // A key sent as something else (an Orange character): what its
+    // release is sent as.
+    QHash<int, QPair<int, QString>> m_sentAs;
 
     int m_sending = 0;  // > 0 while this sends an event of its own
 

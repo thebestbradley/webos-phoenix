@@ -2043,6 +2043,15 @@ Item {
         return _km.autoCap && KM.upper(c) !== KM.lower(c);
     }
 
+    // A Pre-style keyboard's Sym key (KeyboardAccess.symKey, Shell.symKey):
+    // the symbol page, where the Pre's Sym opened WebKit's symbol picker
+    // (cKey_SymbolPicker, PreKeymap.h:42). Called once the keyboard is up
+    // for the field (a new field's editor state ends the symbol lock).
+    function showSymbols() {
+        if (_km.symbolMode !== KM.SymbolMode.Lock && _km.setSymbolMode(KM.SymbolMode.Lock))
+            _layoutChanged();
+    }
+
     function _sendKeyDownUp(key, modifiers) {
         kb.keyTyped(key, modifiers);
         _swipeWords = false;

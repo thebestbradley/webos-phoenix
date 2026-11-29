@@ -91,6 +91,46 @@ void KeyboardAccess::setCustomRepeat(bool on)
     emit settingsChanged();
 }
 
+void KeyboardAccess::setLatchingModifiers(int mods)
+{
+    const Qt::KeyboardModifiers m = Qt::KeyboardModifiers(mods) & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    if (m == m_latching)
+        return;
+    m_latching = m;
+    clearModifiers();
+    emit settingsChanged();
+}
+
+void KeyboardAccess::setAlternates(const QVariantMap &m)
+{
+    if (m == m_alternates)
+        return;
+    m_alternates = m;
+    emit settingsChanged();
+}
+
+void KeyboardAccess::setSymKey(int key)
+{
+    if (key == m_symKey)
+        return;
+    m_symKey = key;
+    m_symAlone = false;
+    emit settingsChanged();
+}
+
+void KeyboardAccess::setSuppressTyping(bool on)
+{
+    if (on == m_suppress)
+        return;
+    m_suppress = on;
+    emit suppressTypingChanged();
+}
+
+bool KeyboardAccess::latches(int key) const
+{
+    return isModifierKey(key) && (m_sticky || (m_latching & modifierFor(key)));
+}
+
 void KeyboardAccess::clearModifiers()
 {
     if (!m_latched && !m_locked)
@@ -138,25 +178,38 @@ bool KeyboardAccess::deliverPress(QWindow *window, QKeyEvent *key)
     Qt::KeyboardModifiers mods = key->modifiers();
     bool sent = false;
 
-    if (m_sticky) {
-        if (isModifierKey(code)) {
-            m_modifierDown = code;
-            m_otherSinceModifier = false;
-        } else {
-            if (m_modifierDown)
-                m_otherSinceModifier = true;
-            const Qt::KeyboardModifiers extra = m_latched | m_locked;
-            if (extra) {
-                mods |= extra;
-                send(window, QEvent::KeyPress, code, mods, key->text(), false,
-                     key->nativeScanCode(), key->nativeVirtualKey(), key->nativeModifiers());
-                m_stickyPressed.insert(code);
-                m_stickyMods = mods;
-                sent = true;
-                if (m_latched) {
-                    m_latched = {};
-                    emit modifiersChanged();
-                }
+    if (latches(code)) {
+        m_modifierDown = code;
+        m_otherSinceModifier = false;
+    } else if (!isModifierKey(code)) {
+        if (m_modifierDown)
+            m_otherSinceModifier = true;
+        const Qt::KeyboardModifiers extra = m_latched | m_locked;
+        mods |= extra;
+        // Orange (Alt) with a key that has an Orange character: that.
+        int sendKey = code;
+        QString text = key->text();
+        bool alternate = false;
+        if ((mods & Qt::AltModifier) && !m_alternates.isEmpty() && text.size() == 1) {
+            const QString alt = m_alternates.value(text.toLower()).toString();
+            if (!alt.isEmpty()) {
+                text = alt;
+                const QChar upper = alt.at(0).toUpper();
+                sendKey = alt.size() == 1 && upper.unicode() < 0x100 ? upper.unicode() : alt.at(0).unicode();
+                mods &= ~Qt::AltModifier;
+                alternate = true;
+            }
+        }
+        if (extra || alternate) {
+            send(window, QEvent::KeyPress, sendKey, mods, text, false,
+                 key->nativeScanCode(), key->nativeVirtualKey(), key->nativeModifiers());
+            m_stickyPressed.insert(code);
+            m_sentAs.insert(code, qMakePair(sendKey, text));
+            m_stickyMods = mods;
+            sent = true;
+            if (m_latched) {
+                m_latched = {};
+                emit modifiersChanged();
             }
         }
     }
@@ -187,7 +240,7 @@ bool KeyboardAccess::deliverRelease(QWindow *window, QKeyEvent *key)
     if (code == m_repeatKey)
         stopRepeat();
 
-    if (m_sticky && isModifierKey(code)) {
+    if (latches(code)) {
         if (m_modifierDown == code && !m_otherSinceModifier) {
             // On its own: latch it; again: lock it; again: let it go.
             const Qt::KeyboardModifier mod = modifierFor(code);
@@ -205,7 +258,8 @@ bool KeyboardAccess::deliverRelease(QWindow *window, QKeyEvent *key)
         return false;
     }
     if (m_stickyPressed.remove(code)) {
-        send(window, QEvent::KeyRelease, code, m_stickyMods, key->text(), false,
+        const QPair<int, QString> as = m_sentAs.take(code);
+        send(window, QEvent::KeyRelease, as.first ? as.first : code, m_stickyMods, as.first ? as.second : key->text(), false,
              key->nativeScanCode(), key->nativeVirtualKey(), key->nativeModifiers());
         return true;
     }
@@ -360,6 +414,41 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
     if (type == QEvent::KeyPress && !key->isAutoRepeat() && !keyboardKey)
         emit hardwareKeyPressed(code);
 
+    // ---- What is held (the key surface's), a swipe's keys dropped, Sym.
+    const bool down = type == QEvent::KeyPress;
+    if (!key->isAutoRepeat()) {
+        if (isModifierKey(code)) {
+            const Qt::KeyboardModifiers before = m_physicalMods;
+            if (down) m_physicalMods |= modifierFor(code); else m_physicalMods &= ~modifierFor(code);
+            if (before != m_physicalMods)
+                emit modifiersChanged();
+        } else {
+            const int before = m_down.size();
+            if (down) m_down.insert(code); else m_down.remove(code);
+            if (before != m_down.size())
+                emit keysDownChanged();
+        }
+        if (m_symKey && code == m_symKey) {
+            // Let go with no other key since it went down: on its own.
+            if (!down && m_symAlone)
+                emit symKeyTapped();
+            m_symAlone = down;
+        } else if (down) {
+            m_symAlone = false;
+        }
+    }
+    if (down && m_suppress && !isModifierKey(code)) {
+        if (!key->isAutoRepeat())
+            m_suppressed.insert(code);
+        emit keyIgnored(code);
+        return true;
+    }
+    if (m_suppressed.contains(code)) {
+        if (!down)
+            m_suppressed.remove(code);
+        return true;
+    }
+
     // ---- Settings > Hardware Keyboard: the keyboard key, remapped keys, layout.
     const bool press = type == QEvent::KeyPress;
     if (key->nativeScanCode() == kKeyboardKeyScanCode) {
@@ -440,7 +529,7 @@ bool KeyboardAccess::filterKey(QWindow *window, QKeyEvent *key)
 {
     const QEvent::Type type = key->type();
     const int code = key->key();
-    if (!m_sticky && !m_slow && !m_bounce && !m_customRepeat)
+    if (!m_sticky && !m_latching && m_alternates.isEmpty() && !m_slow && !m_bounce && !m_customRepeat)
         return false;
 
     if (key->isAutoRepeat()) {

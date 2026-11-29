@@ -99,3 +99,53 @@ bool DeviceConfig::hasBacklight() const
     }
     return false;
 }
+
+namespace {
+QJsonObject keyboardObject(const QJsonObject &values)
+{
+    return values.value(QStringLiteral("hardwareKeyboard")).toObject();
+}
+QString modifierName(const QJsonObject &kb, const char *key, const QString &path)
+{
+    const QString v = kb.value(QLatin1String(key)).toString();
+    if (v.isEmpty() || v == QLatin1String("alt") || v == QLatin1String("control") || v == QLatin1String("meta")
+        || v == QLatin1String("shift"))
+        return v;
+    qWarning("phoenix: %s: hardwareKeyboard.%s \"%s\" is not alt, control, meta or shift; none",
+             qPrintable(path), key, qPrintable(v));
+    return QString();
+}
+}
+
+bool DeviceConfig::builtInKeyboard() const
+{
+    return keyboardObject(m_values).value(QStringLiteral("builtIn")).toBool(false);
+}
+
+QStringList DeviceConfig::keyboardLayouts() const
+{
+    QStringList list;
+    for (const QJsonValue &v : keyboardObject(m_values).value(QStringLiteral("layouts")).toArray())
+        list << v.toString();
+    return list;
+}
+
+QString DeviceConfig::orangeKey() const
+{
+    return modifierName(keyboardObject(m_values), "orangeKey", m_path);
+}
+
+QString DeviceConfig::symKey() const
+{
+    return modifierName(keyboardObject(m_values), "symKey", m_path);
+}
+
+QVariantMap DeviceConfig::keyboardAlternates() const
+{
+    return keyboardObject(m_values).value(QStringLiteral("alternates")).toObject().toVariantMap();
+}
+
+QVariantMap DeviceConfig::keySurface() const
+{
+    return m_values.value(QStringLiteral("keySurface")).toObject().toVariantMap();
+}

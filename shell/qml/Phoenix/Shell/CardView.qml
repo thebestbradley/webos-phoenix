@@ -37,6 +37,8 @@ Item {
     // The time a touch's flick is measured by (ms); tests set their own.
     property var clock: function () { return Date.now(); }
     readonly property bool maximized: maximizeProgress === 1
+    // Its trackpad handling (the key surface swipes through it: Shell.keySurface).
+    readonly property alias trackpadSwipe: wheel
     // The card in front asked for the whole screen (enableFullScreenMode).
     readonly property bool currentFullScreen: {
         revision;

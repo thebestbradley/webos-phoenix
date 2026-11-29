@@ -1768,6 +1768,16 @@ FocusScope {
                 return;
             }
         }
+        // A keyboard built into the device, as the Pre's: Shift or Orange
+        // pressed in card view or the launcher opens Just Type at once, and
+        // holds (or latches) for the key that follows, so Orange and a
+        // key's digit dials or searches a number (OverlayWindowManager.cpp:
+        // 981-985: Key_Shift and Key_Alt, the Pre's Orange, opened it too).
+        if (DeviceConfig.builtInKeyboard && !locked && !firstUse && !cards.maximized && !justType.open && !event.isAutoRepeat
+                && (event.key === Qt.Key_Shift || (DeviceConfig.orangeKey !== "" && event.key === _modifierKey(DeviceConfig.orangeKey)))) {
+            startJustType("");
+            return;
+        }
         if (!locked && !firstUse && !cards.maximized && !justType.open && event.text.length === 1
                    && event.text.trim() !== "" && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) {
             // Just Type: typing in card view starts a search (not a
@@ -1979,6 +1989,110 @@ FocusScope {
         layout: hw.layout || "auto"
         keyRemap: hw.remap || ({})
         onKeyboardKeyPressed: shell.keyboardKey()
+        // A keyboard built into the device, as the Pre's (device.json
+        // hardwareKeyboard): Shift and Orange latch for the next key and
+        // lock pressed twice; Orange types the keys' alternates; Sym alone
+        // shows the symbols (symbolKey).
+        latchingModifiers: DeviceConfig.builtInKeyboard && DeviceConfig.orangeKey !== ""
+            ? (Qt.ShiftModifier | shell._modifierMask(DeviceConfig.orangeKey)) : 0
+        alternates: DeviceConfig.keyboardAlternates
+        symKey: shell._modifierKey(DeviceConfig.symKey)
+        onSymKeyTapped: shell.symbolKey()
+        // A swipe across the keys never types (KeySurface).
+        suppressTyping: keySurface.suppressKeys
+    }
+    function _modifierMask(name) {
+        return ({ shift: Qt.ShiftModifier, control: Qt.ControlModifier, alt: Qt.AltModifier, meta: Qt.MetaModifier })[name] || 0;
+    }
+    function _modifierKey(name) {
+        return ({ shift: Qt.Key_Shift, control: Qt.Key_Control, alt: Qt.Key_Alt, meta: Qt.Key_Meta })[name] || 0;
+    }
+    // The Sym key on its own: in a text field, the virtual keyboard on its
+    // symbol page (the Pre's Sym opened WebKit's symbol picker over the
+    // field: cKey_SymbolPicker, PreKeymap.h:42); a key typed on the
+    // keyboard puts it away again, as any asked-for keyboard (V8 (1)).
+    function symbolKey() {
+        if (!imeClient || locked)
+            return;
+        if (!_imeOpened)
+            showVirtualKeyboard();
+        Qt.callLater(function () { ime.showSymbols(); });
+    }
+
+    // ---- The key surface (docs/CLICKS-COMMUNICATOR.md, 1) --------------------------
+    // A touch-sensitive keyboard's swipes (KeySurface): in card view they
+    // move between the cards through card view's own trackpad handling, in
+    // a text field sideways they move the cursor, else they scroll what
+    // has the focus: the maximized app's page or Just Type's (its window's
+    // item: source.scrollTarget, else inputTarget), or the shell's own
+    // surface under the middle of the screen (the launcher), as a
+    // trackpad's swipe would, so each surface scrolls as it does for one.
+    readonly property alias keySurface: keySurface
+    KeySurface {
+        id: keySurface
+        mode: shell.locked || shell.firstUse || shell.emergencyShown ? "none"
+            : (!cards.maximized && cards.maximizeProgress === 0 && !launcher.open && !justType.open) ? "cards"
+            : shell.imeClient ? "text" : "scroll"
+        shift: (shell.keyboardAccess.heldModifiers & Qt.ShiftModifier) !== 0
+        keyHeld: shell.keyboardAccess.keysDown > 0
+        screenPixelsPerMm: shell.effectiveDensity * 180 / 25.4
+        notchMm: DeviceConfig.keySurface.notchMm > 0 ? DeviceConfig.keySurface.notchMm : 2
+        onScrolled: (dx, dy, phase) => shell._keySurfaceScroll(dx, dy, phase)
+        onCursorStepped: (direction, select) => {
+            var t = shell._imeTarget();
+            if (t)
+                KeyInjector.sendImeKey(t, direction < 0 ? Qt.Key_Left : Qt.Key_Right, select ? Qt.ShiftModifier : Qt.NoModifier);
+        }
+        onCardSwiped: (dx, time) => {
+            var w = cards.trackpadSwipe;
+            // Phased, so a pause between two moves does not end it: the
+            // finger lifting does (cardSwipeEnded).
+            w.phased = true;
+            w.swipe(cards.width / 2, cards.height / 2, dx, 0, time);
+        }
+        onCardSwipeEnded: cards.trackpadSwipe.finish()
+    }
+    Connections {
+        target: shell.keyboardAccess
+        function onHardwareKeyPressed(key) { keySurface.keyPressed(); }
+    }
+    // The device's surface itself (device.json keySurface; none in the
+    // simulator, whose keyboard drawing feeds keySurface directly).
+    KeySurfaceInput {
+        id: keySurfaceInput
+        config: DeviceConfig.keySurface
+        Component.onCompleted: open()
+        onTouchBegan: (x, y, time) => keySurface.touchBegin(x, y)
+        onTouchMoved: (x, y, time) => keySurface.touchMove(x, y)
+        onTouchEnded: (time) => keySurface.touchEnd()
+        onWheelTurned: (dx, dy, time) => keySurface.wheel(dx, dy)
+    }
+    property point _keySurfaceRest: Qt.point(0, 0)
+    function _keySurfaceTarget() {
+        var uid = _focusedWindowUid;
+        if (uid !== "" && source) {
+            var f = typeof source.scrollTarget === "function" ? source.scrollTarget
+                : typeof source.inputTarget === "function" ? source.inputTarget : null;
+            var it = f ? f.call(source, uid) : null;
+            if (it)
+                return it;
+        }
+        return shell;
+    }
+    function _keySurfaceScroll(dx, dy, phase) {
+        var t = _keySurfaceTarget();
+        // Whole pixels (a wheel event's), the rest carried to the next.
+        var x = _keySurfaceRest.x + dx, y = _keySurfaceRest.y + dy;
+        var px = Math.round(x), py = Math.round(y);
+        _keySurfaceRest = phase === Qt.ScrollEnd ? Qt.point(0, 0) : Qt.point(x - px, y - py);
+        if (phase === Qt.ScrollUpdate || phase === Qt.ScrollMomentum) {
+            if (px === 0 && py === 0)
+                return;
+        }
+        // The angle delta too: a web view on Linux scrolls by it alone and
+        // left a pixel-only event unscrolled (checked in phoenix-sim with
+        // Memos, 29 November 2026); TrackpadSwipe goes by the pixel delta.
+        KeyInjector.sendWheel(t, t.width / 2, t.height / 2, Qt.point(px, py), Qt.point(px, py), phase, false);
     }
     // The TouchPad keyboard's keyboard key: the virtual keyboard up or down
     // (SystemUiController.cpp:620-623, IMEController::setIMEActive). With a
@@ -2304,7 +2418,9 @@ FocusScope {
     // up only when asked for (the keyboard button above the gesture bar,
     // the keyboard's own keyboard key); typing on the hardware keyboard
     // puts it away again (GAPS V8 (1)).
-    readonly property bool hardwareKeyboard: !!(system && system.hardwareKeyboard)
+    // A keyboard built into the device (the Clicks Communicator's: device.json
+    // hardwareKeyboard.builtIn) is always attached.
+    readonly property bool hardwareKeyboard: !!(system && system.hardwareKeyboard) || DeviceConfig.builtInKeyboard
     property bool _keyboardAskedFor: false
     function showVirtualKeyboard() {
         if (!imeClient)

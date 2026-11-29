@@ -277,6 +277,18 @@ Item {
 
     // ---- Window source interface ------------------------------------------------------
 
+    // The app's surface, for the key surface's scrolling (Shell.keySurface):
+    // a wheel event on it goes to its Wayland client as a pointer axis
+    // event (QWaylandQuickItem::wheelEvent). Not run on a device yet.
+    function scrollTarget(uid) {
+        for (var i = 0; i < _surfaces.length; ++i)
+            if (_surfaces[i].uid === uid)
+                return _surfaces[i].item;
+        if (uid === "justtype" && _justTypeHost && _justTypeHost.surface)
+            return _justTypeHost.surface;
+        return null;
+    }
+
     function windowFor(uid) {
         return _hosts[uid] || _shellAlerts[uid] || null;
     }

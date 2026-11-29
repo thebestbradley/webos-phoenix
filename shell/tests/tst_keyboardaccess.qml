@@ -36,6 +36,10 @@ Item {
             access.slowKeys = false;
             access.bounceKeys = false;
             access.customRepeat = false;
+            access.latchingModifiers = 0;
+            access.alternates = ({});
+            access.symKey = 0;
+            access.suppressTyping = false;
             wait(access.bounceKeysDelay + 50);
         }
 
@@ -190,6 +194,78 @@ Item {
             keyClick(Qt.Key_Alt);
             access.keyRemap = ({});
             spy.destroy();
+        }
+
+        // A keyboard built into the device, as the Pre's and the Clicks
+        // Communicator's: Shift and Orange (Alt) latch for the next key and
+        // lock pressed twice, sticky keys or not; Orange types the keys'
+        // alternates.
+        function test_builtInLatching() {
+            access.latchingModifiers = Qt.ShiftModifier | Qt.AltModifier;
+            access.alternates = { w: "1", e: "2" };
+            keyClick(Qt.Key_Shift);
+            compare(access.latchedModifiers, Qt.ShiftModifier);
+            keyClick(Qt.Key_A);
+            keyClick(Qt.Key_B);
+            compare(field.text, "Ab");
+            keyClick(Qt.Key_Alt);
+            keyClick(Qt.Key_W);
+            keyClick(Qt.Key_W);
+            compare(field.text, "Ab1w", "Orange latched for one key");
+            keyClick(Qt.Key_Alt);
+            keyClick(Qt.Key_Alt);
+            compare(access.lockedModifiers, Qt.AltModifier);
+            keyClick(Qt.Key_W);
+            keyClick(Qt.Key_E);
+            compare(field.text, "Ab1w12", "Orange locked");
+            keyClick(Qt.Key_Alt);
+            compare(access.lockedModifiers, 0);
+            // Held with the key, Orange types its character too.
+            keyPress(Qt.Key_Alt);
+            keyClick(Qt.Key_E, Qt.AltModifier);
+            keyRelease(Qt.Key_Alt);
+            compare(field.text, "Ab1w122");
+            // Control does not latch (only the ones named).
+            keyClick(Qt.Key_Control);
+            compare(access.latchedModifiers, 0);
+        }
+
+        // The Sym key on its own (the Pre's: Control, PreKeymap.h:42).
+        function test_symKey() {
+            access.symKey = Qt.Key_Control;
+            var spy = signalSpy.createObject(root, { target: access, signalName: "symKeyTapped" });
+            keyClick(Qt.Key_Control);
+            compare(spy.count, 1);
+            keyPress(Qt.Key_Control);
+            keyClick(Qt.Key_A, Qt.ControlModifier);
+            keyRelease(Qt.Key_Control);
+            compare(spy.count, 1, "with another key it is a modifier");
+            spy.destroy();
+        }
+
+        // For the key surface: the keys held, Shift held, and a swipe's
+        // keys dropped.
+        function test_keySurfaceState() {
+            keyPress(Qt.Key_Shift);
+            verify(access.heldModifiers & Qt.ShiftModifier);
+            keyRelease(Qt.Key_Shift);
+            compare(access.heldModifiers & Qt.ShiftModifier, 0);
+            keyPress(Qt.Key_A);
+            compare(access.keysDown, 1);
+            keyRelease(Qt.Key_A);
+            compare(access.keysDown, 0);
+            field.text = "";
+            access.suppressTyping = true;
+            keyClick(Qt.Key_X);
+            access.suppressTyping = false;
+            keyClick(Qt.Key_Y);
+            compare(field.text, "y");
+            // A key pressed while suppressed: its release is dropped too.
+            access.suppressTyping = true;
+            keyPress(Qt.Key_Z);
+            access.suppressTyping = false;
+            keyRelease(Qt.Key_Z);
+            compare(field.text, "y");
         }
     }
 

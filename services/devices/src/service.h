@@ -72,6 +72,7 @@ public:
     struct Hardware
     {
         Backlight *backlight = nullptr;
+        KeyboardLight *keyboardLight = nullptr;
         Vibrator *vibrator = nullptr;
         LightSensor *lightSensor = nullptr;
         Accelerometer *accelerometer = nullptr;
@@ -190,6 +191,9 @@ private:
     static gboolean hotplugReady(gint fd, GIOCondition cond, gpointer self);
     static gboolean rescanIdle(gpointer self);
     void alsFollowDisplay();
+    // The keyboard's backlight from the display, the battery and the light
+    // (keypadBrightness).
+    void keyboardLightFollow();
     void startHeadsetTimer();
     static gboolean headsetTimerFired(gpointer self);
     static gboolean lightTimerFired(gpointer self);

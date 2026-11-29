@@ -219,6 +219,35 @@ static void testHardware()
     Vibrator t(root2);
     CHECK(t.kind() == Vibrator::TimedOutput && t.run(40) && get(timed + "/enable") == "40", "vibrator: Android's timed_output");
 
+    // The keyboard's backlight: the LED named *kbd_backlight, else none.
+    CHECK(!KeyboardLight(root).available(), "keyboard light: none without a kbd_backlight LED");
+    const std::string kl = root + "/sys/class/leds/i2c-kbd::kbd_backlight";
+    mkdirs(kl);
+    put(kl + "/max_brightness", "15");
+    put(kl + "/brightness", "0");
+    KeyboardLight k(root);
+    CHECK(k.available() && k.maxBrightness() == 15, "keyboard light: found by its function's name");
+    k.setPercent(100);
+    CHECK(get(kl + "/brightness") == "15", "keyboard light: full");
+    k.setPercent(0);
+    CHECK(get(kl + "/brightness") == "0", "keyboard light: off");
+    CHECK(KeyboardLight(root, "i2c-kbd::kbd_backlight").available() && !KeyboardLight(root, "vibrator").available(),
+          "keyboard light: the one device.json names");
+
+    // DisplayManager::getKeypadBrightness (DisplayManager.cpp:2098-2137).
+    DisplayReport d;
+    d.state = "on";
+    CHECK(keypadBrightness(d, 80, 50, false, 3) == 80, "keypad: the display's maximum brightness");
+    CHECK(keypadBrightness(d, 80, 25, false, 3) == 75 && keypadBrightness(d, 80, 15, false, 3) == 70
+          && keypadBrightness(d, 80, 5, false, 3) == 60, "keypad: less on a low battery");
+    CHECK(keypadBrightness(d, 80, 5, true, 3) == 80, "keypad: not while charging");
+    CHECK(keypadBrightness(d, 80, 50, false, 4) == 0, "keypad: off outdoors");
+    d.state = "dimmed";
+    CHECK(keypadBrightness(d, 80, 50, false, 3) == 0, "keypad: off dimmed");
+    d.state = "on";
+    d.dockMode = true;
+    CHECK(keypadBrightness(d, 80, 50, false, 3) == 0, "keypad: off in dock mode");
+
     const std::string iio = root + "/sys/bus/iio/devices/iio:device0";
     mkdirs(iio);
     put(iio + "/in_illuminance_raw", "200\n");
@@ -305,11 +334,17 @@ static void testService()
     mkdirs(led);
     for (const char *f : { "trigger", "activate", "duration", "state" })
         put(led + "/" + f, "0");
+    const std::string kbd = root + "/sys/class/leds/platform::kbd_backlight";
+    mkdirs(kbd);
+    put(kbd + "/max_brightness", "255");
+    put(kbd + "/brightness", "0");
     Backlight backlight(root);
     Vibrator vibrator(root);
+    KeyboardLight keyboardLight(root);
     DeviceService::Hardware hw;
     hw.backlight = &backlight;
     hw.vibrator = &vibrator;
+    hw.keyboardLight = &keyboardLight;
     DeviceConfig config;
     config.ringerType = EV_SW;
     config.ringerCode = SW_MUTE_DEVICE;
@@ -336,6 +371,17 @@ static void testService()
     r = ls2stub::call(h.display, "/phoenix/report", "{\"state\":\"off\"}", "", SHELL);
     ls2stub::release(r);
     CHECK(get(bl + "/brightness") == "0", "display: off is 0");
+    CHECK(get(kbd + "/brightness") == "0", "keyboard light: off with the display");
+    // On: the display's maximum brightness (70%: 179 of 255); dimmed, off
+    // (DisplayManager::getKeypadBrightness, displayDim).
+    r = ls2stub::call(h.display, "/phoenix/report", "{\"state\":\"on\"}", "", SHELL);
+    ls2stub::release(r);
+    CHECK(get(kbd + "/brightness") == "179", "keyboard light: on with the display, at its maximum brightness");
+    r = ls2stub::call(h.display, "/phoenix/report", "{\"state\":\"dim\"}", "", SHELL);
+    ls2stub::release(r);
+    CHECK(get(kbd + "/brightness") == "0", "keyboard light: off while the display is dimmed");
+    r = ls2stub::call(h.display, "/phoenix/report", "{\"state\":\"off\"}", "", SHELL);
+    ls2stub::release(r);
 
     // setState goes to the shell.
     r = ls2stub::call(h.display, "/control/setState", "{\"state\":\"on\"}", "com.palm.app.clock");

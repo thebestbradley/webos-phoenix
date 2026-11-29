@@ -10,6 +10,7 @@
 #include <QKeyEvent>
 #include <QQuickWindow>
 #include <QWheelEvent>
+#include <qpa/qwindowsysteminterface.h>
 
 bool KeyInjector::sendKey(QQuickItem *item, int key, quint32 nativeScanCode)
 {
@@ -102,4 +103,12 @@ bool KeyInjector::sendWheel(QQuickItem *item, qreal x, qreal y, const QPoint &pi
                       Qt::ScrollPhase(phase), inverted);
     QCoreApplication::sendEvent(window, &event);
     return event.isAccepted();
+}
+
+void KeyInjector::sendHardwareKey(QQuickItem *item, bool press, int key, int modifiers, const QString &text)
+{
+    if (!item || !item->window())
+        return;
+    QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
+        item->window(), press ? QEvent::KeyPress : QEvent::KeyRelease, key, Qt::KeyboardModifiers(modifiers), text);
 }

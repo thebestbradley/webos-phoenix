@@ -2,6 +2,19 @@
     "about": "The first targets as the simulator (phoenix-sim --device ID) and the ARM64 VM (phoenix-vm-arm64, phoenix.device=ID; scripts/vm.sh ID) show them. What the shell needs on the device itself (form factor, density, buttons, the corners and the camera's cutout) is in each config's device.json (files/CONFIG/device.json), not here. panel: pixels, upright as the device is used (the tablets on their side). Sources for every number: docs/HARDWARE.md, \"Device profiles\".",
     "profiles": [
         {
+            "id": "clicks-communicator",
+            "name": "Clicks Communicator",
+            "config": "clicks-communicator",
+            "panel": { "width": 1080, "height": 1200 },
+            "orientation": "portrait",
+            "diagonal": 4.03,
+            "cpus": 8,
+            "memoryMiB": 12288,
+            "buttons": ["power", "volumeUp", "volumeDown"],
+            "keyboard": { "width": 66, "height": 30 },
+            "notes": "No corner radius or camera cutout is published: square corners and no cutout assumed (unverified). keyboard: the hardware keyboard under the screen, in mm, an estimate from Clicks' photographs, for the simulator's drawing only. The key surface's evdev name and the Orange and Sym keys are not known until units ship (docs/CLICKS-COMMUNICATOR.md, 1)."
+        },
+        {
             "id": "fairphone-fp6",
             "name": "Fairphone (Gen. 6)",
             "config": "fairphone-fp6",

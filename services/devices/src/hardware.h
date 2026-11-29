@@ -50,6 +50,7 @@ struct DeviceConfig
     std::string backlight;          // a name under /sys/class/backlight
     std::string lightSensor;        // an IIO device's directory name ("iio:device0")
     std::string accelerometer;      // the same, for the orientation sensor
+    std::string keyboardBacklight;  // an LED under /sys/class/leds ("" any *::kbd_backlight)
     // The ringer switch: an EV_SW or EV_KEY code, and its value when the
     // ringer is silent. -1: the device has none (the ringer is always on).
     // The one thing here that cannot be found by looking: Linux has no
@@ -81,6 +82,26 @@ private:
     std::string m_dir;
     int m_max = 0;
     int m_lastPower = -1;
+};
+
+// A keyboard's backlight: the LED class's (Documentation/leds/
+// leds-class.rst), the one named, else the first whose name ends in
+// "kbd_backlight" (its function, LED_FUNCTION_KBD_BACKLIGHT, in the
+// "devicename:color:function" names: "platform::kbd_backlight").
+class KeyboardLight
+{
+public:
+    explicit KeyboardLight(const std::string &root, const std::string &name = std::string());
+    bool available() const { return !m_dir.empty(); }
+    const std::string &dir() const { return m_dir; }
+    int maxBrightness() const { return m_max; }
+    // 0-100 of its max_brightness; written only when it changes.
+    bool setPercent(int percent);
+
+private:
+    std::string m_dir;
+    int m_max = 0;
+    int m_last = -1;
 };
 
 class Vibrator
@@ -262,6 +283,7 @@ public:
     DeviceProbe(const std::string &root, const DeviceConfig &config);
 
     std::unique_ptr<Backlight> backlight;
+    std::unique_ptr<KeyboardLight> keyboardLight;
     std::unique_ptr<Vibrator> vibrator;
     std::unique_ptr<LightSensor> lightSensor;
     std::unique_ptr<Accelerometer> accelerometer;

@@ -162,5 +162,15 @@ std::string orientationJson(const std::string &orientation, bool subscribed);
 // least 1 while on (MINIMUM_ON_BRIGHTNESS, DisplayManager.cpp:98).
 int backlightRaw(int percent, int maxRaw);
 
+// The keyboard's backlight, 0-100, as luna-sysmgr lit the Pre's keypad
+// (DisplayManager::getKeypadBrightness, DisplayManager.cpp:2098-2137): off
+// while the display is off, dimmed or in dock mode; else the display's
+// maximum brightness, less 5 below 30% battery, 5 more below 20% and 10
+// more below 10% when no charger is in; off outdoors (light region 4,
+// ALS_REGION_OUTDOOR), where it cannot be seen. The display dimming turns
+// it off too (displayDim: backlightOn(b, 0), :3539-3550).
+int keypadBrightness(const DisplayReport &display, int maximumBrightness, int batteryPercent, bool charging,
+                     int lightRegion);
+
 } // namespace devices
 } // namespace phoenix

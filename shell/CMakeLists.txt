@@ -94,6 +94,7 @@ if(PHOENIX_BUILD_SIM)
     set(_phoenix_device_files "${CMAKE_CURRENT_SOURCE_DIR}/../meta-phoenix/recipes-phoenix/phoenix-device-config/files")
     qt_add_resources(phoenix-sim "sim-devices" PREFIX "/devices" BASE "${_phoenix_device_files}" FILES
         "${_phoenix_device_files}/device-profiles.json"
+        "${_phoenix_device_files}/clicks-communicator/device.json"
         "${_phoenix_device_files}/fairphone-fp6/device.json"
         "${_phoenix_device_files}/ayn-odin2portal/device.json"
         "${_phoenix_device_files}/pinephonepro/device.json"
