@@ -104,6 +104,29 @@ describe("activity manager (simulated com.palm.activitymanager)", () => {
             expect(due("rel")).toBe(t + HOUR);
         });
 
+        it("runs every start before its end: the end is checked against the run just done", async () => {
+            // Hourly from 12:00 until 14:00: completed at 12:00 it runs at
+            // 13:00; completed at 13:00 it ends (14:00 is not an interval
+            // before its end). The original checks m_end against the start
+            // that ran, m_nextStart, before queue() works out the next one
+            // (IntervalSchedule.cpp:140-147, Activity.cpp:1229-1238,
+            // Schedule.cpp:85-98).
+            const t = Math.floor(Date.now() / 1000) * 1000;
+            const now = vi.spyOn(Date, "now").mockReturnValue(t);
+            await call("luna://com.palm.activitymanager/create", {
+                start: true, replace: true,
+                activity: { name: "ends", schedule: { interval: "1h", precise: true, relative: true,
+                                                      start: activityDateString(t), end: activityDateString(t + 2 * HOUR) },
+                            callback: { method: "luna://com.palm.db/find", params: {} } },
+            });
+            expect(due("ends")).toBe(t);
+            await call("luna://com.palm.activitymanager/complete", { activityName: "ends" });
+            expect(due("ends")).toBe(t + HOUR);
+            now.mockReturnValue(t + HOUR);
+            await call("luna://com.palm.activitymanager/complete", { activityName: "ends" });
+            expect(due("ends")).toBeUndefined();
+        });
+
         it("a precise interval from a start, at its start, is due then", async () => {
             const start = Math.floor(Date.now() / 1000) * 1000 + HOUR;
             vi.spyOn(Date, "now").mockReturnValue(start);

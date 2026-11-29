@@ -21,7 +21,8 @@
 //      interval waits for its next point within the hour; an interval the
 //      activity manager does not allow (45m without precise, a start
 //      without precise) is refused; a relative interval completed in the
-//      millisecond it finished is next due an interval later.
+//      millisecond it finished is next due an interval later; one with an
+//      end runs at each point before it.
 //
 // The pages are driven over Qt WebEngine's DevTools protocol
 // (QTWEBENGINE_REMOTE_DEBUGGING), the screen captured from the X display,
@@ -265,6 +266,25 @@ async function main() {
         check(held.reply.returnValue && relative && relative.due === held.t + 3600 * 1000,
               "a relative 1h interval completed in the millisecond it finished is due an hour later (" + (relative && relative.due - held.t) + " ms after)");
         await luna(sys, "luna://com.palm.activitymanager/cancel", { activityName: "simRelative" });
+        // Hourly from a start until two hours on: completed at its start it
+        // runs again an hour later, its last start before its end
+        // (IntervalSchedule.cpp:140-147 checks the start that ran).
+        // (Its start a minute on, so that it is due at its start; completed
+        // there, with Date.now() held at that start.)
+        const t1 = Math.floor(Date.now() / 1000) * 1000 + 60000;
+        const ds = (t) => new Date(t).toISOString().replace("T", " ").replace(/\.\d+Z$/, "Z");
+        await luna(sys, "luna://com.palm.activitymanager/create", { start: true, replace: true, activity: {
+            name: "simEnds", description: "test", type: {},
+            schedule: { interval: "1h", precise: true, relative: true, start: ds(t1), end: ds(t1 + 2 * 3600 * 1000) },
+            callback: { method: "luna://com.palm.db/find", params: {} } } });
+        const ends = await sys.evaluate(`(function () { var real = Date.now; Date.now = function () { return ${t1}; };
+            return new Promise(function (resolve) { var b = new PalmServiceBridge();
+                b.onservicecallback = function (r) { Date.now = real; resolve(r); };
+                b.call("luna://com.palm.activitymanager/complete", JSON.stringify({ activityName: "simEnds" })); }); })()`).then((x) => JSON.parse(x));
+        const endsNext = await stored("simEnds");
+        check(ends.returnValue && endsNext && endsNext.due === t1 + 3600 * 1000,
+              "an hourly interval ending in two hours, completed at its start, runs again in an hour (" + JSON.stringify(endsNext) + ")");
+        await luna(sys, "luna://com.palm.activitymanager/cancel", { activityName: "simEnds" });
         const odd = await luna(sys, "luna://com.palm.activitymanager/create", { start: true, activity: { name: "simOdd", type: {}, schedule: { interval: "45m" },
             callback: { method: "luna://com.palm.db/find", params: {} } } });
         const startNotPrecise = await luna(sys, "luna://com.palm.activitymanager/create", { start: true, activity: { name: "simOdd2", type: {},

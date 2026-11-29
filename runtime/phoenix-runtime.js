@@ -13119,6 +13119,11 @@
             return next - off;
         }
         // Whether a completed interval activity goes on (its end not reached).
+        // `due` is the start that just ran: the original compares m_end with
+        // m_nextStart when the activity finishes (IntervalSchedule.cpp:140-147,
+        // from Activity.cpp:1229-1238), and works out the next start only
+        // after, when it is queued again (Schedule.cpp:85-98). So it goes on
+        // while the next point, an interval after that start, is before its end.
         function shouldReschedule(sc, due) {
             if (!sc || sc.interval === undefined || scheduleError(sc) || due === null) return false;
             if (!sc.end) return true;
@@ -13188,7 +13193,8 @@
                 var bad = scheduleError(p.schedule);
                 if (bad) { reply(fail(22, bad)); return; }
             }
-            if (p.restart || (a.callback && shouldReschedule(p.schedule || a.schedule, scheduleDue(st, a)))) {
+            var ran = typeof a.due === "number" ? a.due : scheduleDue(st, a);
+            if (p.restart || (a.callback && shouldReschedule(p.schedule || a.schedule, ran))) {
                 if (p.schedule) a.schedule = p.schedule;
                 if (p.callback) a.callback = p.callback;
                 if (p.trigger) a.trigger = p.trigger;
