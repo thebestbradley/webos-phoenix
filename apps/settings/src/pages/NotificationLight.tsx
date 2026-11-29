@@ -6,7 +6,9 @@
 // webOS's LED throbber did (LunaSysMgr's CoreNaviManager.cpp:520-588).
 //   Light                LEDThrobberEnabled: the light at all
 //   Blink notifications  BlinkNotifications: notifications light it (the
-//                        original's preference, Preferences.cpp:577-582)
+//                        original's preference, Preferences.cpp:577-582);
+//                        blinkNotifications, Settings' key before, written
+//                        too, so a device's saved old key never disagrees
 //   What lights it       notificationLight.patterns: missed calls, messages,
 //                        reminders and alarms, other apps, a low battery,
 //                        charging (off until turned on, as Clicks describes it)
@@ -91,7 +93,7 @@ export function NotificationLightPage({ onDone }: { onDone: () => void }) {
                 </Row>
                 <Row title="Blink notifications" subtitle="Until you unlock" disabled={!on} testId="light-blink">
                     <ToggleButton value={blink} label="Blink notifications" disabled={!on} testId="light-blink-toggle"
-                                  onChange={(v) => void system.setPreferences({ BlinkNotifications: v })} />
+                                  onChange={(v) => void system.setPreferences({ BlinkNotifications: v, blinkNotifications: v })} />
                 </Row>
             </Group>
 

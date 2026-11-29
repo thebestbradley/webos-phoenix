@@ -2371,6 +2371,11 @@
         var out = {};
         for (var k in defaultPrefs) out[k] = defaultPrefs[k];
         for (k in p) out[k] = p[k];
+        // Screen & Lock wrote blinkNotifications before the light took the
+        // original's key (BlinkNotifications): a profile that saved only the
+        // old one keeps its choice over the new key's default.
+        if (typeof p.BlinkNotifications !== "boolean" && typeof p.blinkNotifications === "boolean")
+            out.BlinkNotifications = p.blinkNotifications;
         return out;
     }
 
@@ -7018,11 +7023,11 @@
                 notificationRepeat: notificationRepeat(p.notificationRepeat),
                 // The notification light (the shell's NotificationLight.js
                 // settings): Phoenix's preferences with the original's two.
-                // blinkNotifications: what Settings wrote before it took the
-                // original's name.
+                // (prefs() carries a saved blinkNotifications, Settings'
+                // key before, into BlinkNotifications.)
                 notificationLight: Object.assign({}, p.notificationLight || {}, {
                     enabled: p.LEDThrobberEnabled !== false,
-                    blink: (typeof p.BlinkNotifications === "boolean" ? p.BlinkNotifications : p.blinkNotifications) !== false
+                    blink: p.BlinkNotifications !== false
                 }),
                 // What the volume keys adjust, as audiod's scenarios
                 // (NativeAlertManager::actOnChanged): the shell's volume

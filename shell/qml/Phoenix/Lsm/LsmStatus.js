@@ -448,7 +448,11 @@ function notificationLight(before, r) {
             out[k] = r.notificationLight[k];
     if (r && typeof r.LEDThrobberEnabled === "boolean")
         out.enabled = r.LEDThrobberEnabled;
+    // blinkNotifications: Settings' key before it took the original's; a
+    // device that saved only that one keeps its choice.
     if (r && typeof r.BlinkNotifications === "boolean")
         out.blink = r.BlinkNotifications;
+    else if (r && typeof r.blinkNotifications === "boolean")
+        out.blink = r.blinkNotifications;
     return out;
 }

@@ -552,7 +552,7 @@ QtObject {
         var prefKeys = LsmStatus.tweakKeys.concat(["rotationLock", "airplaneMode", "muteSound", "ringtone", "alerttone",
                                                    "notificationtone", "systemSounds", "x_palm_virtualkeyboard_prefs",
                                                    "timeFormat", "showAlertsWhenLocked", "show3GForEvdo",
-                                                   "LEDThrobberEnabled", "BlinkNotifications", "notificationLight"]);
+                                                   "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight"]);
         _call("luna://com.webos.service.systemservice/getPreferences", { keys: prefKeys }, function(r) {
             if (!r || r.returnValue === false)
                 return;
@@ -578,7 +578,7 @@ QtObject {
                 status.showAlertsWhenLocked = r.showAlertsWhenLocked;
             if (typeof r.show3GForEvdo === "boolean")
                 status.show3GForEvdo = r.show3GForEvdo;
-            if ("LEDThrobberEnabled" in r || "BlinkNotifications" in r || "notificationLight" in r)
+            if ("LEDThrobberEnabled" in r || "BlinkNotifications" in r || "blinkNotifications" in r || "notificationLight" in r)
                 status.notificationLight = LsmStatus.notificationLight(status.notificationLight, r);
         }, true);
         _brightnessSubscribe();

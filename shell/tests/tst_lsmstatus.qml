@@ -227,5 +227,8 @@ TestCase {
         var b = LsmStatus.notificationLight(a, { notificationLight: { followDnd: true } });
         compare(b.blink, false, "kept");
         compare(b.followDnd, true);
+        // A device that saved only Settings' old key keeps its choice.
+        compare(LsmStatus.notificationLight({}, { blinkNotifications: false }).blink, false);
+        compare(LsmStatus.notificationLight({}, { BlinkNotifications: true, blinkNotifications: false }).blink, true);
     }
 }

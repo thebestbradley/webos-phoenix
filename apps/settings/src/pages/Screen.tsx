@@ -79,6 +79,8 @@ export function ScreenPage() {
     // {page: "screen", section: "light"}: straight to the notification light.
     const launch = useLaunchParams<{ section?: string }>();
     const [lightPage, setLightPage] = useState(launch.section === "light");
+    // A relaunch while Screen & Lock is open: the same page, new params.
+    useEffect(() => { setLightPage(launch.section === "light"); }, [launch]);
 
     useEffect(() => {
         deviceLock.mode().then(setLockMode).catch(() => setLockMode("none"));
