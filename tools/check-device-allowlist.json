@@ -734,6 +734,10 @@
   "owner": "device audit (docs/DEVICE-AUDIT.md)",
   "row": "C3"
  },
+ "image:require:com.webosphoenix.biometric:dbus-next": {
+  "owner": "platform (the fingerprint service's D-Bus client for fprintd)",
+  "row": "X8"
+ },
  "image:missing-path:/etc/phoenix/transcriber.json": {
   "owner": "optional configuration (defaults apply)",
   "row": "F9"

@@ -24,6 +24,12 @@
 // Hardware Keyboard sets it); the Orange characters (`alternates`) are
 // Phoenix's own, after BlackBerry's (digits on W E R / S D F / Z X C), until
 // Clicks' printed legends are known (docs/CLICKS-COMMUNICATOR.md, 1).
+//
+// The Communicator's fingerprint reader is in its space bar
+// (docs/CLICKS-COMMUNICATOR.md, 3): with fingerprintSensor, a faint
+// fingerprint marks it there, a little brighter while the simulator's
+// reader is being read (fingerprintMode) and with a finger on it
+// (fingerprintDown). Device > Fingerprint touches it.
 
 import QtQuick
 import Phoenix.Native
@@ -47,6 +53,11 @@ Rectangle {
     // characters are drawn and typed. Without one (the Minimal Phone 2's
     // is not known), none.
     property bool orange: true
+    // The reader in the space bar (device.json "fingerprint" sensor
+    // "spacebar"), and the simulator's reader's state (SimWindowSource).
+    property bool fingerprintSensor: false
+    property string fingerprintMode: ""
+    property bool fingerprintDown: false
     readonly property var alternates: !orange ? ({}) : ({
         q: "#", w: "1", e: "2", r: "3", t: "(", y: ")", u: "_", i: "-", o: "+", p: "@",
         a: "*", s: "4", d: "5", f: "6", g: "/", h: ":", j: ";", k: "'", l: "\"",
@@ -138,6 +149,18 @@ Rectangle {
                 font.family: Theme.fontFamily
                 font.pixelSize: Math.round(parent.height * (k.label.length > 1 ? 0.32 : 0.42))
                 font.underline: parent.mod !== 0 && (kb.locked & parent.mod) !== 0
+            }
+            // The fingerprint reader's mark, at the space bar's right.
+            FingerprintGlyph {
+                objectName: "spaceBarFingerprint"
+                visible: kb.fingerprintSensor && k.key === Qt.Key_Space
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.right: parent.right
+                anchors.rightMargin: Math.round(1.5 * kb.pixelsPerMm)
+                width: Math.round(parent.height * 0.5)
+                height: width
+                color: kb.fingerprintDown ? "#9fd8ff" : kb.fingerprintMode !== "" ? "#6aa6cc" : "#55555c"
+                opacity: kb.lit || kb.fingerprintMode !== "" ? 1 : 0.5
             }
             // The Orange character, at the top right in orange (the Pre's).
             Text {

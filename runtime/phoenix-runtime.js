@@ -8161,6 +8161,10 @@
                 }
                 save(s);
                 reply(ok());
+                // The fingerprint service hears of it (services/biometric:
+                // a changed passcode is asked for before a finger counts
+                // again; none set takes the fingers away).
+                if (runtime.biometricPasscode) runtime.biometricPasscode(mode === "none" ? "removed" : "changed");
             },
             "/matchDevicePasscode": function (p, reply) {
                 var s = load(), st = lockState(s), l = s.lock, now = Date.now();
@@ -8192,6 +8196,9 @@
                     l.traits = traits("pin", String(p.passCode || ""));
                 save(s);
                 reply(good ? ok({ succeeded: true }) : ok({ succeeded: false, lockedOut: false, retriesLeft: l.numRetries }));
+                // The passcode entered: a finger counts again for 48 hours
+                // (services/biometric's fallback rules).
+                if (good && l.lockMode !== "none" && runtime.biometricPasscode) runtime.biometricPasscode("matched");
                 // Boom (Security::eraseDevice, :420-432).
                 if (wipe)
                     dispatch("palm://com.palm.storage/erase/Wipe", {}, function () {}, { cancelled: function () { return false; } });
@@ -16297,6 +16304,196 @@
             }, function (e) { reply(fail("UNKNOWN_ERROR", String(e && e.message || e))); });
         }
         register([SERVICE], serviceMethods);
+    })();
+
+    // ================================================================================
+    // Fingerprint (com.webosphoenix.biometric; services/biometric)
+    // ================================================================================
+    //
+    // The device's own service (biometric.js, loaded from
+    // /usr/palm/services/com.webosphoenix.biometric/), over the simulator's
+    // fake reader: phoenix-sim's Device > Fingerprint (sim.qml) touches it
+    // with an enrolled finger or an unknown one, and lifts. The reader is
+    // there when /usr/share/phoenix/host.json has "fingerprint" ({sensor}:
+    // phoenix-sim's, from the --device profile's device.json, or its own
+    // without --device). The reader keeps its "templates" (numbers standing
+    // for the prints the sensor's secure storage would hold) under
+    // "biometric:reader"; the service keeps only names, ids and those
+    // numbers under "biometric:state", as on a device. host.json's bootId
+    // is new each time phoenix-sim starts: the simulator's restart.
+    //
+    // The reader: "fingerprint" host messages ({op: "arm", mode: "enroll" |
+    // "verify"} | {op: "disarm"}) from the page using it; its touches come
+    // back through __phoenixRuntime.fingerprintEvent({touch: "enrolled" |
+    // "unknown"} | {lift: true}). Approvals wait in "biometric:prompts",
+    // which every page sees (storage events): the app's page asks, the
+    // shell's (the system UI's) shows the sheet and answers.
+    (function biometricService() {
+        var SERVICE = "com.webosphoenix.biometric";
+        var STAGES = 6;
+        var loadModule = nodeServiceLoader("/usr/palm/services/" + SERVICE + "/", "Biometric service");
+        var bio;
+        try { bio = loadModule("biometric.js"); }
+        catch (e) { return; }   // no rootfs behind the page (the runtime's unit tests)
+        var info = null;
+        function hostInfo() {
+            if (info === null) {
+                try { info = JSON.parse(PalmSystem.getResource("/usr/share/phoenix/host.json") || "{}") || {}; }
+                catch (e) { info = {}; }
+            }
+            return info;
+        }
+        function random() {
+            var b = global.crypto.getRandomValues(new Uint8Array(18)), out = "";
+            for (var i = 0; i < b.length; i++) out += ("0" + b[i].toString(16)).slice(-2);
+            return out;
+        }
+
+        // The fake reader (backends.js's interface).
+        var active = null;
+        function readerMemory() { return store.get("biometric:reader", null) || { templates: [], next: 1 }; }
+        function arm(mode, onEvent) {
+            var mine = { mode: mode, onEvent: onEvent, down: false, done: 0 };
+            active = mine;
+            host.postToHost("fingerprint", { op: "arm", mode: mode });
+            return {
+                cancel: function () {
+                    if (active !== mine) return;
+                    active = null;
+                    host.postToHost("fingerprint", { op: "disarm" });
+                }
+            };
+        }
+        runtime.fingerprintEvent = function (ev) {
+            var a = active;
+            if (!a || !ev) return;
+            if (ev.lift) {
+                a.down = false;
+                return;
+            }
+            if (ev.touch !== "enrolled" && ev.touch !== "unknown") return;
+            if (a.mode === "enroll") {
+                if (a.down) {
+                    a.onEvent({ type: "retry", message: "Lift your finger, then touch again" });
+                    return;
+                }
+                a.down = true;
+                a.done++;
+                if (a.done < STAGES) {
+                    a.onEvent({ type: "progress", done: a.done, needed: STAGES });
+                    return;
+                }
+                var m = readerMemory(), ref = "t" + m.next;
+                m.next++;
+                m.templates.push(ref);
+                store.set("biometric:reader", m);
+                active = null;
+                host.postToHost("fingerprint", { op: "disarm" });
+                a.onEvent({ type: "done", ref: ref });
+                return;
+            }
+            if (a.down) return;
+            a.down = true;
+            var t = readerMemory().templates;
+            if (ev.touch === "enrolled" && t.length) a.onEvent({ type: "match", ref: typeof ev.ref === "string" && t.indexOf(ev.ref) >= 0 ? ev.ref : t[0] });
+            else a.onEvent({ type: "nomatch" });
+        };
+        var reader = {
+            info: function () {
+                var fp = hostInfo().fingerprint;
+                return Promise.resolve(fp ? { available: true, sensor: String(fp.sensor || ""), stages: STAGES }
+                                          : { available: false, sensor: "", reason: "No fingerprint reader" });
+            },
+            enroll: function (onEvent) { return arm("enroll", onEvent); },
+            verify: function (onEvent) { return arm("verify", onEvent); },
+            remove: function (ref) {
+                var m = readerMemory();
+                m.templates = m.templates.filter(function (t) { return t !== ref; });
+                store.set("biometric:reader", m);
+                return Promise.resolve();
+            }
+        };
+
+        var promptListeners = [];
+        var broker = bio.createPromptBroker({
+            now: function () { return Date.now(); },
+            random: random,
+            setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+            store: {
+                get: function () { return store.get("biometric:prompts", null); },
+                set: function (v) { store.set("biometric:prompts", v); },
+                onChange: function (fn) { promptListeners.push(fn); }
+            }
+        });
+        function callerOf(sender) { return String(sender || ""); }
+        var core = bio.createBiometric({
+            state: {
+                load: function () { return store.get("biometric:state", null); },
+                save: function (o) { store.set("biometric:state", o); }
+            },
+            reader: reader,
+            passcode: {
+                verify: function (pass) {
+                    return new Promise(function (resolve) {
+                        dispatch("luna://com.palm.systemmanager/matchDevicePasscode", { passCode: pass }, function (r) {
+                            resolve(!!r && r.returnValue !== false && !!r.succeeded);
+                        }, { cancelled: function () { return false; }, caller: SERVICE });
+                    });
+                },
+                lockMode: function () {
+                    var st = store.get("settings:state", null);
+                    return Promise.resolve(st && st.lock && st.lock.lockMode ? st.lock.lockMode : "none");
+                }
+            },
+            now: function () { return Date.now(); },
+            bootId: function () { return String(hostInfo().bootId || "sim"); },
+            random: random,
+            setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+            // The shell's calls come from the system UI's page (its
+            // lunaCall). The simulator's pages are no security boundary:
+            // the device's hub is (sysbus/).
+            isShell: function (sender) { return callerOf(sender) === "com.palm.systemui"; },
+            isSystemManager: function (sender) { return callerOf(sender) === "com.palm.systemmanager"; },
+            appOf: callerOf,
+            prompts: broker,
+            log: function (m) { console.info("[biometric] " + m); }
+        });
+        runtime.biometricPasscode = function (ev) { core.passcodeEvent(ev); };
+        runtime.biometric = core;
+        // Another page changed the state (Settings enrolled, the shell
+        // counted a finger) or an approval came or went.
+        global.addEventListener("storage", function (e) {
+            if (e.key === "phoenix:biometric:state" || e.key === "phoenix:settings:state") core.notifyStatus();
+            if (e.key === "phoenix:biometric:prompts") promptListeners.forEach(function (fn) { fn(); });
+        });
+        // A page that goes away gives the reader back.
+        global.addEventListener("pagehide", function () {
+            if (active) { active = null; host.postToHost("fingerprint", { op: "disarm" }); }
+        });
+
+        var methods = {};
+        bio.METHODS.forEach(function (name) {
+            methods["/" + name] = function (p, reply, ctx) {
+                var sender = (ctx && ctx.caller) || PalmSystem.appIdentifier;
+                var streaming = bio.STREAMS.indexOf(name) >= 0 && !!p.subscribe;
+                var emit = null;
+                if (streaming) {
+                    emit = function (r) {
+                        if (ctx && ctx.cancelled && ctx.cancelled()) { core.unwatch(emit); return; }
+                        reply(r);
+                    };
+                    if (ctx) ctx.onCancel = function () {
+                        core.unwatch(emit);
+                        if (name === "enroll") core.methods.cancelEnroll({}, sender);
+                        if (name === "phoenix/verify") core.methods["phoenix/cancelVerify"]({ session: p.session }, sender);
+                    };
+                }
+                core.methods[name](p || {}, sender, emit).then(reply, function (e) {
+                    reply(fail("UNKNOWN_ERROR", String(e && e.message || e)));
+                });
+            };
+        });
+        register([SERVICE], methods);
     })();
 
     // ================================================================================

@@ -1,0 +1,522 @@
+// Copyright (c) 2026 webOS Phoenix contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Fingerprint (docs/CLICKS-COMMUNICATOR.md, 3): the fingerprint service's
+// own rules (services/biometric/biometric.js, imported here as the device
+// and the simulator run it) under the shell's lock screen and approval
+// sheet, over a fake reader:
+//   - the passcode in place of a finger after a restart, after 48 hours,
+//     after 5 failed fingers, once the passcode changed, and in a lockdown;
+//     the passcode clears each; failed fingers never cost the passcode's tries
+//   - a finger unlocks from the lock screen (and with the PIN pad up)
+//   - enrolling: the passcode first, the touches with a lift between, the
+//     name, at most 5, none once the passcode is turned off
+//   - the approval sheet: a finger approves, Cancel refuses, the passcode
+//     approves in its place, and the app hears only yes or no
+// Run: qmltestrunner -import qml -input tests
+
+import QtQuick
+import QtTest
+import Phoenix.Shell
+import Phoenix.Sim
+import "../../services/biometric/biometric.js" as Bio
+
+Item {
+    id: root
+    width: 320
+    height: 480
+
+    // The device: its clock and its boot.
+    QtObject {
+        id: device
+        property real now: 1800000000000
+        property string boot: "boot-1"
+    }
+
+    // A reader: its prints are its own (the service keeps only their refs).
+    QtObject {
+        id: reader
+        property var active: null
+        property var templates: []
+        property int next: 1
+        property bool available: true
+        function info() {
+            return Promise.resolve(available ? { available: true, sensor: "spacebar", stages: 3 }
+                                             : { available: false, sensor: "", reason: "No fingerprint reader" });
+        }
+        function arm(mode, onEvent) {
+            var mine = { mode: mode, onEvent: onEvent, down: false, done: 0 };
+            active = mine;
+            return { cancel: function () { if (reader.active === mine) reader.active = null; } };
+        }
+        function enroll(onEvent) { return arm("enroll", onEvent); }
+        function verify(onEvent) { return arm("verify", onEvent); }
+        function remove(ref) {
+            templates = templates.filter(function (t) { return t !== ref; });
+            return Promise.resolve();
+        }
+        // A finger on it: true when someone was reading it.
+        function touch(kind) {
+            var a = active;
+            if (!a)
+                return false;
+            if (a.mode === "enroll") {
+                if (a.down) {
+                    a.onEvent({ type: "retry", message: "Lift your finger, then touch again" });
+                    return true;
+                }
+                a.down = true;
+                a.done++;
+                if (a.done < 3) {
+                    a.onEvent({ type: "progress", done: a.done, needed: 3 });
+                } else {
+                    var ref = "t" + next++;
+                    templates = templates.concat([ref]);
+                    active = null;
+                    a.onEvent({ type: "done", ref: ref });
+                }
+                return true;
+            }
+            if (a.down)
+                return true;
+            a.down = true;
+            if (kind === "enrolled" && templates.length)
+                a.onEvent({ type: "match", ref: templates[0] });
+            else
+                a.onEvent({ type: "nomatch" });
+            return true;
+        }
+        function lift() { if (active) active.down = false; }
+    }
+
+    // The device lock service: its PIN and the tries it counts.
+    QtObject {
+        id: lockService
+        property string lockMode: "pin"
+        property string passcode: "2580"
+        property int failures: 0
+        property int matches: 0
+    }
+
+    property var saved: null
+    property int tokens: 0
+    property var core: Bio.createBiometric({
+        state: { load: function () { return root.saved ? JSON.parse(root.saved) : null; },
+                 save: function (o) { root.saved = JSON.stringify(o); } },
+        reader: reader,
+        passcode: {
+            verify: function (p) { return Promise.resolve(source.match(p)); },
+            lockMode: function () { return Promise.resolve(lockService.lockMode); }
+        },
+        now: function () { return device.now; },
+        bootId: function () { return device.boot; },
+        random: function () { return "token-" + (++root.tokens); },
+        isShell: function (s) { return s === "com.palm.systemui"; },
+        isSystemManager: function (s) { return s === "com.palm.systemmanager"; },
+        appOf: function (s) { return s; }
+    })
+
+    // The window source the shell's parts call: the fingerprint service as
+    // the shell (its sender), the device lock service, the apps' titles.
+    QtObject {
+        id: source
+        function match(p) {
+            var good = p === lockService.passcode;
+            if (good) {
+                lockService.matches++;
+                root.core.passcodeEvent("matched");
+            } else {
+                lockService.failures++;
+            }
+            return good;
+        }
+        function appInfo(id) {
+            return id === "org.webosphoenix.passwords" ? { title: "Passwords" } : null;
+        }
+        function _route(uri, params, cb, subscribe) {
+            var m = /^(?:luna|palm):\/\/com\.webosphoenix\.biometric\/(.+)$/.exec(uri);
+            if (m) {
+                root.core.methods[m[1]](params || {}, "com.palm.systemui", subscribe ? cb : null).then(cb);
+                return;
+            }
+            if (/getDeviceLockMode$/.test(uri)) {
+                var r = { returnValue: true, lockMode: lockService.lockMode, policyState: "none", retriesLeft: 0 };
+                if (lockService.lockMode === "pin")
+                    r.pinLength = lockService.passcode.length;
+                cb(r);
+            } else if (/matchDevicePasscode$/.test(uri)) {
+                cb(match(params.passCode) ? { returnValue: true, succeeded: true }
+                                          : { returnValue: true, succeeded: false, lockedOut: false, retriesLeft: 0 });
+            } else {
+                cb({ returnValue: false });
+            }
+        }
+        function lunaCall(uri, params, cb) { _route(uri, params, cb, false); }
+        function lunaSubscribe(uri, params, cb) { _route(uri, params, cb, true); }
+    }
+
+    Shell {
+        id: shell
+        anchors.fill: parent
+        formFactor: "phone"
+        source: SimWindowSource { id: windows }
+        system: SimSystemStatus { id: status }
+    }
+
+    SignalSpy { id: unlocked; target: shell.lockScreen; signalName: "unlockRequested" }
+
+    TestCase {
+        name: "Fingerprint"
+        when: windowShown
+
+        readonly property var lock: shell.lockScreen
+        readonly property var panel: shell.lockScreen.unlockPanel
+        readonly property var bio: shell.biometric
+        readonly property var sheet: shell.biometricSheet
+
+        function settle() { wait(20); }
+        function note() { return findChild(lock, "fingerprintNoteText"); }
+
+        // A finger enrolled as Settings does it: the passcode's token,
+        // three touches with a lift between.
+        function enrollOne() {
+            var token = null, done = null;
+            root.core.methods.authorize({ passCode: lockService.passcode }).then(function (r) { token = r.token; });
+            tryVerify(function () { return token !== null; });
+            var stream = [];
+            root.core.methods.enroll({ token: token, subscribe: true }, "settings", function (r) { stream.push(r); });
+            tryVerify(function () { return reader.active && reader.active.mode === "enroll"; });
+            for (var i = 0; i < 3; ++i) {
+                reader.touch("enrolled");
+                reader.lift();
+            }
+            tryVerify(function () { return stream.length && stream[stream.length - 1].stage === "done"; });
+            return stream;
+        }
+        // Locked with the PIN entered since this boot: the finger is armed.
+        function lockFresh() {
+            shell.unlock();
+            shell.lock();
+            shell.display.turnOn();
+            bio.refresh();
+            settle();
+        }
+
+        function init() {
+            lockService.lockMode = "pin";
+            lockService.passcode = "2580";
+            lockService.failures = 0;
+            lockService.matches = 0;
+            root.saved = null;
+            reader.templates = [];
+            reader.next = 1;
+            reader.active = null;
+            reader.available = true;
+            device.now = 1800000000000;
+            device.boot = "boot-1";
+            lock.source = source;
+            sheet.source = source;
+            bio.source = source;
+            bio.refresh();
+            unlocked.clear();
+        }
+        function cleanup() {
+            panel.shown = false;
+            shell.unlock();
+            settle();
+        }
+
+        // ---- The rules themselves ----------------------------------------------
+        function test_fallbackRules() {
+            var s = Bio.emptyState(), now = 1800000000000;
+            compare(Bio.fallbackReason(s, now, "b1"), "restart", "never entered this boot");
+            s.passcodeBoot = "b1";
+            s.lastPasscodeAt = now;
+            compare(Bio.fallbackReason(s, now, "b1"), null);
+            compare(Bio.fallbackReason(s, now, "b2"), "restart", "a new boot");
+            compare(Bio.fallbackReason(s, now + 48 * 3600 * 1000 - 1, "b1"), null, "just under 48 hours");
+            compare(Bio.fallbackReason(s, now + 48 * 3600 * 1000, "b1"), "timeout", "48 hours");
+            compare(Bio.fallbackReason(s, now - 1000, "b1"), "timeout", "the clock went back past it");
+            s.required = "failures";
+            compare(Bio.fallbackReason(s, now, "b1"), "failures");
+        }
+
+        // ---- The lock screen ------------------------------------------------------
+        function test_fingerUnlocksTheLockScreen() {
+            enrollOne();
+            lockFresh();
+            tryVerify(function () { return lock.fingerprintArmed; });
+            tryVerify(function () { return reader.active && reader.active.mode === "verify"; }, 1000, "the reader is read while locked");
+            verify(!note().parent.visible, "nothing to say");
+            reader.touch("enrolled");
+            tryCompare(unlocked, "count", 1);
+            verify(!shell.locked);
+            compare(lockService.matches, 1, "only enrolling asked for the passcode");
+            tryVerify(function () { return reader.active === null; }, 1000, "unlocked: no longer read");
+            // With the PIN pad up too.
+            reader.lift();
+            shell.lock();
+            lock.requestUnlock();
+            tryVerify(function () { return lock.pinEntry; });
+            tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+            reader.touch("enrolled");
+            tryCompare(unlocked, "count", 2);
+            verify(!panel.shown);
+        }
+
+        function test_afterARestartThePasscode() {
+            enrollOne();
+            device.boot = "boot-2";
+            lockFresh();
+            tryCompare(bio, "passcodeRequired", "restart");
+            verify(!lock.fingerprintArmed);
+            compare(reader.active, null, "the reader is not read");
+            tryCompare(note(), "text", "PIN required after restart");
+            verify(note().parent.visible);
+            verify(!reader.touch("enrolled"), "a finger does nothing");
+            verify(shell.locked);
+            // The PIN, then the finger again.
+            lock.requestUnlock();
+            tryVerify(function () { return lock.pinEntry; });
+            "2580".split("").forEach(function (d) { keyClick(d); });
+            tryCompare(unlocked, "count", 1);
+            tryCompare(bio, "passcodeRequired", "");
+            lockFresh();
+            tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+            reader.touch("enrolled");
+            tryCompare(unlocked, "count", 2);
+        }
+
+        function test_after48HoursThePasscode() {
+            enrollOne();
+            device.now += 48 * 3600 * 1000;
+            lockFresh();
+            tryCompare(bio, "passcodeRequired", "timeout");
+            tryCompare(note(), "text", "PIN required: not entered for 48 hours");
+            compare(reader.active, null);
+        }
+
+        function test_fiveFailedFingersThePasscode() {
+            enrollOne();
+            lockFresh();
+            for (var i = 1; i <= 4; ++i) {
+                tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+                reader.touch("unknown");
+                reader.lift();
+                tryCompare(note(), "text", "Not recognized. Try again");
+                tryVerify(function () { return bio.status.failuresLeft === 5 - i; }, 2000, "failuresLeft " + (5 - i));
+                verify(shell.locked);
+            }
+            compare(lockService.failures, 0, "a finger is no passcode try (no wipe count)");
+            reader.touch("unknown");
+            tryCompare(bio, "passcodeRequired", "failures");
+            tryCompare(note(), "text", "Too many tries. Enter your PIN");
+            compare(reader.active, null, "no more fingers");
+            verify(!reader.touch("enrolled"));
+            verify(shell.locked);
+            compare(lockService.failures, 0);
+            // The passcode clears it, and the count.
+            lock.requestUnlock();
+            tryVerify(function () { return lock.pinEntry; });
+            "2580".split("").forEach(function (d) { keyClick(d); });
+            tryCompare(unlocked, "count", 1);
+            tryCompare(bio, "passcodeRequired", "");
+            compare(bio.status.failuresLeft, 5);
+        }
+
+        // A match resets the count: five in a row, not five in all.
+        function test_aMatchResetsTheCount() {
+            enrollOne();
+            lockFresh();
+            for (var i = 0; i < 3; ++i) {
+                tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+                reader.touch("unknown");
+                reader.lift();
+            }
+            tryVerify(function () { return bio.status.failuresLeft === 2; }, 2000, "failuresLeft " + (2));
+            reader.touch("enrolled");
+            tryCompare(unlocked, "count", 1);
+            tryVerify(function () { return bio.status.failuresLeft === 5; }, 2000, "failuresLeft " + (5));
+        }
+
+        function test_aChangedPasscodeAndLockdown() {
+            enrollOne();
+            root.core.passcodeEvent("changed");
+            lockFresh();
+            tryCompare(bio, "passcodeRequired", "changed");
+            tryCompare(note(), "text", "Enter your new PIN once to use fingerprint");
+            compare(reader.active, null);
+            source.match("2580");
+            tryCompare(bio, "passcodeRequired", "");
+            tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+            // The kill switch's lockdown: one call, the passcode until entered;
+            // it stays the reason over a weaker one.
+            shell.fingerprintLockdown();
+            tryCompare(bio, "passcodeRequired", "lockdown");
+            tryCompare(note(), "text", "Fingerprint is off until you enter your PIN");
+            compare(reader.active, null, "the read in progress ended");
+            root.core.passcodeEvent("changed");
+            tryCompare(bio, "passcodeRequired", "lockdown");
+            source.match("2580");
+            tryCompare(bio, "passcodeRequired", "");
+        }
+
+        function test_unlockWithFingerprintOff() {
+            enrollOne();
+            root.core.methods.setUnlockEnabled({ enabled: false });
+            lockFresh();
+            tryVerify(function () { return bio.status.unlockEnabled === false; }, 2000, "unlockEnabled " + (false));
+            verify(!lock.fingerprintArmed);
+            compare(reader.active, null);
+            verify(!note().parent.visible, "nothing to say: the user turned it off");
+        }
+
+        // ---- Enrolling --------------------------------------------------------------
+        function test_enrolFlow() {
+            var r = null;
+            lockService.lockMode = "none";
+            root.core.methods.authorize({ passCode: "" }).then(function (x) { r = x; });
+            tryVerify(function () { return r !== null; });
+            compare(r.errorCode, "NO_PASSCODE", "a passcode first");
+            lockService.lockMode = "pin";
+            r = null;
+            root.core.methods.authorize({ passCode: "1111" }).then(function (x) { r = x; });
+            tryVerify(function () { return r !== null; });
+            compare(r.errorCode, "WRONG_PASSCODE");
+            compare(lockService.failures, 1, "a wrong passcode here is a passcode try");
+            r = null;
+            root.core.methods.enroll({ token: "made-up" }, "settings", null).then(function (x) { r = x; });
+            tryVerify(function () { return r !== null; });
+            compare(r.errorCode, "NOT_AUTHORIZED");
+
+            var token = null;
+            root.core.methods.authorize({ passCode: "2580" }).then(function (x) { token = x.token; });
+            tryVerify(function () { return token !== null; });
+            var stream = [];
+            r = null;
+            root.core.methods.enroll({ token: token, subscribe: true }, "settings", function (x) { stream.push(x); }).then(function (x) { r = x; });
+            tryVerify(function () { return r !== null; });
+            compare(r.stage, "started");
+            compare(r.needed, 3);
+            reader.touch("unknown");
+            reader.touch("unknown");
+            reader.lift();
+            reader.touch("unknown");
+            reader.lift();
+            reader.touch("unknown");
+            tryVerify(function () { return stream.length === 4; });
+            compare(stream[0].stage, "progress");
+            compare(stream[0].done, 1);
+            compare(stream[1].stage, "retry", "touched again without lifting");
+            compare(stream[1].message, "Lift your finger, then touch again");
+            compare(stream[2].done, 2);
+            compare(stream[3].stage, "done");
+            compare(stream[3].finger.name, "Finger 1");
+            var st = JSON.parse(root.saved);
+            compare(st.fingers.length, 1);
+            compare(st.fingers[0].ref, "t1", "the reader's handle, not a print");
+            // Named, renamed, four more, and no sixth.
+            root.core.methods.rename({ id: stream[3].finger.id, name: "  Right thumb\n" });
+            tryVerify(function () { return bio.status.fingers.length > 0 && bio.status.fingers[0].name === "Right thumb"; });
+            for (var i = 0; i < 4; ++i)
+                enrollOne();
+            tryVerify(function () { return bio.status.fingers.length === 5; });
+            compare(bio.status.fingers[1].name, "Finger 1", "the lowest name free");
+            r = null;
+            root.core.methods.authorize({ passCode: "2580" }).then(function (x) { token = x.token; });
+            tryVerify(function () { return token !== null; });
+            root.core.methods.enroll({ token: token }, "settings", null).then(function (x) { r = x; });
+            tryVerify(function () { return r !== null; });
+            compare(r.errorCode, "FULL");
+            // The passcode turned off: no fingers, on the reader either.
+            root.core.passcodeEvent("removed");
+            tryVerify(function () { return bio.status.fingers.length === 0; });
+            compare(reader.templates.length, 0);
+        }
+
+        // ---- The approval sheet --------------------------------------------------------
+        function ask(reason) {
+            var out = { answer: null };
+            root.core.methods.authenticate({ reason: reason }, "org.webosphoenix.passwords").then(function (r) { out.answer = r; });
+            return out;
+        }
+        function test_sheetApprovesWithAFinger() {
+            enrollOne();
+            shell.unlock();
+            var a = ask("Show the password for Bank");
+            tryVerify(function () { return sheet.shown; });
+            compare(findChild(sheet, "biometricSheetTitle").text, "Use fingerprint for Passwords");
+            compare(findChild(sheet, "biometricSheetReason").text, "Show the password for Bank");
+            tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+            reader.touch("unknown");
+            reader.lift();
+            tryCompare(findChild(sheet, "biometricSheetNote"), "text", "Not recognized. Try again");
+            compare(a.answer, null);
+            reader.touch("enrolled");
+            tryVerify(function () { return a.answer !== null; });
+            compare(JSON.stringify(a.answer), JSON.stringify({ returnValue: true, approved: true }), "yes, and nothing else");
+            tryVerify(function () { return !sheet.shown; });
+            compare(reader.active, null);
+        }
+        function test_sheetCancelRefuses() {
+            enrollOne();
+            shell.unlock();
+            var a = ask("Copy the password");
+            tryVerify(function () { return sheet.shown; });
+            mouseClick(findChild(sheet, "biometricCancel"));
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, false);
+            verify(!sheet.shown);
+        }
+        function test_sheetPasscodeInPlaceOfAFinger() {
+            enrollOne();
+            shell.unlock();
+            var a = ask("Copy the password");
+            tryVerify(function () { return sheet.shown; });
+            mouseClick(findChild(sheet, "biometricUsePasscode"));
+            tryVerify(function () { return sheet.panel.shown; });
+            compare(reader.active, null, "the reader no longer read");
+            "1111".split("").forEach(function (d) { keyClick(d); });
+            tryCompare(sheet.panel, "title", "PIN Incorrect");
+            compare(a.answer, null);
+            "2580".split("").forEach(function (d) { keyClick(d); });
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, true);
+        }
+        function test_sheetAsksThePasscodeWhenAFingerDoesNotCount() {
+            enrollOne();
+            device.boot = "boot-2";
+            shell.unlock();
+            var a = ask("Copy the password");
+            tryVerify(function () { return sheet.shown; });
+            tryVerify(function () { return sheet.panel.shown; }, 1000, "after a restart: the passcode at once");
+            compare(sheet.mode, "passcode");
+            compare(reader.active, null);
+            "2580".split("").forEach(function (d) { keyClick(d); });
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, true);
+        }
+        function test_sheetWaitsForTheUnlock() {
+            enrollOne();
+            lockFresh();
+            var a = ask("Copy the password");
+            settle();
+            verify(!sheet.shown, "not over the lock screen");
+            reader.touch("enrolled");
+            tryCompare(unlocked, "count", 1);
+            tryVerify(function () { return sheet.shown; });
+            reader.lift();
+            tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+            reader.touch("enrolled");
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, true);
+        }
+        function test_noPasscodeNothingToApproveWith() {
+            lockService.lockMode = "none";
+            var a = ask("Copy the password");
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.errorCode, "NOT_AVAILABLE");
+            verify(!sheet.shown);
+        }
+    }
+}

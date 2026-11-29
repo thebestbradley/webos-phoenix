@@ -1,0 +1,26 @@
+{
+    "biometric.authenticate": [
+        "com.webosphoenix.biometric/authenticate"
+    ],
+    "biometric.manage": [
+        "com.webosphoenix.biometric/getStatus",
+        "com.webosphoenix.biometric/authorize",
+        "com.webosphoenix.biometric/enroll",
+        "com.webosphoenix.biometric/cancelEnroll",
+        "com.webosphoenix.biometric/rename",
+        "com.webosphoenix.biometric/remove",
+        "com.webosphoenix.biometric/setUnlockEnabled"
+    ],
+    "biometric.shell": [
+        "com.webosphoenix.biometric/getStatus",
+        "com.webosphoenix.biometric/phoenix/verify",
+        "com.webosphoenix.biometric/phoenix/cancelVerify",
+        "com.webosphoenix.biometric/phoenix/prompts",
+        "com.webosphoenix.biometric/phoenix/answer",
+        "com.webosphoenix.biometric/phoenix/lockdown"
+    ],
+    "biometric.passcode": [
+        "com.webosphoenix.biometric/phoenix/passcode",
+        "com.webosphoenix.biometric/phoenix/lockdown"
+    ]
+}

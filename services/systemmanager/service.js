@@ -70,6 +70,10 @@ var manager = sm.createSystemManager({
                 console.error("[systemmanager] com.palm.storage/erase/Wipe failed: " + JSON.stringify(m.payload));
         });
     },
+    // The fingerprint service (services/biometric) hears of the passcode.
+    biometric: function (event) {
+        service.call("luna://com.webosphoenix.biometric/phoenix/passcode", { event: event }, function () {});
+    },
     startup: { write: function (obj) { writeAtomic(STARTUP, JSON.stringify(obj), 420); } },
     isShell: function (sender) { return SHELL_NAMES.indexOf(String(sender || "")) >= 0; },
     isKeyboard: function (sender) { return String(sender || "").indexOf(KEYBOARD_PREFIX) === 0; }

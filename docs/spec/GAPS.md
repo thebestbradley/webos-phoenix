@@ -15,7 +15,7 @@ Nearly all the art is already in `shell/assets/openwebos/`.
 | | Meaning | Rows |
 | --- | --- | --- |
 | ✅ | Done: works as the original did (in the simulator; no device part, or the device part is done too) | 57 |
-| 🟡 | Done in the simulator; the device side is left (nothing has run on hardware yet) | 30 |
+| 🟡 | Done in the simulator; the device side is left (nothing has run on hardware yet) | 31 |
 | 🟠 | Partly done: something is left in the simulator too | 5 |
 | ⬜ | Not started | 2 |
 
@@ -55,6 +55,10 @@ device, not yet run"):
   colours and patterns): `phoenix-devices` drives device.json's `notificationLight.led` through
   the LED class (multicolour, the pattern or timer trigger), tested on a fake sysfs, not run; the
   Communicator's LED name waits for units (docs/CLICKS-COMMUNICATOR.md, 2).
+- 🟡 **P1** K8: fingerprint (Phoenix's own): `com.webosphoenix.biometric` with fprintd over D-Bus is
+  written and tested against a fake fprintd, not run (it needs `dbus-next` in the image); the
+  Communicator's reader is Halium's, whose bridge the device port provides
+  (docs/CLICKS-COMMUNICATOR.md, 3). The Minimal Phone 2's reader is unconfirmed.
 - 🟡 **P0** E1: Edit and the long-press popup written for WebAppMgr (through the pages'
   line to the shell, `services/shellhost`), not run.
 - 🟡 **P0** The one-process audit (docs/DEVICE-AUDIT.md): what a page did by calling the
@@ -371,6 +375,7 @@ tablet drop-down: **done** (7090c64).
 | ✅ K5 | Lock window above the status bar and menus, with its own bar (date in the centre, no system menu) | **Done**: the bar shows the short date in the centre, and neither the system nor the app menu opens while locked | P1 · S |
 | ✅ K6 | 150 ms InQuad fade; masks at native size | **Done**: 150 ms InQuad; masks at their own height, the top one under the bar | P2 · S |
 | ✅ K7 | EAS policies, Full Erase | **Done** in the simulator: EAS policies from db8 (merged, pending / active, validation, retries, wipe; `--security-policy`); the Full Erase chord (Power + Volume Up, then Home) with its countdown, then the erase and a restart into First Use (`tst_systemscreens`, `tools/test-security.cjs`) | P2 · M |
+| 🟡 K8 | (Phoenix's own: a fingerprint reader, the Clicks Communicator's in its space bar; webOS had none, its lock was the passcode alone: `Security::matchPasscode`, `Security.cpp:325-385`, its 15 s hold `:43-44` and a policy's wipe `:420-432`; `LockWindow::requiresPasscode`, `LockWindow.cpp:1316-1327`) | **Done in the simulator** (29 November 2026; docs/CLICKS-COMMUNICATOR.md, 3; SECURITY-APPS.md, "Fingerprint"): `com.webosphoenix.biometric` (`services/biometric`, one core for the device, the simulator and the tests): Settings > Screen & Lock > Fingerprints (a passcode first, the passcode to come in; enrol up to 5 with a guided progress, name, rename, remove; "Unlock with fingerprint"); the lock screen unlocks with a finger, the passcode always the fallback and asked for instead after a restart, after 48 hours, after 5 failed fingers, once it changed, and in a lockdown (`shell.fingerprintLockdown()`, lane 4's hook); failed fingers count toward their own limit, never the passcode's tries or a policy's wipe; the apps' approval (`authenticate {reason}` -> `{approved}`, the shell's sheet with the passcode as fallback, ACG `biometric.authenticate`), Passwords' Show and Copy its first user; matching stays in the reader or the TEE, Phoenix keeps names and ids only. The simulator's fake reader (Device > Fingerprint; the drawn space bar's mark). `tst_fingerprint`, `biometric.test.ts`, `Fingerprints.test.tsx`, `tools/test-passwords.cjs`. **On a device:** written, not run: the Node service with fprintd over D-Bus (`device.json` `fingerprint.backend` "fprintd"; tested against a fake fprintd; needs the `dbus-next` module in the image); Halium's bridge ("halium", the Communicator's) is a stub until the device port provides it (CLICKS-COMMUNICATOR.md, 3, "What the Halium port must provide") | P1 · L |
 
 ## 9. Gestures
 

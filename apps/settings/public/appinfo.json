@@ -20,6 +20,8 @@
         "audio.operation",
         "audio.query",
         "backup.management",
+        "biometric.authenticate",
+        "biometric.manage",
         "bluetooth.management",
         "bluetooth.operation",
         "bluetooth.query",

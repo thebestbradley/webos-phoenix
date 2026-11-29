@@ -1,0 +1,604 @@
+// Copyright (c) 2026 webOS Phoenix contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// com.webosphoenix.biometric: the fingerprint reader for the lock screen,
+// Settings and the apps' approvals (docs/CLICKS-COMMUNICATOR.md, 3;
+// docs/SECURITY-APPS.md, "Fingerprint"). Phoenix's own: webOS 1 to 3 had
+// no fingerprint reader. The passcode stays what it was there, and a finger
+// is only a quicker way past it, never a replacement.
+//
+// Written against injected dependencies (createBiometric), so the same file
+// runs on a device (service.js puts it on the bus, with the fprintd or
+// Halium reader of backends.js), in the simulator (the runtime loads it from
+// /usr/palm/services/com.webosphoenix.biometric/ with its fake reader) and in
+// the shell's QML tests (tst_fingerprint.qml imports it). Plain ES5 with
+// Promises and no require, for all three.
+//
+// What it keeps: each finger's name, its own id, and the reader's handle
+// for it (fprintd's finger name, the HAL's fingerId, the simulator's
+// template number). Never a template: matching happens inside the reader
+// (libfprint's driver, or Android's HAL in the TEE), which keeps the prints.
+//
+// The passcode fallback. The original's security model is the passcode
+// alone: LockWindow asks for it once "Lock after" has passed
+// (LockWindow::requiresPasscode, LockWindow.cpp:1316-1327), the device lock
+// service checks it and counts the wrong ones (Security::matchPasscode,
+// Security.cpp:325-385: three in a row hold the next off for 15 s,
+// :43-44; a security policy's maxRetries, the last erasing the device,
+// Security::eraseDevice :420-432). A finger never changes any of that; it
+// is accepted in place of the passcode only while none of these hold
+// (fallbackReason), and the passcode is asked for instead:
+//   "restart"   the device restarted since the passcode was last entered
+//               (a boot id the device gives)
+//   "timeout"   48 hours since the passcode was last entered (or the clock
+//               went back past it)
+//   "failures"  5 fingers in a row were not recognised
+//   "changed"   the passcode was changed (until the new one is entered)
+//   "lockdown"  something asked for it (requirePasscode: the kill switch's
+//               lockdown, lane 4; phoenix/lockdown)
+// The last three are one latched state (state.required), which only the
+// passcode clears; the strongest reason is kept.
+//
+// Failed fingers count toward their own limit (5), never toward the
+// passcode's tries or a policy's wipe: a finger is not a guess at the
+// secret the wipe protects, a reader rejects real fingers often (wet,
+// cold, off-centre), and the limit already bounds a stranger to 5 tries
+// before the passcode is needed again. Partial reads (too short, moved,
+// not centred) are not counted at all: the reader never compared them.
+//
+// Methods (sysbus/: the ACG groups):
+//   getStatus {subscribe} -> {available, reason?, sensor, maxFingers,
+//       fingers: [{id, name}], unlockEnabled, lockMode, canUnlock,
+//       passcodeRequired: reason | null, failuresLeft}       biometric.manage, .shell
+//   authorize {passCode} -> {token, expiresIn}: the passcode, checked by the
+//       device lock service (it counts as a try there), for enroll   biometric.manage
+//   enroll {token, subscribe} -> {stage: "started", needed}, {stage:
+//       "progress", done, needed}, {stage: "retry", message}, {stage: "done",
+//       finger: {id, name}}; or returnValue false               biometric.manage
+//   cancelEnroll {}                                           biometric.manage
+//   rename {id, name}, remove {id}, setUnlockEnabled {enabled} biometric.manage
+//   authenticate {reason} -> {approved}: the shell's sheet, "Use fingerprint
+//       for <app>: <reason>", with the passcode as its fallback; the app hears
+//       only yes or no                                         biometric.authenticate
+//   phoenix/verify {session, purpose: "unlock" | "prompt", subscribe} ->
+//       {event: "started"}, {event: "match", id}, {event: "nomatch",
+//       failuresLeft, passcodeRequired?}, {event: "retry", message}; or
+//       returnValue false (PASSCODE_REQUIRED with reason, NOT_AVAILABLE)
+//   phoenix/cancelVerify {session}
+//   phoenix/prompts {subscribe} -> {prompt: {token, appId, reason,
+//       fingerprint} | null}: the approval the shell shows
+//   phoenix/answer {token, approved, method}                  biometric.shell (the shell alone)
+//   phoenix/lockdown {}: the passcode, until entered          biometric.shell, .passcode
+//   phoenix/passcode {event: "matched" | "changed" | "removed"}: the device
+//       lock service tells of the passcode                    biometric.passcode (com.palm.systemmanager)
+//
+// STATUS: the core is run by the simulator and the QML tests; on a device
+// written, not run (service.js).
+
+"use strict";
+
+var SERVICE = "com.webosphoenix.biometric";
+var MAX_FINGERS = 5;
+var MAX_FAILURES = 5;
+var PASSCODE_INTERVAL_MS = 48 * 3600 * 1000;
+var TOKEN_MS = 10 * 60 * 1000;
+var PROMPT_MS = 2 * 60 * 1000;
+var NAME_MAX = 32;
+var REASON_MAX = 200;
+var MAX_PROMPTS = 5;
+// The latched reasons, weakest first: the strongest one is kept.
+var LATCHED = ["failures", "changed", "lockdown"];
+
+var METHODS = ["getStatus", "authorize", "enroll", "cancelEnroll", "rename", "remove", "setUnlockEnabled", "authenticate",
+               "phoenix/verify", "phoenix/cancelVerify", "phoenix/prompts", "phoenix/answer", "phoenix/lockdown", "phoenix/passcode"];
+// The methods that answer more than once (subscribe).
+var STREAMS = ["getStatus", "enroll", "phoenix/verify", "phoenix/prompts"];
+
+function ok(o) {
+    var r = { returnValue: true };
+    for (var k in o || {}) r[k] = o[k];
+    return r;
+}
+function fail(code, text, extra) {
+    var r = { returnValue: false, errorCode: code, errorText: text };
+    for (var k in extra || {}) r[k] = extra[k];
+    return r;
+}
+
+function emptyState() {
+    return { fingers: [], nextId: 1, unlockEnabled: true, failures: 0, required: null, passcodeBoot: "", lastPasscodeAt: 0 };
+}
+
+// Why the passcode is needed in place of a finger now, or null. s: the
+// state; now: ms; bootId: this boot's.
+function fallbackReason(s, now, bootId) {
+    if (s.required) return s.required;
+    if (!s.passcodeBoot || s.passcodeBoot !== bootId) return "restart";
+    if (!(s.lastPasscodeAt > 0) || now < s.lastPasscodeAt || now - s.lastPasscodeAt >= PASSCODE_INTERVAL_MS) return "timeout";
+    return null;
+}
+// The stronger of two latched reasons.
+function stronger(a, b) {
+    return LATCHED.indexOf(b) > LATCHED.indexOf(a) ? b : a;
+}
+function cleanName(name) {
+    return String(name === undefined || name === null ? "" : name).replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, NAME_MAX);
+}
+// "Finger N", the lowest N no finger has.
+function defaultName(fingers) {
+    for (var n = 1; ; ++n) {
+        var name = "Finger " + n;
+        if (!fingers.some(function (f) { return f.name === name; })) return name;
+    }
+}
+
+// deps:
+//   state      {load() -> object | null, save(object)}    (0600 on a device)
+//   reader     backends.js's interface: info() -> Promise<{available, reason?,
+//              sensor?}>, enroll(onEvent) -> {cancel()}, verify(onEvent) ->
+//              {cancel()}, remove(ref) -> Promise
+//   passcode   {verify(passCode) -> Promise<bool>, lockMode() -> Promise<"none" | "pin" | "password">}
+//   now        () -> ms
+//   bootId     () -> string, new at every boot
+//   random     () -> string, unguessable (a token)
+//   isShell    (sender) -> bool
+//   isSystemManager (sender) -> bool
+//   appOf      (sender) -> the app id an approval is for
+//   setTimeout optional (fn, ms): an unanswered approval is a no after 2 minutes
+//   prompts    optional: where approvals wait for the shell (the simulator's
+//              pages share one; createPromptBroker otherwise)
+//   log        optional (message)
+function createBiometric(deps) {
+    var statusWatchers = [];
+    var tokens = {};
+    var enrolling = null;          // {handle, emit}
+    var sessions = {};             // session -> {handle, emit, purpose}
+    var broker = deps.prompts || createPromptBroker({ now: deps.now, random: deps.random, setTimeout: deps.setTimeout });
+    var log = deps.log || function () {};
+
+    function load() {
+        var s = deps.state.load() || emptyState();
+        var e = emptyState();
+        for (var k in e) if (s[k] === undefined) s[k] = e[k];
+        if (!Array.isArray(s.fingers)) s.fingers = [];
+        return s;
+    }
+    function save(s) {
+        deps.state.save(s);
+        notifyStatus();
+    }
+    function reason(s) { return fallbackReason(s, deps.now(), deps.bootId()); }
+
+    function status() {
+        var s = load();
+        return Promise.all([Promise.resolve(deps.reader.info()).catch(function (e) { return { available: false, reason: String(e && e.message || e) }; }),
+                            Promise.resolve(deps.passcode.lockMode()).catch(function () { return "none"; })]).then(function (r) {
+            var info = r[0] || {}, mode = r[1] || "none";
+            var why = reason(s);
+            var out = ok({ available: !!info.available, sensor: info.sensor || "", maxFingers: MAX_FINGERS,
+                           fingers: s.fingers.map(function (f) { return { id: f.id, name: f.name }; }),
+                           unlockEnabled: s.unlockEnabled !== false, lockMode: mode,
+                           canUnlock: !!info.available && s.fingers.length > 0 && s.unlockEnabled !== false && mode !== "none",
+                           passcodeRequired: why, failuresLeft: Math.max(0, MAX_FAILURES - (s.failures | 0)) });
+            if (!info.available) out.reason = info.reason || "No fingerprint reader";
+            return out;
+        });
+    }
+    var lastStatus = "";
+    function notifyStatus() {
+        if (!statusWatchers.length) return;
+        status().then(function (r) {
+            var text = JSON.stringify(r);
+            if (text === lastStatus) return;
+            lastStatus = text;
+            statusWatchers.slice().forEach(function (w) { w(r); });
+        });
+    }
+
+    // The passcode is needed for a finger to count, from now until it is
+    // entered (the lockdown hook; also the latched reasons above).
+    function requirePasscode(why) {
+        var s = load();
+        s.required = s.required ? stronger(s.required, why) : why;
+        endSessions(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: s.required }));
+        save(s);
+    }
+    function endSessions(reply) {
+        Object.keys(sessions).forEach(function (k) {
+            var x = sessions[k];
+            delete sessions[k];
+            try { x.handle.cancel(); } catch (e) { /* gone */ }
+            x.emit(reply);
+        });
+    }
+    function stopEnrolling(reply) {
+        var e = enrolling;
+        enrolling = null;
+        if (!e) return;
+        try { e.handle.cancel(); } catch (x) { /* gone */ }
+        if (reply) e.emit(reply);
+    }
+
+    function validToken(t) {
+        var exp = tokens[String(t || "")];
+        if (!exp) return false;
+        if (deps.now() > exp) {
+            delete tokens[t];
+            return false;
+        }
+        return true;
+    }
+
+    // ---- The device lock service's news of the passcode -------------------------
+    function passcodeEvent(ev) {
+        var s = load();
+        if (ev === "matched") {
+            s.failures = 0;
+            s.required = null;
+            s.passcodeBoot = deps.bootId();
+            s.lastPasscodeAt = deps.now();
+            save(s);
+            return Promise.resolve(ok());
+        }
+        if (ev === "changed") {
+            s.required = s.required ? stronger(s.required, "changed") : "changed";
+            save(s);
+            endSessions(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: s.required }));
+            return Promise.resolve(ok());
+        }
+        if (ev === "removed") {
+            // No passcode, no fingers: a finger only ever stands in for one.
+            stopEnrolling(fail("NO_PASSCODE", "The passcode was turned off"));
+            endSessions(fail("NOT_AVAILABLE", "No fingerprints"));
+            var refs = s.fingers.map(function (f) { return f.ref; });
+            s.fingers = [];
+            s.failures = 0;
+            s.required = null;
+            save(s);
+            return Promise.all(refs.map(function (ref) { return Promise.resolve(deps.reader.remove(ref)).catch(function () {}); }))
+                .then(function () { return ok(); });
+        }
+        return Promise.resolve(fail("BAD_PARAMS", "event: matched, changed or removed"));
+    }
+
+    var methods = {
+        getStatus: function (p, sender, emit) {
+            return status().then(function (r) {
+                if (p.subscribe && emit) {
+                    r.subscribed = true;
+                    statusWatchers.push(emit);
+                }
+                return r;
+            });
+        },
+        authorize: function (p) {
+            return Promise.resolve(deps.passcode.lockMode()).then(function (mode) {
+                if (mode === "none") return fail("NO_PASSCODE", "Set a PIN or password first");
+                return Promise.resolve(deps.passcode.verify(String(p.passCode || ""))).then(function (good) {
+                    if (!good) return fail("WRONG_PASSCODE", "Incorrect passcode");
+                    var t = deps.random();
+                    tokens[t] = deps.now() + TOKEN_MS;
+                    return ok({ token: t, expiresIn: TOKEN_MS / 1000 });
+                });
+            });
+        },
+        enroll: function (p, sender, emit) {
+            if (!validToken(p.token)) return Promise.resolve(fail("NOT_AUTHORIZED", "Enter the passcode first"));
+            if (enrolling) return Promise.resolve(fail("BUSY", "Already enrolling a finger"));
+            var s = load();
+            if (s.fingers.length >= MAX_FINGERS) return Promise.resolve(fail("FULL", "At most " + MAX_FINGERS + " fingerprints"));
+            return Promise.all([Promise.resolve(deps.reader.info()), Promise.resolve(deps.passcode.lockMode())]).then(function (r) {
+                if (!r[0] || !r[0].available) return fail("NOT_AVAILABLE", (r[0] && r[0].reason) || "No fingerprint reader");
+                if (r[1] === "none") return fail("NO_PASSCODE", "Set a PIN or password first");
+                if (enrolling) return fail("BUSY", "Already enrolling a finger");
+                // One user of the reader at a time (fprintd's claim): a
+                // verify in progress gives way.
+                endSessions(fail("CANCELLED", "The reader is enrolling"));
+                var mine = { emit: emit || function () {} };
+                enrolling = mine;
+                var needed = 0;
+                mine.handle = deps.reader.enroll(function (ev) {
+                    if (enrolling !== mine) return;
+                    if (ev.type === "progress") {
+                        needed = ev.needed;
+                        mine.emit(ok({ stage: "progress", done: ev.done, needed: ev.needed }));
+                    } else if (ev.type === "retry") {
+                        mine.emit(ok({ stage: "retry", message: ev.message || "Try again" }));
+                    } else if (ev.type === "done") {
+                        enrolling = null;
+                        var s2 = load();
+                        if (s2.fingers.length >= MAX_FINGERS) {
+                            Promise.resolve(deps.reader.remove(ev.ref)).catch(function () {});
+                            mine.emit(fail("FULL", "At most " + MAX_FINGERS + " fingerprints"));
+                            return;
+                        }
+                        var f = { id: "f" + s2.nextId, name: defaultName(s2.fingers), ref: ev.ref };
+                        s2.nextId++;
+                        s2.fingers.push(f);
+                        save(s2);
+                        log("enrolled " + f.id);
+                        mine.emit(ok({ stage: "done", finger: { id: f.id, name: f.name }, needed: needed, done: needed }));
+                    } else if (ev.type === "failed") {
+                        enrolling = null;
+                        mine.emit(fail("FAILED", ev.message || "The reader could not enrol this finger"));
+                    }
+                });
+                var first = ok({ stage: "started", needed: r[0].stages || 0 });
+                if (p.subscribe) first.subscribed = true;
+                return first;
+            });
+        },
+        cancelEnroll: function () {
+            stopEnrolling(fail("CANCELLED", "Cancelled"));
+            return Promise.resolve(ok());
+        },
+        rename: function (p) {
+            var s = load(), name = cleanName(p.name);
+            var f = s.fingers.filter(function (x) { return x.id === p.id; })[0];
+            if (!f) return Promise.resolve(fail("NOT_FOUND", "No such fingerprint"));
+            if (!name) return Promise.resolve(fail("BAD_PARAMS", "A name is needed"));
+            f.name = name;
+            save(s);
+            return Promise.resolve(ok({ finger: { id: f.id, name: f.name } }));
+        },
+        remove: function (p) {
+            var s = load();
+            var f = s.fingers.filter(function (x) { return x.id === p.id; })[0];
+            if (!f) return Promise.resolve(fail("NOT_FOUND", "No such fingerprint"));
+            // Off the reader first: a print the reader still has would match.
+            return Promise.resolve(deps.reader.remove(f.ref)).then(function () {
+                var s2 = load();
+                s2.fingers = s2.fingers.filter(function (x) { return x.id !== p.id; });
+                save(s2);
+                if (!s2.fingers.length) endSessions(fail("NOT_AVAILABLE", "No fingerprints"));
+                return ok();
+            }, function (e) {
+                return fail("FAILED", "The reader kept it: " + String(e && e.message || e));
+            });
+        },
+        setUnlockEnabled: function (p) {
+            if (typeof p.enabled !== "boolean") return Promise.resolve(fail("BAD_PARAMS", "enabled: true or false"));
+            var s = load();
+            s.unlockEnabled = p.enabled;
+            save(s);
+            if (!p.enabled) {
+                Object.keys(sessions).forEach(function (k) {
+                    if (sessions[k].purpose === "unlock") {
+                        var x = sessions[k];
+                        delete sessions[k];
+                        try { x.handle.cancel(); } catch (e) { /* gone */ }
+                        x.emit(fail("NOT_AVAILABLE", "Unlock with fingerprint is off"));
+                    }
+                });
+            }
+            return Promise.resolve(ok());
+        },
+        // An app's approval: the shell's sheet answers it.
+        authenticate: function (p, sender) {
+            var why = typeof p.reason === "string" ? p.reason.replace(/[\u0000-\u001f\u007f]/g, " ").trim() : "";
+            if (!why || why.length > REASON_MAX)
+                return Promise.resolve(fail("BAD_PARAMS", "reason: what the approval is for, up to " + REASON_MAX + " characters"));
+            var appId = String(deps.appOf(sender) || "");
+            return Promise.all([status(), Promise.resolve(deps.passcode.lockMode()).catch(function () { return "none"; })]).then(function (r) {
+                var st = r[0];
+                // Nothing to approve with: no passcode (an app then goes on
+                // as it would without the API).
+                if (r[1] === "none") return fail("NOT_AVAILABLE", "No passcode is set");
+                var fingerprint = st.available && st.fingers.length > 0 && !st.passcodeRequired;
+                return broker.ask({ appId: appId, reason: why, fingerprint: fingerprint }).then(function (a) {
+                    if (a && a.error) return fail(a.error, a.errorText || a.error);
+                    return ok({ approved: !!(a && a.approved) });
+                });
+            });
+        },
+        "phoenix/verify": function (p, sender, emit) {
+            if (!deps.isShell(sender)) return Promise.resolve(fail("DENIED", "Only the shell reads fingers"));
+            var session = String(p.session || "default"), purpose = p.purpose === "prompt" ? "prompt" : "unlock";
+            var s = load();
+            return status().then(function (st) {
+                if (!st.available) return fail("NOT_AVAILABLE", st.reason || "No fingerprint reader");
+                if (!s.fingers.length) return fail("NOT_AVAILABLE", "No fingerprints");
+                if (st.lockMode === "none") return fail("NOT_AVAILABLE", "No passcode is set");
+                if (purpose === "unlock" && s.unlockEnabled === false) return fail("NOT_AVAILABLE", "Unlock with fingerprint is off");
+                if (st.passcodeRequired) return fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: st.passcodeRequired });
+                if (enrolling) return fail("BUSY", "The reader is enrolling");
+                if (sessions[session]) {
+                    try { sessions[session].handle.cancel(); } catch (e) { /* gone */ }
+                    delete sessions[session];
+                }
+                var mine = { emit: emit || function () {}, purpose: purpose };
+                sessions[session] = mine;
+                function end() {
+                    if (sessions[session] !== mine) return false;
+                    delete sessions[session];
+                    try { mine.handle.cancel(); } catch (e) { /* gone */ }
+                    return true;
+                }
+                mine.handle = deps.reader.verify(function (ev) {
+                    if (sessions[session] !== mine) return;
+                    var s2 = load();
+                    if (ev.type === "match") {
+                        var f = s2.fingers.filter(function (x) { return ev.ref !== undefined && ev.ref !== null && x.ref === ev.ref; })[0];
+                        // A print the reader has and Phoenix does not (left
+                        // from before a wipe): not one of the user's.
+                        if (ev.ref !== undefined && ev.ref !== null && !f) ev = { type: "nomatch" };
+                        else {
+                            // Checked again at the match: a reason may have
+                            // come while the finger was down.
+                            var why = reason(s2);
+                            end();
+                            if (why) {
+                                mine.emit(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: why }));
+                                return;
+                            }
+                            s2.failures = 0;
+                            save(s2);
+                            mine.emit(ok({ event: "match", id: f ? f.id : "" }));
+                            return;
+                        }
+                    }
+                    if (ev.type === "nomatch") {
+                        s2.failures = (s2.failures | 0) + 1;
+                        var left = Math.max(0, MAX_FAILURES - s2.failures);
+                        if (!left) {
+                            s2.required = s2.required ? stronger(s2.required, "failures") : "failures";
+                            end();
+                        }
+                        save(s2);
+                        var r = ok({ event: "nomatch", failuresLeft: left });
+                        if (!left) r.passcodeRequired = s2.required;
+                        mine.emit(r);
+                    } else if (ev.type === "retry") {
+                        mine.emit(ok({ event: "retry", message: ev.message || "Try again" }));
+                    } else if (ev.type === "failed") {
+                        end();
+                        mine.emit(fail("FAILED", ev.message || "The reader stopped"));
+                    }
+                });
+                var first = ok({ event: "started", session: session, failuresLeft: st.failuresLeft });
+                if (p.subscribe) first.subscribed = true;
+                return first;
+            });
+        },
+        "phoenix/cancelVerify": function (p, sender) {
+            if (!deps.isShell(sender)) return Promise.resolve(fail("DENIED", "Only the shell reads fingers"));
+            var x = sessions[String(p.session || "default")];
+            if (x) {
+                delete sessions[String(p.session || "default")];
+                try { x.handle.cancel(); } catch (e) { /* gone */ }
+                x.emit(fail("CANCELLED", "Cancelled"));
+            }
+            return Promise.resolve(ok());
+        },
+        "phoenix/prompts": function (p, sender, emit) {
+            if (!deps.isShell(sender)) return Promise.resolve(fail("DENIED", "Only the shell shows approvals"));
+            if (p.subscribe && emit) broker.watch(function (prompt) { emit(ok({ subscribed: true, prompt: prompt })); });
+            var r = ok({ prompt: broker.current() });
+            if (p.subscribe) r.subscribed = true;
+            return Promise.resolve(r);
+        },
+        "phoenix/answer": function (p, sender) {
+            if (!deps.isShell(sender)) return Promise.resolve(fail("DENIED", "Only the shell answers approvals"));
+            if (!broker.answer(String(p.token || ""), !!p.approved))
+                return Promise.resolve(fail("NOT_FOUND", "No such approval"));
+            return Promise.resolve(ok());
+        },
+        "phoenix/lockdown": function (p, sender) {
+            if (!deps.isShell(sender) && !deps.isSystemManager(sender))
+                return Promise.resolve(fail("DENIED", "Only the system asks for the passcode"));
+            requirePasscode("lockdown");
+            return Promise.resolve(ok());
+        },
+        "phoenix/passcode": function (p, sender) {
+            if (!deps.isSystemManager(sender)) return Promise.resolve(fail("DENIED", "Only the device lock service tells of the passcode"));
+            return passcodeEvent(p.event);
+        }
+    };
+
+    function unwatch(emit) {
+        statusWatchers = statusWatchers.filter(function (w) { return w !== emit; });
+        broker.unwatch(emit);
+    }
+
+    return {
+        methods: methods,
+        unwatch: unwatch,
+        // The simulator's runtime and the tests: the same as the bus methods.
+        passcodeEvent: passcodeEvent,
+        requirePasscode: requirePasscode,
+        status: status,
+        notifyStatus: notifyStatus,
+        broker: broker
+    };
+}
+
+// Where approvals wait for the shell: one at a time, in turn (at most
+// MAX_PROMPTS), one per app. ask() -> Promise<{approved} | {error}>.
+// store (optional): {get() -> {queue: [...], answers: {token: bool}},
+// set(obj), onChange(fn)}, for pages that share it (the simulator's).
+function createPromptBroker(o) {
+    var watchers = [];
+    var local = { queue: [], answers: {} };
+    var store = o.store || { get: function () { return local; }, set: function (v) { local = v; }, onChange: null };
+    var waiting = {};   // token -> resolve, in this process
+    var lastShown = "";
+
+    function read() {
+        var v = store.get() || {};
+        return { queue: Array.isArray(v.queue) ? v.queue : [], answers: v.answers || {} };
+    }
+    function current() {
+        var q = read().queue, now = o.now();
+        var live = q.filter(function (x) { return x.expires > now; });
+        return live.length ? { token: live[0].token, appId: live[0].appId, reason: live[0].reason, fingerprint: !!live[0].fingerprint } : null;
+    }
+    function changed() {
+        var c = current(), text = JSON.stringify(c);
+        if (text !== lastShown) {
+            lastShown = text;
+            watchers.slice().forEach(function (w) { w(c); });
+        }
+        // An answer for one of this process's.
+        var v = read();
+        Object.keys(waiting).forEach(function (t) {
+            if (v.answers[t] !== undefined) {
+                var a = v.answers[t];
+                var fn = waiting[t];
+                delete waiting[t];
+                delete v.answers[t];
+                store.set(v);
+                fn(typeof a === "object" ? a : { approved: !!a });
+            }
+        });
+    }
+    if (store.onChange) store.onChange(changed);
+
+    function settle(v, token, answer) {
+        v.queue = v.queue.filter(function (x) { return x.token !== token; });
+        v.answers[token] = answer;
+        store.set(v);
+    }
+
+    return {
+        ask: function (req) {
+            var v = read(), now = o.now();
+            v.queue = v.queue.filter(function (x) { return x.expires > now; });
+            if (v.queue.some(function (x) { return x.appId === req.appId; }))
+                return Promise.resolve({ error: "BUSY", errorText: "This app is already asking" });
+            if (v.queue.length >= MAX_PROMPTS)
+                return Promise.resolve({ error: "BUSY", errorText: "Too many approvals waiting" });
+            var token = o.random();
+            v.queue.push({ token: token, appId: req.appId, reason: req.reason, fingerprint: !!req.fingerprint, expires: now + PROMPT_MS });
+            store.set(v);
+            return new Promise(function (resolve) {
+                waiting[token] = resolve;
+                changed();
+                // Unanswered (no shell): no.
+                if (o.setTimeout) o.setTimeout(function () {
+                    if (!waiting[token]) return;
+                    var v2 = read();
+                    settle(v2, token, { approved: false });
+                    changed();
+                }, PROMPT_MS);
+            });
+        },
+        answer: function (token, approved) {
+            var v = read();
+            if (!v.queue.some(function (x) { return x.token === token; })) return false;
+            settle(v, token, { approved: approved });
+            changed();
+            return true;
+        },
+        current: current,
+        watch: function (fn) { watchers.push(fn); },
+        unwatch: function (fn) { watchers = watchers.filter(function (w) { return w !== fn; }); },
+        changed: changed
+    };
+}
+
+var api = {
+    SERVICE: SERVICE, METHODS: METHODS, STREAMS: STREAMS, MAX_FINGERS: MAX_FINGERS, MAX_FAILURES: MAX_FAILURES,
+    PASSCODE_INTERVAL_MS: PASSCODE_INTERVAL_MS, TOKEN_MS: TOKEN_MS,
+    createBiometric: createBiometric, createPromptBroker: createPromptBroker, fallbackReason: fallbackReason, emptyState: emptyState
+};
+if (typeof module !== "undefined" && module.exports) module.exports = api;

@@ -41,11 +41,11 @@ scarthgap, Qt 6.8.1) and meta-webosose `d7ed46c`.
 | R. Recovery and factory reset | 0 | 1 | 1 | 1 | 3 |
 | G. Debugging a device | 1 | 3 | 1 | 0 | 5 |
 | P. Performance on a Pi 4 | 0 | 0 | 3 | 0 | 3 |
-| X. Security | 1 | 2 | 3 | 1 | 7 |
+| X. Security | 1 | 2 | 4 | 1 | 8 |
 | L. Licences | 1 | 2 | 1 | 0 | 4 |
 | Q. What the platform needs on the device (PLATFORM.md 12) | 2 | 2 | 3 | 1 | 8 |
 | H. Per device | 0 | 2 | 2 | 5 | 9 |
-| **Total** | **18** | **33** | **34** | **11** | **96** |
+| **Total** | **18** | **33** | **35** | **11** | **97** |
 
 **The few that would stop the first image outright**, all fixed here:
 phoenix-apps' `FILES` left 580 installed files unpackaged (do_package's
@@ -234,6 +234,7 @@ its owner. Counts are on 10 October 2026.
 | X5 | The update and catalog keys | 🟡 | platform | Pinned production keys in `sources.json`, `catalog.json` and the RAUC keyring (U3, Q1-Q2) |
 | X6 | Accounts holds connector sign-in groups (interim) | 🟡 | Synergy | A template's sign-in page (`validator.customUI`) is a frame of Accounts' card and calls with Accounts' groups, so Accounts holds each Phoenix connector's narrow sign-in group, only the methods its page calls (`compat/app-permissions.json`; the owner's decision, 27 November 2026): `phoenix.dav.validate`, `.fediverse.signin`, `.telegram.signin`, `.drives.signin`, and `.bluesky`, `.google`, `.linkedin`, `.microsoft`, `.slack`, `.todoist`, `.zoom` (the kit's ConnectorWizard.js: providerInfo, checkCredentials, signIn), `.matrix` (signInOptions, checkCredentials, signIn), `.xmpp` (checkCredentials), `.deltachat` (available, checkCredentials) `.signin`. Posting, sending, syncing and files stay refused (`tools/test-devicecheck.py`). The cost: any page in Accounts' frame holds all of them, so the catalogs refuse a third-party connector's own sign-in page (connector rule C17); those use the standard sign-in. The device checks it too (28 November 2026), for packages that never went through a catalog (a Developer Mode sideload, `nova install`, a Preware feed): the Marketplace's service refuses such a package at install (`THIRD_PARTY_SIGNIN`), and before it frames any template's own sign-in page the accounts library (compat overlay `lib/accounts/source/cross-app.js`) asks it (`org.webosphoenix.service.packages/checkSignInPage`, group `phoenix.packages.signin` for Accounts, Calendar and Email): only a page of an app built into the image, or of Phoenix's own package (the connectors the image came with, or one installed from a Phoenix catalog the device ships with), for a template that package carries, is framed; otherwise Accounts shows C17's words and Back (`apps/marketplace/service/service.test.ts`, `tools/test-accounts.cjs`). Closed 28 November 2026: no install replaces an app another publisher installed or a built-in one, Developer Mode included (`nova install` goes through the Marketplace's service, `sideload`; the only holder of OSE's installer groups, `tools/test-devicecheck.py`). Ends with X7 |
 | X7 | Per-connector sign-in isolation | ⬜ | Synergy, device shell | **Blocker for third-party connectors** with sign-in pages of their own: each page must run under its own connector's app id, holding only its own group, before C17 can be lifted for them and before X6's groups leave Accounts ([ROADMAP.md](ROADMAP.md), M4) |
+| X8 | The fingerprint service's D-Bus client | ⬜ | platform | `com.webosphoenix.biometric` (`services/biometric`) reaches fprintd (`net.reactivated.Fprint`, for a mainline device's reader) through the `dbus-next` Node module, which the image does not have yet (a recipe for it, or the package vendored into the service as install-rootfs.py does npm dependencies); without it the reader says it is not available. Only for `device.json` `fingerprint.backend` "fprintd"; no first target has one (the Communicator's is Halium's: docs/CLICKS-COMMUNICATOR.md, 3). Known finding of `check-image.py` |
 
 ## L. Licences
 

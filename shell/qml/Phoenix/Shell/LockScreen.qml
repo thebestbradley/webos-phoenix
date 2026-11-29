@@ -11,6 +11,19 @@
 // password set, typing on a hardware keyboard opens the panel with what
 // was typed in it (typeKey, below), and a PIN whose length the service
 // knows unlocks as its last digit goes in, with no Done (UnlockPanel).
+//
+// Fingerprint (Phoenix's own; webOS 1 to 3 had no reader): with a finger
+// enrolled and "Unlock with fingerprint" on (Settings > Screen & Lock >
+// Fingerprints), the reader is read while the device is locked, and a
+// match unlocks it (waking the screen) as the right passcode would: past
+// the padlock, the panel and "Lock after". It never replaces the passcode:
+// the fingerprint service (services/biometric) takes a finger only while
+// the passcode was entered since the last restart, within 48 hours, before
+// 5 failed fingers in a row, and not since it was changed or a lockdown
+// asked for it; otherwise the lock screen says why and the passcode
+// unlocks as before. A failed finger shows "Not recognized" and shakes; it
+// counts toward the finger's own limit, never the passcode's tries or a
+// policy's wipe (biometric.js says why).
 
 import QtQuick
 
@@ -24,6 +37,8 @@ Item {
     property var source
     property url wallpaper: ""
     property bool locked: true
+    // The fingerprint reader (Biometric.qml), or null.
+    property var biometric: null
     // Asking for the PIN or password.
     readonly property bool pinEntry: unlockPanel.shown
     readonly property alias unlockPanel: unlockPanel
@@ -461,6 +476,68 @@ Item {
         _typeAsk++;
         _typedAhead = [];
         _typeAsking = false;
+    }
+
+    // ---- Fingerprint (services/biometric) ---------------------------------------
+    // Read while locked, with a finger set up and allowed now (the service
+    // says: biometric.canUnlock), not in dock mode, with a call ringing (the
+    // padlock answers it) or while a security policy's dialog or new
+    // passcode is up (the policy asks for the passcode itself).
+    readonly property bool fingerprintArmed: !!biometric && biometric.canUnlock && locked && !dockMode && !incomingCall
+                                             && dialogState === "" && setupNew === ""
+    onFingerprintArmedChanged: _armFingerprint()
+    onBiometricChanged: _armFingerprint()
+    function _armFingerprint() {
+        if (!biometric)
+            return;
+        if (fingerprintArmed) {
+            if (!biometric.verifying("unlock"))
+                biometric.verify("unlock", "unlock", _fingerprintEvent);
+        } else {
+            biometric.cancelVerify("unlock");
+        }
+    }
+    // What the last read said ("Not recognized"), for a moment.
+    property string fingerprintNote: ""
+    Timer {
+        id: fingerprintNoteTimer
+        interval: 2500
+        onTriggered: lock.fingerprintNote = ""
+    }
+    // The passcode is needed in place of a finger now, and why.
+    readonly property string fingerprintRequiredText: biometric && biometric.unlockSetUp && biometric.passcodeRequired !== ""
+        ? biometric.requiredText(biometric.passcodeRequired, biometric.status.lockMode) : ""
+    function _fingerprintEvent(r) {
+        if (!locked || !r)
+            return;
+        if (r.returnValue === false) {
+            // The passcode is needed now (the status says why) or the reader
+            // stopped; armed again when it can be.
+            biometric.refresh();
+            return;
+        }
+        if (r.event === "match") {
+            fingerprintNote = "";
+            unlockPanel.shown = false;
+            _resetSecurityStates();
+            cancelTyping();
+            wakeRequested();
+            unlockRequested();
+        } else if (r.event === "nomatch") {
+            wakeRequested();
+            fingerprintNote = r.failuresLeft > 0 ? qsTr("Not recognized. Try again")
+                                                 : biometric.requiredText("failures", biometric.status.lockMode);
+            fingerprintNoteTimer.restart();
+            if (!Theme.reduceMotion)
+                fingerprintShake.restart();
+            if (unlockPanel.shown)
+                unlockPanel.shake();
+            if (r.failuresLeft === 0)
+                biometric.refresh();
+        } else if (r.event === "retry") {
+            fingerprintNote = String(r.message || "");
+            fingerprintNoteTimer.restart();
+        }
     }
 
     // LockWindow::slotPasswordSubmitted (:1341-1534).
@@ -902,6 +979,47 @@ Item {
                     hideHelp.restart();
             }
             onCanceled: if (!lock.incomingCall) hideHelp.restart()
+        }
+    }
+
+    // The fingerprint's note: a failed read, or why the passcode is needed
+    // in place of a finger; under the padlock, or under the panel.
+    Row {
+        id: fingerprintNoteRow
+        objectName: "fingerprintNote"
+        readonly property string text: lock.fingerprintNote !== "" ? lock.fingerprintNote : lock.fingerprintRequiredText
+        property real shakeOffset: 0
+        visible: lock.locked && !lock.dockMode && text !== "" && lock.dialogState === "" && !lock.helpShown
+        spacing: Theme.px(8)
+        x: Theme.centred(lock.width, width) + shakeOffset
+        // Under the padlock (the dashboard and the banner are above it).
+        y: Math.min(lock.height - height - Theme.px(8),
+                    unlockPanel.shown ? unlockPanel.y + unlockPanel.height + Theme.px(8) : padlock.homeY + padlock.height + Theme.px(14))
+        FingerprintGlyph {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.px(22)
+            height: Theme.px(22)
+            color: lock.fingerprintNote !== "" && lock.fingerprintNote.indexOf(qsTr("Not recognized")) === 0 ? "#ff6b5e" : Theme.text
+        }
+        Text {
+            objectName: "fingerprintNoteText"
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, lock.width - Theme.px(60))
+            wrapMode: Text.Wrap
+            text: fingerprintNoteRow.text
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.px(15)
+            font.bold: true
+            style: Text.Outline
+            styleColor: "#80000000"
+        }
+        SequentialAnimation {
+            id: fingerprintShake
+            NumberAnimation { target: fingerprintNoteRow; property: "shakeOffset"; to: -Theme.px(10); duration: 50 }
+            NumberAnimation { target: fingerprintNoteRow; property: "shakeOffset"; to: Theme.px(10); duration: 80 }
+            NumberAnimation { target: fingerprintNoteRow; property: "shakeOffset"; to: -Theme.px(6); duration: 70 }
+            NumberAnimation { target: fingerprintNoteRow; property: "shakeOffset"; to: 0; duration: 50 }
         }
     }
 

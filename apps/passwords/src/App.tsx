@@ -20,6 +20,11 @@
 //     grace the user chooses; at once by default) and after an idle time
 //     (@phoenix/secrets AutoLock)
 //   - copied values are cleared from the clipboard after a while
+//   - showing or copying a password (or another protected field) asks the
+//     user first, by finger or the device passcode, on the system's sheet
+//     (com.webosphoenix.biometric authenticate; docs/CLICKS-COMMUNICATOR.md,
+//     3): once per entry opened. The app hears only yes or no. A device
+//     with no passcode has nothing to ask with: it shows them as before
 //   - nothing is logged
 //
 // Launch params: {target: "/media/internal/.../x.kdbx"} opens that file
@@ -29,7 +34,7 @@
 // saves it.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { apps } from "@phoenix/luna";
+import { apps, approved } from "@phoenix/luna";
 import { useLaunchParams } from "@phoenix/luna/react";
 import {
     BackProvider, Button, cx, Dialog, Divider, ErrorText, Glyph, ListSelector, Note, PageHeader, PopupMenu, Row, Slider, Spinner, TextField,
@@ -226,11 +231,21 @@ function NewDatabaseDialog({ onClose, onCreated }: { onClose: () => void; onCrea
 
 // ---- Unlocked: one entry ---------------------------------------------------------------------
 
-function FieldRow({ label, value, secret, onCopy, testId, multiline }: {
+function FieldRow({ label, value, secret, onCopy, testId, multiline, approve }: {
     label: string; value: string; secret?: boolean; onCopy?: () => void; testId: string; multiline?: boolean;
+    /** A secret's show and copy: the user's approval first (EntryDetail's). */
+    approve?: (what: string) => Promise<boolean>;
 }) {
     const [shown, setShown] = useState(false);
     if (!value) return null;
+    const ask = async (what: string) => !secret || !approve || await approve(what);
+    const toggle = async () => {
+        if (shown) setShown(false);
+        else if (await ask(`Show the ${label.toLowerCase()}`)) setShown(true);
+    };
+    const copyIt = async () => {
+        if (onCopy && await ask(`Copy the ${label.toLowerCase()}`)) onCopy();
+    };
     return (
         <div className="pw-field" data-testid={testId}>
             <div className="pw-field-label">{label}</div>
@@ -240,12 +255,12 @@ function FieldRow({ label, value, secret, onCopy, testId, multiline }: {
                 </div>
                 {secret && (
                     <button type="button" className="pw-icon-button" aria-label={shown ? "Hide" : "Show"} aria-pressed={shown}
-                            data-testid={`${testId}-show`} onClick={() => setShown(!shown)}>
+                            data-testid={`${testId}-show`} onClick={() => void toggle()}>
                         <EyeIcon size={20} off={shown} />
                     </button>
                 )}
                 {onCopy && (
-                    <button type="button" className="pw-icon-button" aria-label={`Copy ${label}`} data-testid={`${testId}-copy`} onClick={onCopy}>
+                    <button type="button" className="pw-icon-button" aria-label={`Copy ${label}`} data-testid={`${testId}-copy`} onClick={() => void copyIt()}>
                         <Glyph name="copy" size={20} />
                     </button>
                 )}
@@ -284,6 +299,21 @@ function EntryDetail({ db, entry, onCopy, onEdit, onDelete, onClose }: {
     useBack(() => { onClose(); return true; });
     const url = text(entry, "URL");
     const openUrl = /^https?:\/\//i.test(url) ? url : "";
+    // The user's approval for this entry's secrets, asked once while it is
+    // open (the system's sheet: a finger or the device passcode).
+    const ok = useRef(false);
+    const [denied, setDenied] = useState("");
+    const approve = async (what: string) => {
+        if (ok.current) return true;
+        setDenied("");
+        try {
+            ok.current = await approved(`${what} for ${entryTitle(entry)}`);
+        } catch {
+            ok.current = false;
+        }
+        if (!ok.current) setDenied("Not approved.");
+        return ok.current;
+    };
     return (
         <div className="pw-detail" data-testid="entry-detail">
             <div className="pw-detail-title">
@@ -293,15 +323,17 @@ function EntryDetail({ db, entry, onCopy, onEdit, onDelete, onClose }: {
             <div className="pw-path">{groupPath(entry.parentGroup).join(" › ")}</div>
             <div className="pw-fields">
                 <FieldRow label="User name" value={text(entry, "UserName")} testId="field-username" onCopy={() => onCopy(text(entry, "UserName"), "User name")} />
-                <FieldRow label="Password" value={text(entry, "Password")} secret testId="field-password" onCopy={() => onCopy(text(entry, "Password"), "Password")} />
+                <FieldRow label="Password" value={text(entry, "Password")} secret testId="field-password" approve={approve}
+                          onCopy={() => onCopy(text(entry, "Password"), "Password")} />
                 <TotpRow entry={entry} onCopy={(c) => onCopy(c, "One-time code")} />
                 <FieldRow label="Website" value={url} testId="field-url" onCopy={() => onCopy(url, "Website")} />
                 {customFields(entry).map((f) => (
                     <FieldRow key={f.name} label={f.name} value={text(entry, f.name)} secret={f.protected} testId={`field-custom-${f.name}`}
-                              onCopy={() => onCopy(text(entry, f.name), f.name)} />
+                              approve={approve} onCopy={() => onCopy(text(entry, f.name), f.name)} />
                 ))}
                 <FieldRow label="Notes" value={text(entry, "Notes")} multiline testId="field-notes" />
             </div>
+            {denied && <ErrorText testId="entry-denied">{denied}</ErrorText>}
             {entry.times.lastModTime && <div className="pw-modified">Changed {entry.times.lastModTime.toLocaleString()}</div>}
             <div className="pw-actions">
                 {openUrl && <button type="button" className="pw-action" onClick={() => void apps.launch("com.palm.app.browser", { target: openUrl })}>Open Website</button>}

@@ -131,8 +131,21 @@ check("clicks-communicator: the simulator draws the light on an edge",
       cc_profile.get("light", {}).get("edge") in ("left", "right", "top", "bottom") and 0 <= cc_profile["light"].get("at", -1) <= 1)
 check("minimal-phone-2: no notification light until it is confirmed", "notificationLight" not in mp
       and "light" not in mp_profile and "notification light" in mp_profile.get("notes", ""))
+# The fingerprint reader (docs/CLICKS-COMMUNICATOR.md, 3): the
+# Communicator's is in the space bar, Android's HAL through Halium; the
+# Minimal Phone 2's is unconfirmed: none.
+fp = cc.get("fingerprint", {})
+check("clicks-communicator: the fingerprint reader in the space bar, through Halium",
+      fp == {"backend": "halium", "sensor": "spacebar"}, str(fp))
+check("minimal-phone-2: no fingerprint reader until it is confirmed", "fingerprint" not in mp
+      and "fingerprint" in mp_profile.get("notes", ""))
 for p in profiles:
     cfg = json.load(open(os.path.join(FILES, p["config"], "device.json")))
+    if "fingerprint" in cfg:
+        fpk = cfg["fingerprint"]
+        check(p["id"] + ": fingerprint's keys are known ones", set(fpk) <= {"backend", "sensor"}, str(fpk))
+        check(p["id"] + ": fingerprint.backend is fprintd or halium", fpk.get("backend") in ("fprintd", "halium"), str(fpk))
+        check(p["id"] + ": fingerprint.sensor is a name", isinstance(fpk.get("sensor", ""), str))
     if "notificationLight" in cfg:
         nlk = cfg["notificationLight"]
         check(p["id"] + ": notificationLight's keys are known ones", set(nlk) <= {"led", "multicolor"}, str(nlk))

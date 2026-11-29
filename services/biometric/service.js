@@ -1,0 +1,126 @@
+// Copyright (c) 2026 webOS Phoenix contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The com.webosphoenix.biometric Luna service on a device: registers the
+// methods of biometric.js with webos-service (OSE's
+// nodejs-module-webos-service), its reader chosen by /etc/phoenix/device.json
+// "fingerprint" (backends.js: fprintd over the system D-Bus, or the Halium
+// bridge; none without the key). run-js-service starts it (sysbus/); the
+// shell subscribes to it at start.
+// Its state (the fingers' names and ids, the reader's handle for each, the
+// counters; never a template) is /var/lib/phoenix/biometric/state.json (0600).
+// fprintd needs a D-Bus client: dbus-next, when the image has it
+// (docs/CLICKS-COMMUNICATOR.md, 3: what a device port provides); without it
+// the reader says it is not available. fprintd's polkit actions
+// (net.reactivated.fprint.device.enroll / .verify) allow root, which
+// run-js-service's services are.
+// STATUS: written against webos-service's API and fprintd's; not yet run on
+// a device.
+
+"use strict";
+
+var crypto = require("crypto");
+var fs = require("fs");
+var path = require("path");
+var Service = require("webos-service");
+var bio = require("./biometric");
+var backends = require("./backends");
+
+var DIR = "/var/lib/phoenix/biometric";
+var STATE = path.join(DIR, "state.json");
+var DEVICE = process.env.PHOENIX_DEVICE_CONFIG || "/etc/phoenix/device.json";
+// The shell's bus name (luna-surfacemanager).
+var SHELL_NAMES = ["com.webos.surfacemanager"];
+var SYSTEMMANAGER = "com.palm.systemmanager";
+
+var service = new Service(bio.SERVICE);
+
+function writeAtomic(file, text, mode) {
+    fs.mkdirSync(DIR, { recursive: true, mode: 448 });
+    fs.writeFileSync(file + ".new", text, { mode: mode });
+    fs.renameSync(file + ".new", file);
+}
+function call(uri, params) {
+    return new Promise(function (resolve) {
+        service.call(uri, params, function (m) { resolve(m.payload || {}); });
+    });
+}
+function deviceConfig() {
+    try { return JSON.parse(fs.readFileSync(DEVICE, "utf8")).fingerprint || null; } catch (e) { return null; }
+}
+function bootId() {
+    try { return fs.readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(); } catch (e) { return ""; }
+}
+
+// dbus-next's system bus as backends.js's connection.
+function dbusNext() {
+    var dbus = require("dbus-next");
+    var bus = dbus.systemBus();
+    return {
+        proxy: function (name, objectPath, iface) {
+            return bus.getProxyObject(name, objectPath).then(function (obj) {
+                var i = obj.getInterface(iface);
+                var props = obj.getInterface("org.freedesktop.DBus.Properties");
+                return {
+                    call: function (method) {
+                        var args = Array.prototype.slice.call(arguments, 1);
+                        return i[method].apply(i, args);
+                    },
+                    on: function (signal, fn) { i.on(signal, fn); },
+                    off: function (signal, fn) { i.removeListener(signal, fn); },
+                    get: function (prop) { return props.Get(iface, prop).then(function (v) { return v && v.value; }); }
+                };
+            });
+        }
+    };
+}
+
+var reader = backends.chooseBackend(deviceConfig(), {
+    bus: dbusNext,
+    user: "root",
+    log: function (m) { console.error("[biometric] " + m); }
+});
+
+var core = bio.createBiometric({
+    state: {
+        load: function () { try { return JSON.parse(fs.readFileSync(STATE, "utf8")); } catch (e) { return null; } },
+        save: function (obj) { writeAtomic(STATE, JSON.stringify(obj), 384); }
+    },
+    reader: reader,
+    passcode: {
+        verify: function (pass) {
+            return call("luna://com.palm.systemmanager/matchDevicePasscode", { passCode: pass }).then(function (r) { return r.returnValue !== false && !!r.succeeded; });
+        },
+        lockMode: function () {
+            return call("luna://com.palm.systemmanager/getDeviceLockMode", {}).then(function (r) { return r.returnValue !== false && r.lockMode ? r.lockMode : "none"; });
+        }
+    },
+    now: function () { return Date.now(); },
+    bootId: bootId,
+    random: function () { return crypto.randomBytes(24).toString("base64url"); },
+    setTimeout: setTimeout,
+    isShell: function (sender) { return SHELL_NAMES.indexOf(String(sender || "")) >= 0; },
+    isSystemManager: function (sender) { return String(sender || "") === SYSTEMMANAGER; },
+    // A web app's calls come as its app id, WebAppMgr's process number after
+    // a dash on some builds.
+    appOf: function (sender) { return String(sender || "").replace(/-\d+$/, ""); },
+    log: function (m) { console.error("[biometric] " + m); }
+});
+
+bio.METHODS.forEach(function (name) {
+    service.register(name, function (message) {
+        var p = message.payload || {};
+        var sender = message.applicationID || message.senderServiceName || message.sender || "";
+        var streaming = bio.STREAMS.indexOf(name) >= 0 && p.subscribe && message.isSubscription;
+        var emit = streaming ? function (r) { message.respond(r); } : null;
+        if (emit) message.on("cancel", function () {
+            core.unwatch(emit);
+            if (name === "enroll") core.methods.cancelEnroll({}, sender);
+            if (name === "phoenix/verify") core.methods["phoenix/cancelVerify"]({ session: p.session }, sender);
+        });
+        core.methods[name](p, sender, emit).then(function (reply) { message.respond(reply); });
+    });
+});
+
+// Kept running: enrolments in progress and the approvals waiting live here.
+service.activityManager.create("keepAlive", function () {});

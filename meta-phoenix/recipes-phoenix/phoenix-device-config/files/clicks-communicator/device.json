@@ -19,5 +19,9 @@
     "notificationLight": {
         "led": "",
         "multicolor": true
+    },
+    "fingerprint": {
+        "backend": "halium",
+        "sensor": "spacebar"
     }
 }

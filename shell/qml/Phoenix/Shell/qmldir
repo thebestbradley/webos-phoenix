@@ -83,3 +83,6 @@ DeviceServices 1.0 DeviceServices.qml
 ClipStrip 1.0 ClipStrip.qml
 KeyboardButton 1.0 KeyboardButton.qml
 SignInBar 1.0 SignInBar.qml
+Biometric 1.0 Biometric.qml
+BiometricSheet 1.0 BiometricSheet.qml
+FingerprintGlyph 1.0 FingerprintGlyph.qml

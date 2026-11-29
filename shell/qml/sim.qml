@@ -84,6 +84,11 @@ Item {
     // configures it; --zoom: the screen shown smaller than its pixels.
     readonly property var simDeviceProfile: typeof simDevice !== "undefined" && simDevice && simDevice.id ? simDevice : null
     readonly property real zoom: typeof simZoom !== "undefined" && simZoom > 0 ? simZoom : 1
+    // The fingerprint reader phoenix-sim gives the runtime (host.json
+    // "fingerprint": the profile's device.json, or its own without
+    // --device): its sensor's name ("spacebar": the Communicator's), "" none.
+    readonly property bool hasFingerprint: typeof simFingerprint !== "undefined" && !!simFingerprint && simFingerprint.sensor !== undefined
+    readonly property string fingerprintSensor: hasFingerprint ? String(simFingerprint.sensor || "") : ""
     // The panel's pixels per mm (its diagonal), and a keyboard under the
     // screen in those pixels (phoenix-sim makes the window that much
     // taller: sim/main.cpp).
@@ -93,6 +98,13 @@ Item {
         ? Math.round(simDeviceProfile.keyboard.height * panelPixelsPerMm) : 0
     // The device's buttons: a profile's (device-profiles.json, and the
     // ringer switch where its device.json has one), else all of them.
+    // A touch on the fingerprint reader (Device > Fingerprint): heard by
+    // whoever reads it (the lock screen, the approval sheet, Settings
+    // enrolling); a sensor no one reads ignores it.
+    function fingerprintTouch(kind) {
+        if (!windows.fingerprintTouch(kind))
+            console.info("phoenix-sim: nothing is reading the fingerprint reader now");
+    }
     function hasButton(id) {
         if (!simDeviceProfile)
             return true;
@@ -214,6 +226,9 @@ Item {
         layout: status.hardwareKeyboardPrefs && status.hardwareKeyboardPrefs.layout ? status.hardwareKeyboardPrefs.layout : "auto"
         keySurface: Object.keys(DeviceConfig.keySurface).length > 0
         orange: DeviceConfig.orangeKey !== ""
+        fingerprintSensor: root.fingerprintSensor === "spacebar"
+        fingerprintMode: windows.fingerprintMode
+        fingerprintDown: windows.fingerprintDown
     }
     // Its Orange characters, where the device's device.json has none (the
     // Communicator's legends are not known yet: SimHardwareKeyboard).
@@ -1143,6 +1158,30 @@ Item {
           tip: qsTr("Clear what the light shows, as unlocking does"),
           enabled: function () { return DeviceConfig.hasNotificationLight; },
           run: function () { shell.notificationLight.seen(); } },
+        // The fingerprint reader (the runtime's com.webosphoenix.biometric
+        // over the simulator's fake one): a finger it has, one it does not,
+        // and lifting it (an enrolment wants a lift between touches).
+        { id: "fingerprintEnrolled", menu: "device", submenu: qsTr("Fingerprint"), text: qsTr("Touch with Enrolled Finger"), keys: ["Ctrl+F2"],
+          tip: qsTr("A finger the reader has: unlocks, approves; while enrolling, one more touch"),
+          enabled: function () { return root.hasFingerprint; },
+          run: function () { root.fingerprintTouch("enrolled"); } },
+        { id: "fingerprintUnknown", menu: "device", submenu: qsTr("Fingerprint"), text: qsTr("Touch with Unknown Finger"), keys: ["Ctrl+F4"],
+          tip: qsTr("A finger the reader does not have: not recognized (five in a row and the passcode is needed)"),
+          enabled: function () { return root.hasFingerprint; },
+          run: function () { root.fingerprintTouch("unknown"); } },
+        { id: "fingerprintLift", menu: "device", submenu: qsTr("Fingerprint"), text: qsTr("Lift Finger"), keys: ["Ctrl+F6"],
+          tip: qsTr("The finger off the sensor"),
+          enabled: function () { return root.hasFingerprint; },
+          run: function () { windows.fingerprintLift(); } },
+        { id: "fingerprintApproval", menu: "device", submenu: qsTr("Fingerprint"), text: qsTr("Ask for Approval"),
+          tip: qsTr("Settings asks for the user's approval, as an app would (com.webosphoenix.biometric authenticate): the system's sheet"),
+          enabled: function () { return root.hasFingerprint; },
+          run: function () {
+              windows.lunaCallAs("org.webosphoenix.settings", "luna://com.webosphoenix.biometric/authenticate",
+                                 { reason: qsTr("Test the approval sheet") }, function (r) {
+                  console.info("phoenix-sim: the approval answered " + JSON.stringify(r));
+              });
+          } },
         { id: "virtualKeyboard", menu: "device", text: qsTr("Show or Hide Virtual Keyboard"), keys: ["Ctrl+Shift+O"], icon: "keyboard-show",
           tip: qsTr("The on-screen keyboard; with no text field in use, Just Type opens with it"),
           label: function () { return shell.keyboardOpen ? qsTr("Hide Virtual Keyboard") : qsTr("Show Virtual Keyboard"); },
@@ -1483,7 +1522,7 @@ Item {
                                    "capturepreview", "justtype", "keyboard", "clipstrip", "assistant", "assistantbird", "assistantbirds", "assistantbirdmoves",
                                    "wakeword", "wakewordlocked", "modal", "systemmenu", "empty",
                                    "airpods", "airpodsbattery", "airpodsmenu", "airpodssettings", "trackeralert",
-                                   "notice", "noticealert", "notificationlight"]
+                                   "notice", "noticealert", "notificationlight", "fingerprint"]
     readonly property string scene: typeof simScene !== "undefined" ? simScene : ""
     // --scene modal: once Memos is maximized.
     Timer {
@@ -2125,6 +2164,12 @@ Item {
             return shell.unlock();
         if (scene === "firstuse")
             return shell.startFirstUse();
+        // Fingerprint (docs/CLICKS-COMMUNICATOR.md, 3): Settings alone, once
+        // the system UI's page (the runtime's services) is up: sceneFingerprint.
+        if (scene === "fingerprint") {
+            shell.unlock();
+            return sceneFingerprint.start();
+        }
         if (scene !== "locked" && scene !== "pin" && scene !== "emergency" && scene !== "notifystackslocked")
             shell.unlock();
         // Real apps where the simulator has them (Memos, Calculator), placeholders otherwise.
@@ -2570,6 +2615,31 @@ Item {
         onTriggered: shell.captureThumbnail.open()
     }
 
+    // --scene fingerprint, once luna-systemui is up (as sceneNotice below).
+    Timer {
+        id: sceneFingerprint
+        interval: 1200
+        // A PIN (2580, when none is set) entered once, as after a start,
+        // then Settings > Screen & Lock > Fingerprints, which asks for it;
+        // Device > Fingerprint (Ctrl+F2, Ctrl+F6) enrols.
+        onTriggered: {
+            if (!windows.systemUiLoaded)
+                return restart();
+            windows.lunaCall("luna://com.palm.systemmanager/getDeviceLockMode", {}, function (m) {
+                var go = function () {
+                    windows.lunaCall("luna://com.palm.systemmanager/matchDevicePasscode", { passCode: "2580" }, function () {
+                        var uid = windows.launch("org.webosphoenix.settings", "", { page: "screen", section: "fingerprints" });
+                        if (uid)
+                            shell.cardView.maximize(uid);
+                    });
+                };
+                if (m && m.lockMode === "none")
+                    windows.lunaCall("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: "2580" }, go);
+                else
+                    go();
+            });
+        }
+    }
     // Once luna-systemui is up and listening (its page loads after the
     // scene starts on a busy computer), as Simulate > Low Battery does.
     // --scene notice: com.palm.update reads the sample notices feed

@@ -266,15 +266,155 @@ tested; the device side is written and waits for units (GAPS N10).
 
 ### 3. Fingerprint
 
-- **Settings > Security > Fingerprints:** enrol a finger, name it, remove it.
+webOS 1 to 3 had no fingerprint reader: its security was the passcode
+alone. So Phoenix follows the original's passcode, lock screen and security
+model exactly, and adds the finger on top, never in place of the passcode:
+
+- **Settings > Screen & Lock > Fingerprints:** enrol a finger, name it,
+  remove it.
 - **Lock screen:** unlock with a finger, with the passcode always as the
-  fallback. A failed read counts toward the passcode's limits.
+  fallback. A failed read counts toward its own limit, not the passcode's.
 - **Apps:** an approval prompt (`com.webosphoenix.biometric`) for the
   Passwords app, payments and app sign-ins. Apps never see the fingerprint
   itself, only "yes" or "no".
 - **Backend:** Android's fingerprint driver through Halium on this phone, and
   fprintd/libfprint where a mainline device has a supported reader. In the
   simulator, a fake reader under Device > Fingerprint.
+
+**Built (29 November 2026, `cloud/clicks-fingerprint`; on #158 and #159).**
+In the simulator, tested; the fprintd backend is written and tested against
+a fake fprintd; the Halium bridge waits for a device port (GAPS K6).
+
+- **What the original did, and still does here:** the passcode is set in
+  Screen & Lock and checked by the device lock service, never by the shell
+  (luna-sysmgr `Security::matchPasscode`, `Security.cpp:325-385`): three
+  wrong in a row hold the next try off for 15 s (`:43-44`), and an Exchange
+  security policy's `maxRetries` end in a wipe (`Security::eraseDevice`,
+  `:420-432`; `EASPolicyManager.cpp`). The lock screen asks for it once
+  "Lock after" has passed (`LockWindow::requiresPasscode`,
+  `LockWindow.cpp:1316-1327`), through its PIN pad or password panel
+  (`LockWindow::tryUnlock`, `:1257-1287`). None of this changes: a finger
+  is accepted only where the passcode would have been asked for.
+- **The service:** `com.webosphoenix.biometric` (`services/biometric`): one
+  core (`biometric.js`) that the device's Node service, the simulator's
+  runtime and the shell's QML tests all run, over one small reader
+  interface (`backends.js`). It keeps each finger's name, an id and the
+  reader's own handle for it (fprintd's finger name, the HAL's fingerId):
+  **never a template**. Matching stays inside the reader (libfprint's
+  driver or a match-on-chip sensor) or the TEE (Android's HAL), which keep
+  the prints; Phoenix sees only "match" or "no match". Its state is a 0600
+  file on a device (`/var/lib/phoenix/biometric/state.json`).
+- **A passcode first.** Enrolling needs a passcode set, and the passcode
+  entered (`authorize {passCode}`, checked by `com.palm.systemmanager` and
+  counted there like any try; it gives a token good for ten minutes).
+  Why, as on every phone with a reader: a finger stands in for the
+  passcode, so whoever adds one must show they know it (otherwise anyone
+  holding an unlocked phone could add their own finger and come back
+  later); and without a passcode there is nothing for the finger to stand
+  in for, and no way back in when a finger stops counting. Turning the
+  passcode off removes every finger, from the reader too.
+- **When the passcode is needed in place of a finger** (the service
+  decides; the shell only shows it): after a restart (a boot id: the
+  passcode was not entered since this boot), after 48 hours without the
+  passcode (or the clock set back past it), after 5 failed fingers in a
+  row, once the passcode changed (until the new one is entered), and in a
+  lockdown. The lock screen says which ("PIN required after restart",
+  "Too many tries. Enter your PIN" ...) and the reader is not read. The
+  last three are one latched state, cleared only by the passcode.
+- **Failed fingers count toward their own limit, not the passcode's.** The
+  passcode's tries and a policy's wipe protect the secret the user chose
+  against guessing. A finger is not a guess at that secret; a reader rejects
+  real fingers often (wet, cold, off-centre), and wiping a phone for a wet
+  thumb would be wrong. The finger's own limit already bounds a stranger:
+  5 tries, then the passcode, whose tries are counted (and wiped on) as
+  before. Partial reads (too short, not centred) are not counted at all:
+  the reader never compared them. A match resets the count.
+- **The lockdown hook (lane 4):** `shell.fingerprintLockdown()` (or
+  `phoenix/lockdown` on the bus, the shell or the device lock service):
+  one state, the passcode until it is entered.
+- **The lock screen** (`LockScreen.qml`, `Biometric.qml`): with a finger
+  enrolled and "Unlock with fingerprint" on, the reader is read while
+  locked (the screen off too: a finger wakes it and unlocks, as a side
+  sensor does on Android); a match unlocks past the padlock, the PIN pad
+  and "Lock after". Not in dock mode, with a call ringing, or while a
+  security policy's dialog is up (it asks for the passcode itself). A
+  failed finger shows "Not recognized. Try again" under the padlock (or
+  the panel) and shakes.
+- **The approval API:** `luna://com.webosphoenix.biometric/authenticate
+  {reason}` -> `{returnValue, approved}`. The shell's sheet
+  (`BiometricSheet.qml`, over everything, after the unlock) says "Use
+  fingerprint for <app>" and the reason, reads the reader, and offers Use
+  PIN / Use Password and Cancel; it asks for the passcode at once when a
+  finger does not count now, and after the fifth failed finger. The app
+  hears only the answer. A device with no passcode answers `NOT_AVAILABLE`
+  (nothing to approve with). ACG groups: `biometric.authenticate` (trust
+  level dev: any app may ask; the user answers), `biometric.manage`
+  (Settings), `biometric.shell` (the shell: reading the reader, the
+  sheet's prompts and answers) and `biometric.passcode` (the device lock
+  service tells it of the passcode). The first user: **Passwords** asks
+  before it shows or copies a password or a protected field, once per
+  entry opened (`@phoenix/luna` `approved()`).
+- **Backends** (`device.json` `fingerprint: {backend, sensor}`; HARDWARE.md,
+  "Device configuration"):
+  - `fprintd`: `net.reactivated.Fprint` on the system D-Bus (Manager
+    `GetDefaultDevice`; Device `Claim`, `ListEnrolledFingers`,
+    `EnrollStart`/`Stop`, `VerifyStart("any")`/`Stop`,
+    `DeleteEnrolledFinger`, `Release`; the `EnrollStatus` and
+    `VerifyStatus` signals), through `dbus-next` (the image adds that Node
+    module; without it the reader says it is not available). fprintd keeps
+    prints by finger name, so each Phoenix finger takes one of its ten.
+  - `halium`: a stub that says "not available" until the port's bridge
+    exists (below).
+  The Communicator's profile: `{"backend": "halium", "sensor": "spacebar"}`.
+  The Minimal Phone 2's reader is unconfirmed: none.
+- **The simulator:** a fake reader (Device > Fingerprint: Touch with
+  Enrolled Finger, Ctrl+F2; Touch with Unknown Finger, Ctrl+F4; Lift
+  Finger, Ctrl+F6; Ask for Approval), read by whichever page armed it (the
+  lock screen, the sheet, Settings enrolling). An enrolment takes six
+  touches with a lift between. `--device clicks-communicator` marks the
+  sensor in the drawn space bar, brighter while it is read and with a
+  finger on it; each start of phoenix-sim is a restart. `--scene
+  fingerprint` sets a PIN of 2580 and opens Settings > Fingerprints.
+- **Tests:** `tst_fingerprint` (the fallback rules, the lock screen, the
+  enrol flow, the approval sheet, over the service's own core and a fake
+  reader), `services/biometric/biometric.test.ts` (the fprintd backend
+  against a fake fprintd: claim, enrol stages, verify and its restart,
+  delete, release; the Halium stub; the choice by device.json),
+  `systemmanager.test.ts` (it tells the service of the passcode),
+  Settings' vitest (`Fingerprints.test.tsx`), `tools/test-passwords.cjs`
+  (the approval before Show and Copy), `tools/test-device-profiles.py`.
+
+**What the Halium port must provide** (the Communicator; any Halium phone):
+
+1. **A bridge process**, `phoenix-fingerprint-hal`, that the service starts
+   and talks to in JSON lines on its standard input and output (the
+   protocol is in `backends.js`, `createHaliumBackend`): `info`, `enroll`,
+   `verify`, `cancel`, `remove`, and the events `progress {remaining}`,
+   `done {fingerId}`, `match {fingerId}`, `nomatch`, `acquired {info}`,
+   `error`. It replaces the stub in `chooseBackend`.
+2. **The HAL through libhybris:** `android.hardware.biometrics.fingerprint`
+   `IBiometricsFingerprint@2.1`-`2.3` (HIDL: `setNotify`, `preEnroll`,
+   `enroll(hat, gid, timeout)`, `postEnroll`, `authenticate(operationId,
+   gid)`, `cancel`, `remove(gid, fid)`, `enumerate`, `setActiveGroup`) or
+   `IFingerprint` (AIDL, Android 12 on: `createSession(sensorId, userId,
+   cb)`, then `ISession` `enroll(hat)`, `authenticate(operationId)`,
+   `removeEnrollments`, `enumerateEnrollments`, and the callbacks
+   `onEnrollmentProgress`, `onAuthenticationSucceeded`/`Failed`,
+   `onAcquired`), whichever Clicks' vendor image has, with its
+   `setActiveGroup` / user id and a writable template directory for it.
+3. **A HardwareAuthToken for enrolling.** The HAL refuses to enrol without
+   one: Android's Gatekeeper (`IGatekeeper` `enroll`/`verify`) issues it
+   for a verified credential. The port enrols Phoenix's passcode with
+   Gatekeeper when it is set or changed (com.palm.systemmanager tells the
+   bridge), and `authorize` gets the token from `verify` for the enrolment.
+   The passcode itself never leaves the device lock service and the
+   bridge.
+4. **The vendor's services running:** the fingerprint HAL service and
+   Gatekeeper/Keymaster in the TEE (the vendor's `init` scripts under
+   Halium), the sensor's power and its SELinux contexts as Android has them.
+5. **The space bar's touch:** whether the sensor sends its own touch event
+   (a wake from suspend, as Android's `onAcquired` with the screen off) so
+   that a finger wakes the device to unlock.
 
 ### 4. The keys and the switch
 

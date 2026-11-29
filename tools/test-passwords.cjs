@@ -9,6 +9,11 @@
 //   entries    a group, an entry with a generated password and a TOTP key;
 //              the code shown matches RFC 6238 computed here
 //   copy       the password reaches the clipboard and is cleared again
+//   approval   with a device passcode, showing or copying a password asks
+//              the system's sheet first (com.webosphoenix.biometric
+//              authenticate, as the shell answers it): no reveals it not,
+//              yes does, once per entry opened; the app hears only
+//              {returnValue, approved}
 //   at rest    no entry text, password or master password anywhere in the
 //              simulated device's storage (db8, files, preferences), and no
 //              Just Type search in appinfo.json
@@ -212,6 +217,9 @@ async function main() {
         check(expected.includes(shownCode), `entry: the TOTP code is right (RFC 6238: ${shownCode})`);
         check(Number(await page.getAttribute(tid("totp-ring"), "data-remaining")) <= 30, "entry: the countdown ring shows the seconds left");
         await page.click(tid("field-password-show"));
+        // (Once the approval answers: no device passcode here, nothing to ask.)
+        await page.waitForFunction((pw) => document.querySelector("[data-testid='field-password-value']").textContent === pw, password,
+                                   { timeout: 5000 }).catch(() => {});
         check((await page.textContent(tid("field-password-value"))) === password, "entry: Show reveals the password");
         await shot("entry");
         await page.click(tid("field-password-show"));
@@ -222,6 +230,58 @@ async function main() {
         check((await page.evaluate(() => navigator.clipboard.readText())) === password, "copy: the password is on the clipboard");
         check(/clears in \d+ s/.test(await page.textContent(tid("toast"))), "copy: the toast says when the clipboard clears");
         await shot("copied");
+
+        // ---- The approval (docs/CLICKS-COMMUNICATOR.md, 3) ----------------------------------------------
+        // With a device passcode, Show asks the shell's sheet first; this
+        // test answers as the shell (the system UI's page, its caller).
+        const asShell = (method, params) => page.evaluate(([m, p]) => new Promise((res) => {
+            window.__phoenixRuntime.dispatch("luna://com.webosphoenix.biometric/" + m, p, res,
+                                              { cancelled: () => false, caller: "com.palm.systemui" });
+        }), [method, params]);
+        const promptNow = async () => (await asShell("phoenix/prompts", {})).prompt;
+        const waitForPrompt = async () => {
+            for (let i = 0; i < 100; i++) {
+                if (await promptNow()) return;
+                await page.waitForTimeout(50);
+            }
+            throw new Error("no approval was asked for");
+        };
+        check((await luna("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: "2580" })).returnValue === true,
+            "approval: a device PIN set");
+        await page.keyboard.press("Escape");
+        await page.click(tid("entry-Mailbox"));
+        await page.click(tid("field-password-show"));
+        await waitForPrompt();
+        const asked = await promptNow();
+        check(asked.appId === APP && asked.reason === "Show the password for Mailbox",
+            "approval: Show asks the sheet, \"Use fingerprint for Passwords\" with its reason (" + asked.reason + ")");
+        check(asked.fingerprint === false, "approval: no reader here, so the sheet asks for the passcode");
+        check((await page.textContent(tid("field-password-value"))).startsWith("••••"), "approval: nothing shown while it waits");
+        check((await asShell("phoenix/answer", { token: asked.token, approved: false })).returnValue === true, "approval: the shell answers no");
+        await page.waitForSelector(tid("entry-denied"));
+        check((await page.textContent(tid("field-password-value"))).startsWith("••••"), "approval: no, and the password stays hidden");
+        await page.click(tid("field-password-show"));
+        await waitForPrompt();
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: true });
+        await page.waitForFunction((pw) => document.querySelector("[data-testid='field-password-value']").textContent === pw, password);
+        check(true, "approval: yes, and the password is shown");
+        await page.click(tid("field-password-show"));
+        await page.click(tid("field-password-copy"));
+        await page.waitForSelector(tid("copied"));
+        check(!(await promptNow()), "approval: once per entry opened (Copy did not ask again)");
+        // The app hears only the answer.
+        const reply = page.evaluate(() => new Promise((res) => {
+            const b = new PalmServiceBridge();
+            b.onservicecallback = (j) => res(JSON.parse(j));
+            b.call("luna://com.webosphoenix.biometric/authenticate", JSON.stringify({ reason: "A test" }));
+        }));
+        await waitForPrompt();
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: true });
+        check(JSON.stringify(await reply) === JSON.stringify({ returnValue: true, approved: true }), "approval: the app hears {returnValue, approved} alone");
+        // An app cannot answer itself.
+        check((await luna("luna://com.webosphoenix.biometric/phoenix/answer", { token: "x", approved: true })).errorCode === "DENIED",
+            "approval: an app cannot answer for the shell");
+        await luna("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "none", oldPasscode: "2580" });
 
         // ---- Nothing in clear at rest -----------------------------------------------------------------
         await page.keyboard.press("Escape");

@@ -1,0 +1,295 @@
+// @vitest-environment node
+// Copyright (c) 2026 webOS Phoenix contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// com.webosphoenix.biometric on a device: the fprintd backend against a fake
+// fprintd (the repository has no D-Bus fake, so this stands in for the
+// connection backends.js is given: fprintd's methods, its claim and its
+// signals, as fprintd's src/device.c answers them), the Halium stub, the
+// choice by device.json, and the core's rules with that reader under it.
+
+import { createRequire } from "node:module";
+import { describe, expect, it } from "vitest";
+
+const require = createRequire(import.meta.url);
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
+const backends = require("./backends.js") as Any;
+const bio = require("./biometric.js") as Any;
+
+const DEVICE = "/net/reactivated/Fprint/Device/0";
+
+// fprintd with one reader: its calls, its claim, the prints it holds by
+// finger name, and the signals it sends.
+function fakeFprintd(opts: Any = {}) {
+    const calls: string[] = [];
+    const listeners: Record<string, ((...a: Any[]) => void)[]> = {};
+    const prints: string[] = opts.prints ? opts.prints.slice() : [];
+    let claimed = false;
+    let operation = "";
+    const err = (name: string) => Object.assign(new Error(name), { type: "net.reactivated.Fprint.Error." + name });
+    const device = {
+        call(method: string, ...args: Any[]) {
+            calls.push(method + (args.length ? "(" + args.join(",") + ")" : ""));
+            switch (method) {
+            case "Claim":
+                if (opts.inUse) return Promise.reject(err("AlreadyInUse"));
+                if (claimed) return Promise.reject(err("AlreadyInUse"));
+                claimed = true;
+                return Promise.resolve();
+            case "Release":
+                if (!claimed) return Promise.reject(err("ClaimDevice"));
+                claimed = false;
+                return Promise.resolve();
+            case "ListEnrolledFingers":
+                return prints.length ? Promise.resolve(prints.slice()) : Promise.reject(err("NoEnrolledPrints"));
+            case "EnrollStart":
+            case "VerifyStart":
+                if (!claimed) return Promise.reject(err("ClaimDevice"));
+                if (operation) return Promise.reject(err("AlreadyInUse"));
+                operation = method === "EnrollStart" ? "enroll:" + args[0] : "verify";
+                return Promise.resolve();
+            case "EnrollStop":
+            case "VerifyStop":
+                operation = "";
+                return Promise.resolve();
+            case "DeleteEnrolledFinger": {
+                if (!claimed) return Promise.reject(err("ClaimDevice"));
+                const i = prints.indexOf(String(args[0]));
+                if (i < 0) return Promise.reject(err("NoEnrolledPrints"));
+                prints.splice(i, 1);
+                return Promise.resolve();
+            }
+            }
+            return Promise.reject(new Error("unknown method " + method));
+        },
+        on(signal: string, fn: Any) { (listeners[signal] = listeners[signal] || []).push(fn); },
+        off(signal: string, fn: Any) { listeners[signal] = (listeners[signal] || []).filter((f) => f !== fn); },
+        get(prop: string) { return prop === "num-enroll-stages" ? Promise.resolve(opts.stages ?? 3) : Promise.reject(new Error(prop)); }
+    };
+    const manager = {
+        call(method: string) {
+            calls.push("Manager." + method);
+            return opts.noDevice ? Promise.reject(err("NoSuchDevice")) : Promise.resolve(DEVICE);
+        },
+        on() {}, off() {}, get() { return Promise.reject(new Error("none")); }
+    };
+    const bus = {
+        proxy(service: string, path: string, iface: string) {
+            expect(service).toBe("net.reactivated.Fprint");
+            if (iface === "net.reactivated.Fprint.Manager") return Promise.resolve(manager);
+            expect(path).toBe(DEVICE);
+            expect(iface).toBe("net.reactivated.Fprint.Device");
+            return Promise.resolve(device);
+        }
+    };
+    return {
+        bus, calls, prints,
+        get claimed() { return claimed; },
+        get operation() { return operation; },
+        // fprintd's signal, once the operation has started.
+        emit(signal: string, result: string, done: boolean) {
+            if (signal === "EnrollStatus" && result === "enroll-completed") prints.push(operation.slice("enroll:".length));
+            (listeners[signal] || []).slice().forEach((fn) => fn(result, done));
+        },
+        listening(signal: string) { return (listeners[signal] || []).length; }
+    };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+async function settle() { for (let i = 0; i < 10; i++) await tick(); }
+
+describe("fprintd backend", () => {
+    it("finds the default device and its enrol stages", async () => {
+        const f = fakeFprintd({ stages: 5 });
+        const r = backends.createFprintdBackend({ bus: f.bus, user: "root", sensor: "usb" });
+        expect(await r.info()).toEqual({ available: true, sensor: "usb", stages: 5 });
+        const none = backends.createFprintdBackend({ bus: fakeFprintd({ noDevice: true }).bus, user: "root" });
+        expect(await none.info()).toMatchObject({ available: false, reason: "No fingerprint reader" });
+    });
+
+    it("enrols into a finger fprintd does not have: claim, start, stages, completed, stop, release", async () => {
+        const f = fakeFprintd({ stages: 3, prints: ["right-index-finger"] });
+        const r = backends.createFprintdBackend({ bus: f.bus, user: "root" });
+        const events: Any[] = [];
+        r.enroll((e: Any) => events.push(e));
+        await settle();
+        expect(f.calls).toEqual(["Manager.GetDefaultDevice", "Claim(root)", "ListEnrolledFingers(root)", "EnrollStart(left-index-finger)"]);
+        f.emit("EnrollStatus", "enroll-stage-passed", false);
+        f.emit("EnrollStatus", "enroll-swipe-too-short", false);
+        f.emit("EnrollStatus", "enroll-stage-passed", false);
+        f.emit("EnrollStatus", "enroll-completed", true);
+        await settle();
+        expect(events).toEqual([
+            { type: "progress", done: 1, needed: 3 },
+            { type: "retry", message: "Too quick. Touch and hold" },
+            { type: "progress", done: 2, needed: 3 },
+            { type: "done", ref: "left-index-finger" }
+        ]);
+        expect(f.calls.slice(-2)).toEqual(["EnrollStop", "Release"]);
+        expect(f.claimed).toBe(false);
+        expect(f.listening("EnrollStatus")).toBe(0);
+        expect(f.prints).toEqual(["right-index-finger", "left-index-finger"]);
+    });
+
+    it("says why an enrolment ended: a duplicate, a full reader, the reader in use", async () => {
+        const f = fakeFprintd();
+        const r = backends.createFprintdBackend({ bus: f.bus });
+        const events: Any[] = [];
+        r.enroll((e: Any) => events.push(e));
+        await settle();
+        f.emit("EnrollStatus", "enroll-duplicate", true);
+        await settle();
+        expect(events).toEqual([{ type: "failed", message: "This finger is already enrolled" }]);
+        expect(f.claimed).toBe(false);
+
+        const busy = backends.createFprintdBackend({ bus: fakeFprintd({ inUse: true }).bus });
+        const e2: Any[] = [];
+        busy.enroll((e: Any) => e2.push(e));
+        await settle();
+        expect(e2).toEqual([{ type: "failed", message: "The reader is in use" }]);
+    });
+
+    it("stops and releases the reader when cancelled", async () => {
+        const f = fakeFprintd();
+        const r = backends.createFprintdBackend({ bus: f.bus });
+        const h = r.enroll(() => {});
+        await settle();
+        expect(f.operation).toBe("enroll:right-index-finger");
+        h.cancel();
+        await settle();
+        expect(f.calls.slice(-2)).toEqual(["EnrollStop", "Release"]);
+        expect(f.claimed).toBe(false);
+        // Cancelled before the claim: it is given back as soon as it comes.
+        const g = fakeFprintd();
+        backends.createFprintdBackend({ bus: g.bus }).enroll(() => {}).cancel();
+        await settle();
+        expect(g.claimed).toBe(false);
+        expect(g.operation).toBe("");
+    });
+
+    it("verifies any finger; a no-match starts the next verify, a partial read is a retry", async () => {
+        const f = fakeFprintd({ prints: ["right-index-finger"] });
+        const r = backends.createFprintdBackend({ bus: f.bus });
+        const events: Any[] = [];
+        r.verify((e: Any) => events.push(e));
+        await settle();
+        expect(f.calls).toEqual(["Manager.GetDefaultDevice", "Claim(root)", "VerifyStart(any)"]);
+        f.emit("VerifyStatus", "verify-no-match", true);
+        await settle();
+        expect(f.calls.slice(-2)).toEqual(["VerifyStop", "VerifyStart(any)"]);
+        f.emit("VerifyStatus", "verify-finger-not-centered", false);
+        f.emit("VerifyStatus", "verify-match", true);
+        await settle();
+        expect(events).toEqual([{ type: "nomatch" }, { type: "retry", message: "Centre your finger on the sensor" }, { type: "match" }]);
+        expect(f.calls.slice(-2)).toEqual(["VerifyStop", "Release"]);
+        expect(f.claimed).toBe(false);
+    });
+
+    it("removes a print by its finger name, claimed", async () => {
+        const f = fakeFprintd({ prints: ["right-index-finger", "left-thumb"] });
+        const r = backends.createFprintdBackend({ bus: f.bus });
+        await r.remove("left-thumb");
+        expect(f.prints).toEqual(["right-index-finger"]);
+        expect(f.calls).toEqual(["Manager.GetDefaultDevice", "Claim(root)", "DeleteEnrolledFinger(left-thumb)", "Release"]);
+        await expect(r.remove("left-thumb")).rejects.toThrow();
+        expect(f.claimed).toBe(false);
+    });
+});
+
+describe("the reader by device.json", () => {
+    it("fprintd, Halium's stub, or none", async () => {
+        const f = fakeFprintd();
+        const fp = backends.chooseBackend({ backend: "fprintd", sensor: "usb" }, { bus: () => f.bus, user: "root" });
+        expect(await fp.info()).toMatchObject({ available: true, sensor: "usb" });
+        const noClient = backends.chooseBackend({ backend: "fprintd" }, { bus: () => { throw new Error("no dbus-next"); } });
+        expect(await noClient.info()).toMatchObject({ available: false, reason: "No D-Bus client for fprintd" });
+        const halium = backends.chooseBackend({ backend: "halium", sensor: "spacebar" }, {});
+        expect(await halium.info()).toMatchObject({ available: false, sensor: "spacebar" });
+        expect((await halium.info()).reason).toMatch(/Halium bridge/);
+        const events: Any[] = [];
+        halium.verify((e: Any) => events.push(e));
+        await settle();
+        expect(events[0].type).toBe("failed");
+        expect(await backends.chooseBackend(null, {}).info()).toMatchObject({ available: false, reason: "No fingerprint reader" });
+    });
+});
+
+// The core over the fprintd backend: what Settings and the shell see.
+describe("the service over fprintd", () => {
+    function world(opts: Any = {}) {
+        const f = fakeFprintd({ stages: 2 });
+        let saved: Any = null;
+        let now = 1_000_000;
+        const passcode = { code: "2580", mode: opts.mode || "pin", matched: 0 };
+        const core = bio.createBiometric({
+            state: { load: () => (saved ? JSON.parse(saved) : null), save: (o: Any) => { saved = JSON.stringify(o); } },
+            reader: backends.createFprintdBackend({ bus: f.bus, user: "root" }),
+            passcode: {
+                verify: (p: string) => {
+                    const good = p === passcode.code;
+                    if (good) { passcode.matched++; core.passcodeEvent("matched"); }
+                    return Promise.resolve(good);
+                },
+                lockMode: () => Promise.resolve(passcode.mode)
+            },
+            now: () => now,
+            bootId: () => "boot-1",
+            random: (() => { let n = 0; return () => "token-" + ++n; })(),
+            isShell: (s: string) => s === "shell",
+            isSystemManager: (s: string) => s === "sm",
+            appOf: (s: string) => s
+        });
+        return { f, core, passcode, state: () => JSON.parse(saved || "null"), advance: (ms: number) => { now += ms; } };
+    }
+
+    it("enrols with the passcode's token, and keeps names and fprintd's finger name only", async () => {
+        const w = world();
+        expect(await w.core.methods.enroll({ token: "nope" }, "settings")).toMatchObject({ returnValue: false, errorCode: "NOT_AUTHORIZED" });
+        expect(await w.core.methods.authorize({ passCode: "0000" }, "settings")).toMatchObject({ returnValue: false, errorCode: "WRONG_PASSCODE" });
+        const auth = await w.core.methods.authorize({ passCode: "2580" }, "settings");
+        expect(auth).toMatchObject({ returnValue: true, token: "token-1", expiresIn: 600 });
+        const stream: Any[] = [];
+        const first = await w.core.methods.enroll({ token: auth.token, subscribe: true }, "settings", (r: Any) => stream.push(r));
+        expect(first).toMatchObject({ stage: "started", needed: 2, subscribed: true });
+        await settle();
+        w.f.emit("EnrollStatus", "enroll-stage-passed", false);
+        w.f.emit("EnrollStatus", "enroll-completed", true);
+        await settle();
+        expect(stream.map((r) => r.stage)).toEqual(["progress", "done"]);
+        expect(stream[1].finger).toEqual({ id: "f1", name: "Finger 1" });
+        expect(w.state().fingers).toEqual([{ id: "f1", name: "Finger 1", ref: "right-index-finger" }]);
+        expect(JSON.stringify(w.state())).not.toMatch(/template|print/i);
+        const st = await w.core.methods.getStatus({}, "settings");
+        expect(st).toMatchObject({ available: true, canUnlock: true, passcodeRequired: null, fingers: [{ id: "f1", name: "Finger 1" }] });
+        // The token runs out.
+        w.advance(bio.TOKEN_MS + 1);
+        expect(await w.core.methods.enroll({ token: auth.token }, "settings")).toMatchObject({ errorCode: "NOT_AUTHORIZED" });
+    });
+
+    it("needs a passcode to enrol at all", async () => {
+        const w = world({ mode: "none" });
+        expect(await w.core.methods.authorize({ passCode: "" }, "settings")).toMatchObject({ errorCode: "NO_PASSCODE" });
+    });
+
+    it("unlocks through fprintd's verify; removing takes the print off the reader", async () => {
+        const w = world();
+        const { token } = await w.core.methods.authorize({ passCode: "2580" }, "settings");
+        await w.core.methods.enroll({ token }, "settings", () => {});
+        await settle();
+        w.f.emit("EnrollStatus", "enroll-completed", true);
+        await settle();
+        const events: Any[] = [];
+        expect(await w.core.methods["phoenix/verify"]({ session: "unlock" }, "app", () => {})).toMatchObject({ errorCode: "DENIED" });
+        expect(await w.core.methods["phoenix/verify"]({ session: "unlock", subscribe: true }, "shell", (r: Any) => events.push(r)))
+            .toMatchObject({ event: "started" });
+        await settle();
+        w.f.emit("VerifyStatus", "verify-match", true);
+        await settle();
+        expect(events).toEqual([{ returnValue: true, event: "match", id: "" }]);
+        expect(w.f.claimed).toBe(false);
+        expect(await w.core.methods.remove({ id: "f1" }, "settings")).toMatchObject({ returnValue: true });
+        expect(w.f.prints).toEqual([]);
+        expect(w.state().fingers).toEqual([]);
+    });
+});

@@ -478,3 +478,9 @@ div.license-text { font-family: var(--pui-font); font-size: 13px; }
 .devpush-waiting { margin-bottom: 10px; }
 [data-testid="devpush-file"] .pui-row-subtitle, [data-testid="devpush-bundle"] .pui-row-subtitle { white-space: normal; overflow-wrap: anywhere; }
 .devpush-fingerprint { margin: -4px 4px 8px; font-size: 13px; color: var(--pui-text-dim); overflow-wrap: anywhere; }
+
+/* Screen & Lock > Fingerprints: the enrolment's progress (Fingerprints.tsx). */
+.fp-progress { height: 10px; margin: 12px 4px 6px; border-radius: 5px; background: rgba(255, 255, 255, 0.18); overflow: hidden; }
+.fp-progress-fill { height: 100%; background: #3b9ae1; transition: width 200ms ease-out; }
+.fp-progress-text { text-align: center; font-size: 15px; margin-bottom: 6px; }
+.fp-retry { text-align: center; font-size: 15px; color: #ffcc66; margin-bottom: 6px; }

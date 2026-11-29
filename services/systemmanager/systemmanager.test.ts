@@ -31,6 +31,7 @@ function world(opts: Any = {}) {
     const wipes: number[] = [];
     const startup: Any[] = [];
     const docs: Any[] = opts.policies || [];
+    const biometric: string[] = [];
     const m = sm.createSystemManager({
         state: { load: () => (saved ? JSON.parse(JSON.stringify(saved)) : null), save: (o: Any) => { saved = JSON.parse(JSON.stringify(o)); } },
         policies: () => Promise.resolve(docs),
@@ -39,10 +40,11 @@ function world(opts: Any = {}) {
         wipe: () => wipes.push(now),
         startup: { write: (o: Any) => startup.push(o) },
         isShell: (s: string) => s === "com.webos.surfacemanager",
-        isKeyboard: (s: string) => s.startsWith("com.webos.service.ime")
+        isKeyboard: (s: string) => s.startsWith("com.webos.service.ime"),
+        biometric: (e: string) => biometric.push(e)
     });
     return { m, call: (name: string, p: Any = {}, sender = "com.example.app") => m.methods[name](p, sender) as Promise<Any>,
-             saved: () => saved, wipes, startup, docs, advance: (ms: number) => { now += ms; } };
+             saved: () => saved, wipes, startup, docs, biometric, advance: (ms: number) => { now += ms; } };
 }
 
 describe("the device lock", () => {
@@ -138,6 +140,19 @@ describe("the device lock", () => {
         ]);
         expect(a).toEqual({ passwordRequired: true, maxRetries: 5, minLength: 8, alphaNumeric: true, allowSimple: true, inactivity: 60, id: "a" });
         expect(sm.aggregatePolicy([])).toBe(null);
+    });
+
+    // The fingerprint service (services/biometric) takes a finger only while
+    // the passcode was entered lately, and never once it changed.
+    it("tells the fingerprint service of the passcode: matched, changed, removed", async () => {
+        const w = world();
+        await w.call("matchDevicePasscode", { passCode: "" });
+        expect(w.biometric).toEqual([]);
+        await w.call("setDevicePasscode", { lockMode: "pin", passCode: "4711" });
+        await w.call("matchDevicePasscode", { passCode: "0000" });
+        await w.call("matchDevicePasscode", { passCode: "4711" });
+        await w.call("setDevicePasscode", { lockMode: "none", oldPasscode: "4711" });
+        expect(w.biometric).toEqual(["changed", "matched", "removed"]);
     });
 
     it("tells subscribers when the lock mode changes", async () => {

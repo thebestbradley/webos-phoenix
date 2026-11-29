@@ -46,6 +46,7 @@
 #include <QStandardPaths>
 #include <QScopeGuard>
 #include <QTimer>
+#include <QUuid>
 #include <QVersionNumber>
 #include <algorithm>
 #include <cmath>
@@ -189,7 +190,7 @@ int main(int argc, char *argv[])
         .arg([] { QStringList ids; for (const QVariant &e : SimDevices::menuEntries()) ids << e.toMap().value(QStringLiteral("id")).toString(); return ids.join(QStringLiteral(", ")); }()), QStringLiteral("id"));
     QCommandLineOption zoomOpt(QStringLiteral("zoom"), QStringLiteral("Show the screen at this size on the monitor, from 0.1 to 1 (default: 1; with --device, what fits the monitor, and 1 with --screenshot so it saves the panel's exact pixels). The device's pixels and layout do not change."), QStringLiteral("factor"));
     QCommandLineOption adaptiveOpt(QStringLiteral("adaptive"), QStringLiteral("A phone or a tablet by the window's size (the default without --phone or --tablet): resize the window, or pick View > Device Size, and the shell switches between the layouts live, the apps running on."));
-    QCommandLineOption sceneOpt(QStringLiteral("scene"), QStringLiteral("Demo scene (sim.qml's scenes): locked, cards, stacks, longstack, reorder, maximized, heldcard, launcher, launcheredit, launchermenu, launchergroup, launchergroupopen, launchertabs, launcherinstall, wave, powermenu, hot, pin, emergency, firstuse, lowbattery, banner, notified, dashboard, notifystacks, notifystacksbar, notifystackslocked, drawer, capture, capturepreview, justtype, keyboard, clipstrip, assistant, assistantbird, assistantbirds, assistantbirdmoves, wakeword, wakewordlocked, modal, systemmenu, empty; followup, followupanswer, followuplater, followupaction, followupchat; airpods, airpodsbattery, airpodsmenu, airpodssettings, trackeralert; notice, noticealert; notificationlight (with --device clicks-communicator: the light on its side); and assistant:<ask>|<ask>... to put those questions to the Assistant."), QStringLiteral("name"));
+    QCommandLineOption sceneOpt(QStringLiteral("scene"), QStringLiteral("Demo scene (sim.qml's scenes): locked, cards, stacks, longstack, reorder, maximized, heldcard, launcher, launcheredit, launchermenu, launchergroup, launchergroupopen, launchertabs, launcherinstall, wave, powermenu, hot, pin, emergency, firstuse, lowbattery, banner, notified, dashboard, notifystacks, notifystacksbar, notifystackslocked, drawer, capture, capturepreview, justtype, keyboard, clipstrip, assistant, assistantbird, assistantbirds, assistantbirdmoves, wakeword, wakewordlocked, modal, systemmenu, empty; followup, followupanswer, followuplater, followupaction, followupchat; airpods, airpodsbattery, airpodsmenu, airpodssettings, trackeralert; notice, noticealert; notificationlight (with --device clicks-communicator: the light on its side); fingerprint (a PIN of 2580 and Settings > Screen & Lock > Fingerprints, to enrol with Device > Fingerprint); and assistant:<ask>|<ask>... to put those questions to the Assistant."), QStringLiteral("name"));
     QCommandLineOption firstUseOpt(QStringLiteral("first-use"), QStringLiteral("Start with First Use, as on a new device (without it, First Use runs until it has been done once, unless --scene or --launch is given)."));
     QCommandLineOption shotOpt(QStringLiteral("screenshot"), QStringLiteral("Save a screenshot to FILE and exit."), QStringLiteral("file"));
     QCommandLineOption delayOpt(QStringLiteral("delay"), QStringLiteral("Delay before the screenshot (default 1500 ms)."), QStringLiteral("ms"), QStringLiteral("1500"));
@@ -520,6 +521,21 @@ int main(int argc, char *argv[])
     // apps too: org.webosphoenix.dictation (Voice Dial).
     SimPty *simPty = nullptr;
     QJsonObject hostInfo{ { QStringLiteral("dictation"), true }, { QStringLiteral("assistant"), true } };
+    // The fingerprint reader (the runtime's com.webosphoenix.biometric, over
+    // sim.qml's fake one: Device > Fingerprint): the --device profile's
+    // device.json "fingerprint" (none: no reader, the Minimal Phone 2's), or
+    // the simulator's own without --device. bootId: new at each start, the
+    // simulator's restart (a finger counts again only once the passcode is
+    // entered after one).
+    QJsonObject fingerprint;
+    if (deviceConfig.value(QStringLiteral("fingerprint")).isObject())
+        fingerprint = QJsonObject{ { QStringLiteral("sensor"),
+            deviceConfig.value(QStringLiteral("fingerprint")).toObject().value(QStringLiteral("sensor")).toString() } };
+    else if (device.isEmpty())
+        fingerprint = QJsonObject{ { QStringLiteral("sensor"), QStringLiteral("sim") } };
+    if (!fingerprint.isEmpty())
+        hostInfo.insert(QStringLiteral("fingerprint"), fingerprint);
+    hostInfo.insert(QStringLiteral("bootId"), QUuid::createUuid().toString(QUuid::WithoutBraces));
 #ifdef PHOENIX_HAVE_WEBENGINE
     // The simulator starts the catalog service when the Marketplace asks
     // (the runtime's org.webosphoenix.simulator).
@@ -765,6 +781,7 @@ int main(int argc, char *argv[])
     // under deviceConfig), or empty; and every profile for View > Device.
     view.rootContext()->setContextProperty(QStringLiteral("simDevice"), device.toVariantMap());
     view.rootContext()->setContextProperty(QStringLiteral("simDevices"), SimDevices::menuEntries());
+    view.rootContext()->setContextProperty(QStringLiteral("simFingerprint"), fingerprint.toVariantMap());
     view.rootContext()->setContextProperty(QStringLiteral("simZoom"), zoom);
     view.rootContext()->setContextProperty(QStringLiteral("simDisplayWidth"), display.width());
     view.rootContext()->setContextProperty(QStringLiteral("simDisplayHeight"), display.height());

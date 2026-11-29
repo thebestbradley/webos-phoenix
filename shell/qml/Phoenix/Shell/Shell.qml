@@ -591,6 +591,16 @@ FocusScope {
         display: backlight
         sounds: shell.sounds
     }
+    // ---- Fingerprint (com.webosphoenix.biometric; Biometric.qml) -------------------
+    // The reader for the lock screen and the apps' approval sheet
+    // (BiometricSheet), over everything but the system's own screens.
+    // fingerprintLockdown(): the passcode, and no finger, until it is
+    // entered; the one hook the kill switch's lockdown calls (lane 4,
+    // docs/CLICKS-COMMUNICATOR.md).
+    readonly property Biometric biometric: Biometric { source: shell.source }
+    readonly property alias biometricSheet: biometricSheet
+    function fingerprintLockdown() { biometric.lockdown(); }
+
     // ---- The notification light (docs/CLICKS-COMMUNICATOR.md, 2) ---------------------
     // LunaSysMgr's LED throbber with Phoenix's colours and patterns
     // (NotificationLight.qml, NotificationLight.js). The window source shows
@@ -3766,6 +3776,7 @@ FocusScope {
                     bannerOpacity: notes.bannerOpacity
                     bannerAppId: notes.bannerAppId
                     emergencyAvailable: shell.emergencyAvailable
+                    biometric: shell.biometric
                     onUnlockRequested: shell.unlock()
                     onEmergencyRequested: shell.openEmergency()
                     // Typing opened the panel (type to unlock): the screen
@@ -4317,6 +4328,15 @@ FocusScope {
         id: sheetDelay
         interval: 1000
         onTriggered: shortcutSheet.shown = true
+    }
+    BiometricSheet {
+        id: biometricSheet
+        objectName: "biometricSheet"
+        anchors.fill: parent
+        z: 99995
+        biometric: shell.biometric
+        source: shell.source
+        locked: shell.locked || shell.firstUse
     }
     ShortcutSheet {
         id: shortcutSheet
