@@ -151,6 +151,41 @@ void KeyboardAccess::setSymKey(int key)
     emit settingsChanged();
 }
 
+void KeyboardAccess::setPassKeys(const QVariantList &keys)
+{
+    if (keys == m_passKeysList)
+        return;
+    m_passKeysList = keys;
+    m_passKeys.clear();
+    for (const QVariant &k : keys)
+        m_passKeys.insert(k.toInt());
+    emit settingsChanged();
+}
+
+bool KeyboardAccess::isSystemKey(int key) const
+{
+    switch (key) {
+    // The device's buttons and switches (SystemKeys and DeviceServices
+    // take them: Power, the volume, Home, the media keys) and the system
+    // keys of a phone or a keyboard, none of which types.
+    case Qt::Key_PowerOff: case Qt::Key_PowerDown: case Qt::Key_Sleep: case Qt::Key_WakeUp:
+    case Qt::Key_Suspend: case Qt::Key_Standby: case Qt::Key_Hibernate:
+    case Qt::Key_VolumeUp: case Qt::Key_VolumeDown: case Qt::Key_VolumeMute:
+    case Qt::Key_MicMute: case Qt::Key_MicVolumeUp: case Qt::Key_MicVolumeDown:
+    case Qt::Key_MediaPlay: case Qt::Key_MediaPause: case Qt::Key_MediaTogglePlayPause:
+    case Qt::Key_MediaStop: case Qt::Key_MediaNext: case Qt::Key_MediaPrevious:
+    case Qt::Key_MediaRecord: case Qt::Key_AudioForward: case Qt::Key_AudioRewind:
+    case Qt::Key_Home: case Qt::Key_Back: case Qt::Key_Menu: case Qt::Key_Search:
+    case Qt::Key_Print: case Qt::Key_Camera: case Qt::Key_CameraFocus:
+    case Qt::Key_Call: case Qt::Key_Hangup: case Qt::Key_ToggleCallHangup:
+    case Qt::Key_MonBrightnessUp: case Qt::Key_MonBrightnessDown:
+    case Qt::Key_KeyboardLightOnOff: case Qt::Key_KeyboardBrightnessUp: case Qt::Key_KeyboardBrightnessDown:
+        return true;
+    default:
+        return m_passKeys.contains(key);
+    }
+}
+
 void KeyboardAccess::setSuppressTyping(bool on)
 {
     if (on == m_suppress)
@@ -457,7 +492,10 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
     // stays.)
     const bool keyboardKey = key->nativeScanCode() == kKeyboardKeyScanCode
                              || remapTarget(code) == QLatin1String("keyboard");
-    if (type == QEvent::KeyPress && !key->isAutoRepeat() && !keyboardKey)
+    // A system button (Power, the volume, Home...) is not the keyboard's:
+    // never dropped while a swipe lasts, nor a key held for the key surface.
+    const bool systemKey = isSystemKey(code);
+    if (type == QEvent::KeyPress && !key->isAutoRepeat() && !keyboardKey && !systemKey)
         emit hardwareKeyPressed(code);
 
     // ---- What is held (the key surface's), a swipe's keys dropped, Sym.
@@ -473,7 +511,7 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
             if (down) m_physicalMods |= mod; else m_physicalMods &= ~mod;
             if (before != m_physicalMods)
                 emit modifiersChanged();
-        } else if (code != Qt::Key_CapsLock) {
+        } else if (code != Qt::Key_CapsLock && !systemKey) {
             const int before = m_down.size();
             if (down) m_down.insert(code); else m_down.remove(code);
             if (before != m_down.size())
@@ -488,7 +526,7 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
             m_symAlone = false;
         }
     }
-    if (down && m_suppress && !isModifierKey(code)) {
+    if (down && m_suppress && !isModifierKey(code) && !systemKey) {
         if (!key->isAutoRepeat())
             m_suppressed.insert(code);
         emit keyIgnored(code);

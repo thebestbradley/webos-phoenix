@@ -93,7 +93,10 @@ Item {
     readonly property bool coasting: _coast
     // The momentum runs on its own timer (tests step it themselves).
     property bool autoMomentum: true
-    readonly property bool suppressKeys: axis === "h" || axis === "v" || coasting || guard.running
+    // The keys dropped: while a swipe is locked and keyGuard ms after it
+    // ends (a finger lifting off the keys may press one). Not while a
+    // flick coasts after that: a key typed then is meant, and stops it.
+    readonly property bool suppressKeys: axis === "h" || axis === "v" || guard.running
 
     // The time in ms (tests set their own clock).
     property var clock: null
@@ -187,6 +190,7 @@ Item {
                 _mvy = was === "v" ? _vy : 0;
                 _mT = now();
                 _coast = true;
+                guard.restart();
                 return;
             }
             _endScroll();
@@ -202,8 +206,11 @@ Item {
         if (_down && axis === "")
             axis = "key";
         if (coasting)
-            stopMomentum();
+            cancelMomentum();
     }
+    // The mode changing under a coast (locked, a card maximized or put
+    // away, a field focused): the momentum was the last surface's.
+    onModeChanged: cancelMomentum()
 
     // A wheel's turn (120 a notch; dy > 0 as a mouse wheel turned away,
     // which moves the content down): a touch that ends wheelEndDelay ms
@@ -275,6 +282,14 @@ Item {
         _coast = false;
         _endScroll();
         guard.restart();
+    }
+    // The same without the key guard: a key, or the shell, stopped it, not
+    // a finger on the keys.
+    function cancelMomentum() {
+        if (!_coast)
+            return;
+        _coast = false;
+        _endScroll();
     }
     Timer {
         id: momentum

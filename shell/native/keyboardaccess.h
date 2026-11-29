@@ -62,6 +62,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QSet>
+#include <QVariantList>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
@@ -96,6 +97,12 @@ class KeyboardAccess : public QObject
     Q_PROPERTY(int heldModifiers READ heldModifiers NOTIFY modifiersChanged)
     Q_PROPERTY(int keysDown READ keysDown NOTIFY keysDownChanged)
     Q_PROPERTY(bool suppressTyping READ suppressTyping WRITE setSuppressTyping NOTIFY suppressTypingChanged)
+    // The system's own buttons beside the built-in ones (isSystemKey: Power,
+    // the volume, Home, Back, Menu, media...), as Qt key codes: the shell's
+    // SystemKeys list (the simulator's F-keys and Escape). They are not
+    // typing: suppressTyping never drops them, and they count in neither
+    // keysDown nor hardwareKeyPressed.
+    Q_PROPERTY(QVariantList passKeys READ passKeys WRITE setPassKeys NOTIFY settingsChanged)
 
 public:
     explicit KeyboardAccess(QObject *parent = nullptr);
@@ -134,6 +141,10 @@ public:
     int heldModifiers() const { return int(m_physicalMods | m_latched | m_locked); }
     int keysDown() const { return int(m_down.size()); }
     bool suppressTyping() const { return m_suppress; }
+    QVariantList passKeys() const { return m_passKeysList; }
+    void setPassKeys(const QVariantList &keys);
+    // A system button rather than a key of the keyboard.
+    bool isSystemKey(int key) const;
     void setSuppressTyping(bool on);
 
     // A US keyboard's key (Qt key, its text, Shift) in `layout`: the key and
@@ -214,6 +225,8 @@ private:
     Qt::KeyboardModifiers m_physicalMods;
     QSet<int> m_down;
     bool m_suppress = false;
+    QVariantList m_passKeysList;
+    QSet<int> m_passKeys;
     QSet<int> m_suppressed;         // presses dropped: their releases too
     // A key sent as something else (an Orange character): what its
     // release is sent as.

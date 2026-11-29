@@ -2004,6 +2004,15 @@ FocusScope {
         onSymKeyTapped: shell.symbolKey()
         // A swipe across the keys never types (KeySurface).
         suppressTyping: keySurface.suppressKeys
+        // The system's buttons, never dropped (SystemKeys' list: the
+        // simulator's F-keys and Escape beside the device's own).
+        passKeys: systemKeys.keys
+    }
+    // The modifiers held down on the keyboard now (not latched or locked):
+    // those reached the app with the keyboard's own keys.
+    function _physicalModifiers() {
+        var a = keyboardAccess;
+        return a.heldModifiers & ~(a.latchedModifiers | a.lockedModifiers);
     }
     function _modifierMask(name) {
         return ({ shift: Qt.ShiftModifier, control: Qt.ControlModifier, alt: Qt.AltModifier, meta: Qt.MetaModifier })[name] || 0;
@@ -2049,7 +2058,7 @@ FocusScope {
             if (t)
                 KeyInjector.sendImeKey(t, key, mods);
             else if (shell._appFieldFocused && typeof shell.source.sendInputKey === "function")
-                shell.source.sendInputKey(shell._webInput.uid, key, mods);
+                shell.source.sendInputKey(shell._webInput.uid, key, mods, shell._physicalModifiers());
         }
         onCardSwiped: (dx, time) => {
             var w = cards.trackpadSwipe;
@@ -2763,7 +2772,11 @@ FocusScope {
             _hideIMEInternal();
     }
     on_FocusItemChanged: Qt.callLater(_updateImeClient)
-    on_FocusedWindowUidChanged: Qt.callLater(_updateImeClient)
+    on_FocusedWindowUidChanged: {
+        // A flick's coast was the last window's.
+        keySurface.cancelMomentum();
+        Qt.callLater(_updateImeClient);
+    }
     Connections {
         target: lockScreen.unlockPanel
         function onInputClientChanged() { Qt.callLater(shell._updateImeClient); }

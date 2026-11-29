@@ -357,12 +357,15 @@ Item {
         }
         return 0;
     }
-    function sendInputKey(uid, key, modifiers) {
+    // held: the modifiers held down on the keyboard (Shell.
+    // _physicalModifiers), whose presses reached the app already: a Shift of
+    // ours there would let go of the user's.
+    function sendInputKey(uid, key, modifiers, held) {
         var item = scrollTarget(uid);
         var code = _scanCode(key);
         if (!item || code === 0)
             return false;
-        if (modifiers & Qt.ShiftModifier)
+        if ((modifiers & Qt.ShiftModifier) && !((held || 0) & Qt.ShiftModifier))
             return KeyInjector.sendKeyWithModifier(item, key, code, Qt.Key_Shift, shiftScanCode);
         return KeyInjector.sendKey(item, key, code);
     }

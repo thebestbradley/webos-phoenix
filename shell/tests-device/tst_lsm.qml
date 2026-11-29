@@ -178,6 +178,12 @@ Item {
                     ["press " + Qt.Key_Shift + " 50", "press " + Qt.Key_Left + " 113",
                      "release " + Qt.Key_Left + " 113", "release " + Qt.Key_Shift + " 50"]);
             compare(mail.keys[1].mods, Qt.ShiftModifier);
+            // A Shift held down on the keyboard reached the app already:
+            // no Shift of ours, whose release would let go of it there.
+            mail.keys = [];
+            compare(windows.sendInputKey(m, Qt.Key_Left, Qt.ShiftModifier, Qt.ShiftModifier), true);
+            compare(mail.keys.map(function(k) { return k.type + " " + k.key + " " + k.code; }),
+                    ["press " + Qt.Key_Left + " 113", "release " + Qt.Key_Left + " 113"]);
             // No surface, or a key without a code: nothing sent.
             compare(windows.sendInputKey("nope", Qt.Key_Left, 0), false);
             compare(windows.sendInputKey(m, Qt.Key_A, 0), false);

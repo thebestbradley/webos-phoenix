@@ -15,6 +15,9 @@ Item {
     height: 200
 
     KeyboardAccess { id: access }
+    // The shell's system buttons (Shell.qml systemKeys).
+    SystemKeys { id: sysKeys; keys: [Qt.Key_VolumeUp, Qt.Key_PowerOff, Qt.Key_F9] }
+    SignalSpy { id: sysPressed; target: sysKeys; signalName: "pressed" }
 
     TextInput {
         id: field
@@ -369,6 +372,34 @@ Item {
             access.suppressTyping = false;
             keyRelease(Qt.Key_Z);
             compare(field.text, "y");
+        }
+
+        // A swipe drops the keyboard's typing keys, never the system's
+        // buttons (Power, the volume, and the ones passKeys adds), whichever
+        // filter sees them first; nor do those count as keys held or
+        // pressed for the key surface.
+        function test_suppressionPassesSystemKeys() {
+            // Made last, so its filter runs before SystemKeys'.
+            var a = Qt.createQmlObject("import Phoenix.Native; KeyboardAccess {}", root);
+            var pressedSpy = signalSpy.createObject(root, { target: a, signalName: "hardwareKeyPressed" });
+            a.passKeys = [Qt.Key_F9];
+            a.suppressTyping = true;
+            sysPressed.clear();
+            keyPress(Qt.Key_VolumeUp);
+            compare(a.keysDown, 0);
+            keyRelease(Qt.Key_VolumeUp);
+            keyClick(Qt.Key_PowerOff);
+            keyClick(Qt.Key_F9);
+            compare(sysPressed.count, 3);
+            compare(pressedSpy.count, 0);
+            keyClick(Qt.Key_X);
+            compare(field.text, "", "typing is still dropped");
+            compare(pressedSpy.count, 1);       // (the key surface hears of it)
+            a.suppressTyping = false;
+            keyClick(Qt.Key_X);
+            compare(pressedSpy.count, 2);
+            a.destroy();
+            pressedSpy.destroy();
         }
     }
 

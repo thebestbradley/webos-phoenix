@@ -51,12 +51,12 @@ Item {
             id: windows
             // As LsmWindowSource's: the keys for an app's field (a device's).
             property var inputKeys: []
-            function sendInputKey(uid, key, modifiers) {
-                inputKeys.push({ uid: uid, key: key, modifiers: modifiers });
+            function sendInputKey(uid, key, modifiers, held) {
+                inputKeys.push({ uid: uid, key: key, modifiers: modifiers, held: held });
                 return true;
             }
         }
-        system: SimSystemStatus {}
+        system: SimSystemStatus { id: sys }
     }
 
     TestCase {
@@ -460,6 +460,144 @@ Item {
             report(0, t0 + 1030, true);
             verify(!ks.touching);
             verify(!ks.coasting, "held still, then lifted: no momentum");
+            windows.close(uid);
+            shell.cardView.maximizeProgress = 0;
+        }
+
+        // A key typed while a flick coasts (after the lift's guard) is
+        // typed: it stops the coast and is not dropped.
+        function test_keyDuringCoastIsTyped() {
+            drag(10, 20, 10, 8, 6, 8);
+            verify(surface.coasting);
+            wait(surface.keyGuard + 50);
+            verify(!surface.suppressKeys, "a coast alone drops no keys");
+            surface.keyPressed();
+            verify(!surface.coasting);
+            verify(!surface.suppressKeys, "the key that stopped it is not dropped");
+        }
+
+        // The mode changing under a coast (the screen locked, a card
+        // maximized) stops it: the momentum is the last swipe's, not the
+        // new surface's.
+        function test_modeChangeStopsTheCoast() {
+            drag(10, 20, 10, 8, 6, 8);
+            verify(surface.coasting);
+            surface.mode = "none";
+            verify(!surface.coasting);
+        }
+
+        // Events the kernel dropped (SYN_DROPPED) may have held the lift:
+        // the touch ends rather than staying down (and the keys dropped)
+        // for good, and what follows up to the next SYN_REPORT is ignored.
+        function test_inputDroppedEventsEndTheTouch() {
+            input.kind = "touch";
+            input.unitsPerMm = 10;
+            began.clear(); moved.clear(); ended.clear();
+            input.feed(3, 0x2f, 0, 0);
+            input.feed(3, 0x39, 5, 0);
+            input.feed(3, 0x35, 100, 0);
+            input.feed(3, 0x36, 50, 0);
+            input.feed(0, 0, 0, 0);
+            compare(began.count, 1);
+            input.feed(0, 3, 0, 10);                // SYN_DROPPED
+            compare(ended.count, 1);
+            input.feed(3, 0x36, 90, 10);            // part of the dropped frame
+            input.feed(0, 0, 0, 10);
+            compare(moved.count, 0);
+            // The finger still there, no new contact: nothing until one.
+            input.feed(3, 0x36, 70, 20);
+            input.feed(0, 0, 0, 20);
+            compare(began.count, 1);
+            compare(moved.count, 0);
+            input.feed(3, 0x39, -1, 30);
+            input.feed(0, 0, 0, 30);
+            compare(ended.count, 1);
+            input.feed(3, 0x39, 6, 40);
+            input.feed(3, 0x35, 100, 40);
+            input.feed(3, 0x36, 50, 40);
+            input.feed(0, 0, 0, 40);
+            compare(began.count, 2);
+            input.feed(3, 0x39, -1, 50);
+            input.feed(0, 0, 0, 50);
+        }
+
+        // The system's buttons go on during a swipe and its guard: Volume
+        // changes the volume (the keys a swipe drops are the typing ones),
+        // and a button pressed as the finger lands does not make the touch
+        // a key press.
+        function test_systemKeysDuringASwipe() {
+            shell.unlock();
+            var ks = shell.keySurface;
+            ks.stopMomentum();
+            tryVerify(function () { return !shell.keyboardAccess.suppressTyping; }, 1000);
+            ks.touchBegin(10, 10);
+            keyPress(Qt.Key_VolumeUp);
+            keyRelease(Qt.Key_VolumeUp);
+            compare(ks.axis, "", "a system button is not a key of the keyboard");
+            ks.touchMove(10, 20);
+            verify(shell.keyboardAccess.suppressTyping);
+            var v = sys.volume;
+            keyClick(Qt.Key_VolumeDown);
+            verify(sys.volume < v, "volume changes during a swipe");
+            ks.touchEnd();
+            verify(shell.keyboardAccess.suppressTyping);
+            v = sys.volume;
+            keyClick(Qt.Key_VolumeUp);
+            verify(sys.volume > v, "and during its guard");
+            compare(shell.keyboardAccess.keysDown, 0);
+            tryVerify(function () { return !shell.keyboardAccess.suppressTyping; }, 1000);
+        }
+
+        // A coast is the window's it began in: another taking the focus
+        // (Just Type opened over the card) stops it.
+        function test_focusChangeStopsTheCoast() {
+            while (windows.cards.count > 0)
+                windows.close(windows.cards.get(0).uid);
+            shell.unlock();
+            var uid = windows.launch("org.webosphoenix.email", "");
+            shell.cardView.maximize();
+            tryVerify(function() { return shell.maximized; }, 2000);
+            var ks = shell.keySurface;
+            compare(ks.mode, "scroll");
+            var t = ks.now();
+            ks.touchBegin(10, 20, t);
+            for (var i = 1; i <= 6; ++i)
+                ks.touchMove(10, 20 - 2 * i, t + 8 * i);
+            ks.touchEnd(t + 48);
+            verify(ks.coasting);
+            shell.startJustType("");
+            verify(!ks.coasting, "Just Type took the focus: no coast");
+            shell.goHome ? shell.goHome() : shell.gestureBack();
+            tryVerify(function () { return !shell.justTypeOpen; }, 2000);
+            windows.close(uid);
+            shell.cardView.maximizeProgress = 0;
+        }
+
+        // Selecting with a Shift held down on the keyboard: the app has it
+        // already, so the source is told (held) and does not send its own.
+        function test_physicalShiftReachesTheSource() {
+            while (windows.cards.count > 0)
+                windows.close(windows.cards.get(0).uid);
+            shell.unlock();
+            var uid = windows.launch("org.webosphoenix.email", "");
+            shell.cardView.maximize();
+            tryVerify(function() { return shell.maximized; }, 2000);
+            var ks = shell.keySurface;
+            windows.inputFocusChanged(uid, true, {});
+            compare(ks.mode, "text");
+            windows.inputKeys = [];
+            keyPress(Qt.Key_Shift);
+            ks.touchBegin(20, 10);
+            for (var i = 1; i <= 10; ++i)
+                ks.touchMove(20 + (ks.lockDistance + ks.cursorStep * 2.5) * i / 10, 10);
+            ks.touchEnd();
+            keyRelease(Qt.Key_Shift);
+            verify(windows.inputKeys.length >= 2);
+            windows.inputKeys.forEach(function(k) {
+                compare(k.modifiers, Qt.ShiftModifier);
+                compare(k.held & Qt.ShiftModifier, Qt.ShiftModifier);
+            });
+            windows.inputFocusChanged(uid, false, {});
             windows.close(uid);
             shell.cardView.maximizeProgress = 0;
         }
