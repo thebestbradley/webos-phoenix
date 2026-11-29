@@ -9,7 +9,7 @@
 // Card while a conversation is open. The services are stand-ins here; the
 // real ones, in Chromium: tools/test-messaging.cjs.
 
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatThread } from "@phoenix/luna";
 
@@ -19,7 +19,9 @@ const THREADS: ChatThread[] = [
 ] as ChatThread[];
 
 // The conversations the hooks give (a test may take one away, as a removed account's go).
-const live = vi.hoisted(() => ({ threads: null as unknown }));
+// And what db8 holds: a conversation can be stored but not in the list's
+// first page (db.watch delivers one page of 500, newest first).
+const live = vi.hoisted(() => ({ threads: null as unknown, stored: null as ChatThread[] | null }));
 
 const luna = vi.hoisted(() => ({
     launch: vi.fn(() => Promise.resolve({})),
@@ -40,7 +42,7 @@ vi.mock("@phoenix/luna", async (orig) => {
     return {
         ...real,
         apps: { ...real.apps, launch: luna.launch },
-        db: { ...real.db, get: (ids: string[]) => Promise.resolve(ids.map((id) => THREADS.find((t) => t._id === id))) },
+        db: { ...real.db, get: (ids: string[]) => Promise.resolve(ids.map((id) => (live.stored ?? THREADS).find((t) => t._id === id)).filter(Boolean)) },
         messaging: { ...real.messaging, deleteThread: luna.deleteThread, markRead: () => Promise.resolve() },
     };
 });
@@ -54,7 +56,7 @@ const row = (id: string) => screen.getAllByTestId("thread-row").find((r) => r.da
 const title = async () => (await screen.findByTestId("thread-title")).textContent;
 
 describe("Open in New Card", () => {
-    beforeEach(() => { luna.launch.mockClear(); luna.deleteThread.mockClear(); launchWith(null); live.threads = null; });
+    beforeEach(() => { luna.launch.mockClear(); luna.deleteThread.mockClear(); launchWith(null); live.threads = null; live.stored = null; });
     afterEach(() => launchWith(null));
 
     it("opens a conversation in a new card from its menu (right-click or held)", () => {
@@ -124,9 +126,23 @@ describe("Open in New Card", () => {
         fireEvent.click(row("t1").querySelector("[data-testid=thread-summary]") ?? row("t1"));
         expect(await title()).toContain("Ada Palmer");
         live.threads = THREADS.filter((t) => t._id !== "t1");
+        live.stored = live.threads as ChatThread[];
         rerender(<App />);
-        expect(screen.queryByTestId("thread-title")).toBeNull();
+        await waitFor(() => expect(screen.queryByTestId("thread-title")).toBeNull());
         expect(row("t2")).toBeTruthy();
+    });
+
+    // More than a page of conversations (500, the simulator's and db8's
+    // page): a message in another one moves this one past the page the
+    // list's watch delivers, but it is still there, so it stays open.
+    it("keeps the open conversation when it only drops off the list's first page", async () => {
+        const { rerender } = render(<App />);
+        fireEvent.click(row("t1").querySelector("[data-testid=thread-summary]") ?? row("t1"));
+        expect(await title()).toContain("Ada Palmer");
+        live.threads = THREADS.filter((t) => t._id !== "t1");
+        rerender(<App />);
+        await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+        expect(await title()).toContain("Ada Palmer");
     });
 
     it("keeps a conversation open that the list does not have yet", async () => {
