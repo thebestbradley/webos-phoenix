@@ -93,10 +93,49 @@ function locale(t) {
 // the '0' of "%I") or 24 h (the locale's own "H" or "HH", else "HH" as
 // "%H"). 12 h keeps an AM/PM marker ("AP": Qt counts "h" in 12 h only
 // beside one); clock() takes its text out again.
+//
+// A format without its day-period tokens (Qt's "AP", "ap", "Ap", "aP", "A",
+// "a"), wherever they are: after the minutes ("h:mm AP", en-US), before
+// the hour ("Ap h:mm", ko-KR) or against it with no space ("Aph:mm",
+// zh-TW, zh-HK, yue-HK). Quoted text ('...', '' a quote) is literal and
+// stays; outside it an "a" or "A" is only ever a day period in Qt's
+// formats (QLocale::toString's tokens: d M y h H m s z t and AP/A/ap/a).
+// A token between two spaces leaves one.
+function withoutDayPeriod(f) {
+    var s = String(f), out = "";
+    for (var i = 0; i < s.length;) {
+        var c = s.charAt(i);
+        if (c === "'") {
+            // To the closing quote ("''" inside is a quote, not the end).
+            var end = i + 1;
+            while (end < s.length) {
+                if (s.charAt(end) === "'") {
+                    if (s.charAt(end + 1) === "'") { end += 2; continue; }
+                    break;
+                }
+                ++end;
+            }
+            out += s.slice(i, end + 1);
+            i = end + 1;
+        } else if (c === "a" || c === "A") {
+            i += /[pP]/.test(s.charAt(i + 1)) ? 2 : 1;
+            var before = /\s$/.test(out);
+            out = out.replace(/\s+$/, "");
+            var rest = s.slice(i).match(/^\s*/)[0];
+            i += rest.length;
+            if (before && rest && out && i < s.length)
+                out += " ";
+        } else {
+            out += c;
+            ++i;
+        }
+    }
+    return out.trim();
+}
+
 function clockFormat(t, twentyFourHour) {
     var f = locale(t).timeFormat(1 /* Locale.ShortFormat */);
-    // The marker, with the space or narrow space beside it.
-    f = f.replace(/\s*\b[aA][pP]?\b\s*/g, " ").replace(/[:.]?ss/g, "").trim();
+    f = withoutDayPeriod(f).replace(/[:.]?ss/g, "").trim();
     var twelve = /h/.test(f);
     if (twentyFourHour)
         return twelve ? f.replace(/h+/, "HH") : f;

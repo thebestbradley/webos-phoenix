@@ -76,12 +76,48 @@ Item {
                 { tag: "de-DE 24 h", locale: "de-DE", h24: true, date: morning, text: "09:05" },
                 { tag: "de-DE 12 h", locale: "de-DE", h24: false, date: june6, text: "9:41" },
                 { tag: "ko-KR 12 h (AM/PM first)", locale: "ko-KR", h24: false, date: june6, text: "9:41" },
+                // Qt's short time "Aph:mm": the day period against the hour.
+                { tag: "zh-TW 12 h (Aph:mm)", locale: "zh-TW", h24: false, date: june6, text: "9:41" },
+                { tag: "zh-TW 12 h morning", locale: "zh-TW", h24: false, date: morning, text: "9:05" },
+                { tag: "zh-TW 24 h (Aph:mm)", locale: "zh-TW", h24: true, date: june6, text: "21:41" },
+                { tag: "zh-Hant-TW 12 h", locale: "zh-Hant-TW", h24: false, date: june6, text: "9:41" },
+                { tag: "zh-HK 12 h", locale: "zh-HK", h24: false, date: june6, text: "9:41" },
+                { tag: "zh-HK 24 h", locale: "zh-HK", h24: true, date: morning, text: "09:05" },
+                { tag: "yue-HK 12 h", locale: "yue-HK", h24: false, date: june6, text: "9:41" },
+                { tag: "yue-HK 24 h", locale: "yue-HK", h24: true, date: june6, text: "21:41" },
+                { tag: "ko-KR 24 h (Ap h:mm)", locale: "ko-KR", h24: true, date: june6, text: "21:41" },
+                { tag: "as-IN 12 h (Ap h.mm, Bengali digits)", locale: "as-IN", h24: false, date: june6, text: "\u09EF.\u09EA\u09E7" },
+                { tag: "ja-JP 24 h", locale: "ja-JP", h24: true, date: june6, text: "21:41" },
                 { tag: "fi-FI 24 h (a full stop)", locale: "fi-FI", h24: true, date: june6, text: "21.41" },
                 { tag: "ar-SA 12 h (Arabic digits)", locale: "ar-SA", h24: false, date: june6, text: "٩:٤١" },
             ];
         }
         function test_clockPerLocale(data) {
             compare(LF.clock(data.date, data.locale, data.h24), data.text);
+        }
+
+        // Qt's day-period tokens (AP, ap, Ap, aP, A, a) wherever they are,
+        // with or without a space beside them; quoted text and the other
+        // tokens' letters stay.
+        function test_withoutDayPeriod_data() {
+            return [
+                { tag: "after, a space", f: "h:mm AP", out: "h:mm" },
+                { tag: "after, a narrow space", f: "h:mm\u202Fap", out: "h:mm" },
+                { tag: "before, a space", f: "Ap h:mm", out: "h:mm" },
+                { tag: "against the hour", f: "Aph:mm", out: "h:mm" },
+                { tag: "against the minutes", f: "h:mma", out: "h:mm" },
+                { tag: "one letter", f: "Ah:mm", out: "h:mm" },
+                { tag: "aP", f: "aPh:mm", out: "h:mm" },
+                { tag: "between two parts", f: "h AP mm", out: "h mm" },
+                { tag: "quoted a", f: "'a' h:mm a", out: "'a' h:mm" },
+                { tag: "quoted text with a", f: "h:mm 'Uhr am' AP", out: "h:mm 'Uhr am'" },
+                { tag: "an escaped quote", f: "h 'a''a' a", out: "h 'a''a'" },
+                { tag: "no day period", f: "HH:mm:ss", out: "HH:mm:ss" },
+                { tag: "a time zone", f: "h:mm AP t", out: "h:mm t" },
+            ];
+        }
+        function test_withoutDayPeriod(data) {
+            compare(LF.withoutDayPeriod(data.f), data.out);
         }
 
         function test_datesPerLocale_data() {
@@ -177,6 +213,29 @@ Item {
             tryVerify(function() { return findChild(clock, "lockClockChar3") !== null; });
             compare(findChild(clock, "lockClockChar2").source.toString().indexOf("screen-lock-clock-colon") >= 0, true);
             compare(findChild(clock, "lockClockChar2").width, Theme.lockColonWidth);
+        }
+
+        // Traditional Chinese's short time is "Aph:mm" (Qt's CLDR data): no
+        // day period in the status bar or on the lock screen, 12 h or 24 h.
+        function test_traditionalChineseClock() {
+            status.localeInfo = info("zh-TW");
+            var bar = findChild(shell, "statusBar");
+            compare(bar.clockText, "9:41");
+            status.twentyFourHour = true;
+            compare(bar.clockText, "21:41");
+            status.twentyFourHour = false;
+            shell.lock();
+            var clock = findChild(shell, "lockClock");
+            compare(clock.text, "9:41");
+            // Four pictures: a digit, the colon's, two digits; nothing more.
+            tryVerify(function() { return findChild(clock, "lockClockChar3") !== null; });
+            compare(findChild(clock, "lockClockChar4"), null);
+            status.twentyFourHour = true;
+            compare(clock.text, "21:41");
+            status.localeInfo = info("en-US", "zh-HK");
+            compare(clock.text, "21:41");
+            status.twentyFourHour = false;
+            compare(clock.text, "9:41");
         }
 
         function test_liveSwitching() {
