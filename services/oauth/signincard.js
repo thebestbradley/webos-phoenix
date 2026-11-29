@@ -62,6 +62,11 @@ function createSignInCard(o) {
     var bar = o.bar || function () {};
     var current = null;     // {session, url, finish}
     var closing = null;     // {resolve, done}: a card this service closed, on its way out
+    // Bumped by every sign-in and every cancel: a sign-in waiting for the
+    // previous card to close launches only if it is still the latest and
+    // nothing cancelled it meanwhile (Codex on #117: a cancelled one still
+    // opened its card once the previous one had gone).
+    var generation = 0;
 
     // The card this service closes: its close event is that one's, not the
     // next sign-in's; the next card is launched once it has come (or after
@@ -77,12 +82,17 @@ function createSignInCard(o) {
     }
 
     function show(url, redirectUri, pending) {
+        var mine = ++generation;
         if (current) {
             log("a new sign-in replaces the open one");
             current.finish(null);
         }
         var before = closing ? closing.done : Promise.resolve();
         return before.then(function () {
+            if (mine !== generation) {
+                log("a sign-in ended before its card opened");
+                return null;
+            }
             return new Promise(function (resolve, reject) {
                 var session = o.randomId();
                 var timer = null;
@@ -123,6 +133,7 @@ function createSignInCard(o) {
     }
 
     function cancel() {
+        generation++;
         if (current) current.finish(null);
     }
 

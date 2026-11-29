@@ -275,6 +275,24 @@ describe("the sign-in through the Sign In card", () => {
         expect(world.launches).toHaveLength(2);
     });
 
+    // Codex on #117: a sign-in cancelled while it waited for the previous
+    // card to close still launched its card once that one had gone.
+    it("a sign-in cancelled while it waits for the previous card never opens", async () => {
+        world.auto = false;
+        const first = world.m.authorize(authorizeParams(), OWNER);
+        await new Promise((r) => setTimeout(r, 30));
+        const second = world.m.authorize(authorizeParams(), OWNER);
+        expect((await first).errorCode).toBe("CANCELED");
+        await new Promise((r) => setTimeout(r, 20));
+        expect(world.launches).toHaveLength(1);
+        expect(await world.m.cancel({}, OWNER)).toMatchObject({ returnValue: true });
+        world.device.card.appClosed();
+        expect((await second).errorCode).toBe("CANCELED");
+        await new Promise((r) => setTimeout(r, 30));
+        expect(world.launches).toHaveLength(1);
+        expect(world.device.card.current()).toBeNull();
+    });
+
     it("a 401_UNAUTHORIZED when the code is not accepted", async () => {
         // The provider's answer reaches the listener, but the exchange fails (the code used up).
         world.auto = false;
