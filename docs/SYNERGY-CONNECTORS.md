@@ -964,6 +964,14 @@ conflicts are `apps/dav`'s.
   names a precondition about the item (`valid-calendar-data`,
   `valid-address-data`, `max-resource-size`...; RFC 4791 5.3.2.1, RFC 6352
   6.3.2.1) is that item's upload error only: kept, sent again next sync.
+  The password goes only over HTTPS once the account's server is HTTPS
+  (no home set, collection or redirect to `http:`; no redirect from
+  `https:` to `http:` for any server), a preset's only to its domains over
+  HTTPS (plain HTTP only to hosts the image itself names so), a server
+  the user entered keeps it off a redirect to another host (a 401 there
+  says which server to enter), and a password in an address is dropped
+  from it, so never logged (`credentials.test.ts`). A partition move
+  also moves uploads whose answer was lost, and their deletions.
   A service whose host fails during discovery (5xx, retries used up, no
   answer) is no answer about its collections: none is removed, the sync
   fails for that service (its sync state ERROR, the other's synced), and

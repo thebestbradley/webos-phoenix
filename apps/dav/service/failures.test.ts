@@ -242,3 +242,71 @@ describe.skipIf(!radicale.available())("the sync at each point of failure", () =
         expect(r.fired, kind + " " + point + " " + fault + " " + state).toBeGreaterThan(0);
     }, 30000);
 });
+
+// The same with iCloud's partition move (pNN- to pMM-, the same paths:
+// test/icloud.cjs) between a lost upload and the next sync.
+const icloud = require("./test/icloud.cjs") as Any;
+
+describe.skipIf(!icloud.available())("a partition move after a lost upload", () => {
+    let ic: Any;
+    beforeAll(async () => { ic = await icloud.start(); }, 30000);
+    afterAll(() => ic && ic.stop());
+    const TEMPLATE = "com.webosphoenix.icloud";
+
+    const cases: [Kind, "kept" | "deleted"][] = [["contact", "kept"], ["contact", "deleted"], ["event", "kept"], ["event", "deleted"]];
+    it.each(cases)("%s sent, its answer lost, then the account moved; the object %s on the device", async (kind, then) => {
+        const db = createMemDb(KIND_PARENTS);
+        const tempdb = createMemDb();
+        const accounts: Record<string, Any> = {};
+        const credentials: Record<string, Any> = {};
+        const bus = createFakeBus({ db, tempdb, accounts, credentials });
+        const svc = createDavService({ luna: bus, request: createRequest(), localTz: TZ, periodicSync: false, log: () => {},
+                                       presetHosts: () => ic.presetHosts, http: { sleep: () => Promise.resolve() } });
+        const id = "acct-" + kind + "-" + then;
+        accounts[id] = { _id: id, templateId: TEMPLATE, username: ic.user, capabilityProviders: [
+            { id: "com.webosphoenix.icloud.contacts", capability: "CONTACTS" }, { id: "com.webosphoenix.icloud.calendar", capability: "CALENDAR" }] };
+        const c = await svc.checkCredentials({ templateId: TEMPLATE, username: ic.user, password: ic.appPassword, config: {} });
+        expect(c.returnValue).toBe(true);
+        credentials[id] = c.credentials;
+        expect((await svc.onCreate({ accountId: id, config: c.config })).returnValue).toBe(true);
+        expect((await svc.sync({ accountId: id })).returnValue).toBe(true);
+        const live = (k: string) => Object.values(db.objects as Record<string, Any>).filter((o: Any) => !o._del && o._kind === k);
+        const name = "Moved-" + kind + "-" + then;
+        const colPath = kind === "contact" ? ic.cardBook : ic.calHome;
+        const home = live("com.palm.calendar.dav:1").find((x: Any) => x.name === "Home");
+        const before = (await (kind === "contact" ? ic.card : ic.cal).list(colPath)).length;
+        const [{ id: objId }] = await db.put([kind === "contact"
+            ? { _kind: CONTACT, accountId: id, name: { givenName: name, familyName: "Test" } }
+            : { _kind: EVENT, accountId: id, calendarId: home._id, subject: name, allDay: false, tzId: TZ,
+                dtstart: Date.UTC(2026, 11, 3, 15), dtend: Date.UTC(2026, 11, 3, 16) }]);
+        ic.faults.push({ host: kind === "contact" ? "contacts-partition" : "caldav-partition", method: "PUT", drop: "after", times: 5 });
+        const lost = await svc.sync({ accountId: id });
+        ic.faults.length = 0;
+        expect(lost.returnValue).toBe(false);
+        const server = kind === "contact" ? ic.card : ic.cal;
+        expect(await server.list(colPath)).toHaveLength(before + 1);
+        await ic.movePartition();
+        if (then === "deleted") await db.del([objId]);
+        const r = await svc.sync({ accountId: id });
+        expect(r).toMatchObject({ returnValue: true, stats: { errors: [] } });
+        const mineNow = kind === "contact" ? live(CONTACT).filter((o: Any) => o.name && o.name.givenName === name)
+                                           : live(EVENT).filter((o: Any) => o.subject === name);
+        if (then === "kept") {
+            expect(mineNow.map((o: Any) => o._id)).toEqual([objId]);
+            expect(await server.list(colPath)).toHaveLength(before + 1);
+            expect(r.stats.uploaded).toMatchObject({ created: 0, deleted: 0 });
+        } else {
+            expect(mineNow).toEqual([]);
+            expect(await server.list(colPath)).toHaveLength(before);
+            expect(r.stats.uploaded).toMatchObject({ created: 0, deleted: 1 });
+        }
+        const again = await svc.sync({ accountId: id });
+        expect(again.stats).toMatchObject({ errors: [], contactsChanged: 0, eventsChanged: 0, uploaded: { created: 0, modified: 0, deleted: 0 } });
+        if (kind === "contact") {
+            const persons = live("com.palm.person:1");
+            live(CONTACT).filter((o: Any) => o.accountId === id)
+                .forEach((o: Any) => expect(persons.filter((p: Any) => (p.contactIds || []).includes(o._id))).toHaveLength(1));
+        }
+        await svc.onDelete({ accountId: id });
+    }, 60000);
+});

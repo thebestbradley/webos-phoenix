@@ -27,8 +27,9 @@
 // what tools/test-icloud-sync.cjs's stand-in does (apps/dav/service/test/icloud.cjs).
 //
 // Only the provider's hosts are reached: discovery, redirects and the home
-// sets may lead to any host of its domain (*.icloud.com), and nowhere
-// else, so the app-specific password is never sent to another host.
+// sets may lead to any host of its domain (*.icloud.com), over HTTPS, and
+// nowhere else, so the app-specific password is never sent to another
+// host, nor unencrypted.
 // iCloud in mainland China is run apart, by GCBD (Apple's iCloud terms
 // for China mainland), on hosts of its own (*.icloud.com.cn); this preset does not know them, so an account of it that iCloud sends
 // there is told so at once (REGION_NOT_SUPPORTED) instead of a long wait
@@ -83,9 +84,14 @@ function presetFor(templateId, overrides) {
     // Hosts of the domains, and the image's own hosts (whatever their port).
     var allowed = Object.keys(services).map(function (k) { return new URL(services[k]).hostname.toLowerCase(); })
         .filter(function (h) { return !(p.domains || []).some(function (d) { return inDomain(h, d); }); });
+    // Plain HTTP only to a host the image named with http:// itself (a
+    // test's stand-in, a mirror on the device's network); the provider's
+    // own domains over HTTPS only.
+    var plainHttp = Object.keys(services).filter(function (k) { return /^http:/i.test(services[k]); })
+        .map(function (k) { return new URL(services[k]).hostname.toLowerCase(); });
     function checkUrl(url) {
-        var host = "";
-        try { host = new URL(url).hostname.toLowerCase(); } catch (e) { /* refused below */ }
+        var host = "", protocol = "";
+        try { var u = new URL(url); host = u.hostname.toLowerCase(); protocol = u.protocol; } catch (e) { /* refused below */ }
         var why = (p.unsupported || []).filter(function (u) { return u.domains.some(function (d) { return inDomain(host, d); }); })[0];
         var e;
         if (why) {
@@ -93,7 +99,14 @@ function presetFor(templateId, overrides) {
             e.errorCode = why.errorCode;
             throw e;
         }
-        if (host && ((p.domains || []).some(function (d) { return inDomain(host, d); }) || allowed.indexOf(host) >= 0)) return;
+        var known = host && ((p.domains || []).some(function (d) { return inDomain(host, d); }) || allowed.indexOf(host) >= 0);
+        if (known && protocol !== "https:" && !(protocol === "http:" && plainHttp.indexOf(host) >= 0)) {
+            e = new Error(p.name + " sent this device to " + url + ", not over HTTPS: refused, not to send the password unencrypted");
+            e.errorCode = "400_BAD_REQUEST";
+            e.code = "HOST_NOT_ALLOWED";
+            throw e;
+        }
+        if (known) return;
         e = new Error(p.name + " sent this device to " + (host || url) + ", which is not one of its servers");
         e.errorCode = "400_BAD_REQUEST";
         e.code = "HOST_NOT_ALLOWED";

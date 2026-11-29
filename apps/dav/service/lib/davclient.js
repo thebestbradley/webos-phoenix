@@ -51,9 +51,11 @@ function DavError(message, status, code) {
 }
 
 // An answer that ends discovery: the password refused, or the server
-// asking us to wait (429 / 503, synckit's http.js), not a missing service.
+// asking us to wait (429 / 503, synckit's http.js), or a host the password
+// may not go to (HOST_NOT_ALLOWED): not a missing service.
 function stops(e) {
-    return e.status === 401 || e.status === 429 || e.status === 503 || e.errorCode === "503_SERVICE_UNAVAILABLE";
+    return e.status === 401 || e.status === 429 || e.status === 503 || e.errorCode === "503_SERVICE_UNAVAILABLE" ||
+        e.code === "HOST_NOT_ALLOWED";
 }
 
 // An answer that says nothing about whether a service or collection is
@@ -131,23 +133,56 @@ function createClient(options) {
     }
     var server = normalizeServer(options.serverUrl || (services && (services.carddav || services.caldav)));
 
-    function call(method, url, headers, body, hops) {
+    // The password goes only where it may (checked before each request,
+    // a redirect's too):
+    // - never over plain HTTP once the account's server is HTTPS: no home
+    //   set, collection or redirect takes it to http:, and no redirect
+    //   from https: to http: is followed, whatever the server;
+    // - a preset's hosts are its checkUrl's (presets.js: its domains over
+    //   HTTPS only; plain HTTP only for a host the image itself names so);
+    // - for a server the user entered, a redirect to another host or port
+    //   is followed without the Authorization header (as curl does), and a
+    //   401 there says which server to enter instead; over plain HTTP a
+    //   redirect to another host is not followed at all.
+    var secure = new URL(server).protocol === "https:";
+    function refuseUrl(message) {
+        var e = DavError(message, 0, "400_BAD_REQUEST");
+        e.code = "HOST_NOT_ALLOWED";
+        return e;
+    }
+    // chain: a redirect's {start: the URL first asked, prev: the one that redirected}.
+    function call(method, url, headers, body, hops, chain) {
+        url = withoutUserinfo(url);
+        var u;
+        try { u = new URL(url); } catch (e) { return Promise.reject(refuseUrl("Not a server address: " + url)); }
+        if (!/^https?:$/.test(u.protocol)) return Promise.reject(refuseUrl("Not an http(s) address: " + url));
+        if (u.protocol === "http:" && (secure || (chain && (/^https:/.test(chain.start) || /^https:/.test(chain.prev)))))
+            return Promise.reject(refuseUrl("The server sent this device to " + url + ", over plain HTTP: refused, not to send the password unencrypted"));
         if (options.checkUrl) {
             try { options.checkUrl(url); } catch (e) { return Promise.reject(e); }
         }
-        var h = { Authorization: auth };
+        var otherHost = !!(chain && new URL(chain.start).host !== u.host);
+        if (otherHost && !options.checkUrl && u.protocol === "http:")
+            return Promise.reject(refuseUrl("The server sent this device to another host over plain HTTP (" + url + "): refused"));
+        var anonymous = otherHost && !options.checkUrl;
+        var h = anonymous ? {} : { Authorization: auth };
         Object.keys(headers || {}).forEach(function (k) { h[k] = headers[k]; });
         if (body !== undefined && !h["Content-Type"]) h["Content-Type"] = "application/xml; charset=utf-8";
         return request({ method: method, url: url, headers: h, body: body }).then(function (res) {
             if (res.status >= 300 && res.status < 400 && res.headers.location && (hops || 0) < 5) {
-                var next = resolve(res.headers.location, url);
+                var next = withoutUserinfo(resolve(res.headers.location, url));
                 log(method + " " + url + " -> " + res.status + " " + next);
-                return call(method, next, headers, body, (hops || 0) + 1).then(function (r) {
+                // Without the password once it has left the host the user entered.
+                return call(method, next, headers, body, (hops || 0) + 1, { start: chain ? chain.start : url, prev: url }).then(function (r) {
                     r.url = r.url || next;
                     return r;
                 });
             }
             res.url = res.url || url;
+            if (res.status === 401 && anonymous) {
+                throw DavError("The server sent this device to " + u.origin + "/, which wants the password: enter " +
+                               u.origin + "/ as the server to sign in there", 401);
+            }
             if (res.status === 401) throw DavError("Authentication failed for " + url, 401);
             return res;
         });
@@ -496,8 +531,20 @@ function normalizeServer(url) {
     if (!url) throw DavError("No server address", 0, "BAD_SERVER");
     if (!/^[a-z][a-z0-9+.\-]*:\/\//i.test(url)) url = "https://" + url;
     var u = new URL(url);
-    if (!/^https?:$/.test(u.protocol)) throw DavError("Unsupported server address: " + url, 0, "BAD_SERVER");
-    return u.href;
+    if (!/^https?:$/.test(u.protocol)) throw DavError("Unsupported server address: " + withoutUserinfo(url), 0, "BAD_SERVER");
+    return withoutUserinfo(u.href);
+}
+
+// A URL without user name and password in it: the password goes only in
+// the Authorization header, and so never into a log line or an error.
+function withoutUserinfo(url) {
+    try {
+        var u = new URL(url);
+        if (!u.username && !u.password) return u.href;
+        u.username = "";
+        u.password = "";
+        return u.href;
+    } catch (e) { return String(url).replace(/\/\/[^/@]*@/, "//"); }
 }
 
 module.exports = { createClient: createClient, normalizeServer: normalizeServer, parseMultistatus: parseMultistatus,

@@ -274,6 +274,18 @@ function createEngine(ctx) {
                 });
             });
         }).then(function () {
+            // Uploads whose answer was lost: no item, only the object's
+            // remoteId (pushGroup keeps it before sending). Moved too, so
+            // the pull links the server's copy to it on the new host.
+            // (A deleted one is matched by its path: applyRemote.)
+            var oldDir = col.url.replace(/\/?$/, "/");
+            return localGroups(col.capability, col, []).then(function (groups) {
+                var pend = groups.filter(function (g) {
+                    return g.parent && !g.parent._del && g.parent.remoteId && g.parent.remoteId.indexOf(oldDir) === 0;
+                }).map(function (g) { return { _id: g.parent._id, remoteId: re(g.parent.remoteId) }; });
+                return pend.length ? db.merge(pend) : null;
+            });
+        }).then(function () {
             col.url = url;
             var upd = [{ _id: col._id, url: url }];
             if (col.calendarId) upd.push({ _id: col.calendarId, remoteId: url });
@@ -579,8 +591,11 @@ function createEngine(ctx) {
             resources.forEach(function (res) {
                 chain = chain.then(function () {
                     var item = byHref[res.href];
+                    // A provider's collection moved to another host keeps its
+                    // paths (moveCollection): a tombstone's remoteId still
+                    // names the old one.
                     var mine = !item && (unlinked[res.href] || Object.keys(unlinked).filter(function (h) {
-                        return davclient.sameUrl(h, res.href);
+                        return davclient.sameUrl(h, res.href) || (ctx.services && samePath(h, res.href));
                     }).map(function (h) { return unlinked[h]; })[0]);
                     if (mine) {
                         // Ours: linked to its object, which is then sent again
