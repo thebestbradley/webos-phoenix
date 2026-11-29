@@ -94,7 +94,7 @@ October 2026 on. Open questions are listed in [STATUS.md](STATUS.md#decisions-fo
 | Direction | 1.x classic and never deprecated; 2.0 modern and additive only | above |
 | LuneOS | Stay independent; build device images on LuneOS's Yocto layers without a partnership; outreach on hold | [LUNEOS.md](LUNEOS.md#the-owners-position-28-september-2026) |
 | Web engine | The newest everywhere (15 October 2026): devices on Chromium 151 through LuneOS's layer stack (wrynose, Qt 6.12), leaving OSE's `build-webos` (Chromium 120); the simulator on Qt 6.11.3's WebEngine (Chromium 140, security fixes to 153); every web app sends Chrome on Android's user agent with the current Chrome major | [DECISIONS.md](DECISIONS.md#15-october-2026-the-newest-web-engine-on-every-system) |
-| Devices | Install like a Linux distro, on as much hardware as possible, so makers build for it again; keyboard phones (Zinwa Q25 first) and Linux phones (FuriLabs, Volla, PinePhone Pro, Fairphone) as targets | [HARDWARE.md](HARDWARE.md) |
+| Devices | Install like a Linux distro, on as much hardware as possible, so makers build for it again; keyboard phones (the Clicks Communicator first, 29 November 2026; then the Zinwa Q25) and Linux phones (FuriLabs, Volla, PinePhone Pro, Fairphone) as targets | [HARDWARE.md](HARDWARE.md) |
 | Gesture bar | On every device unless the maker ships a hardware home button (`device.json`) | [HARDWARE.md](HARDWARE.md#device-configuration) |
 | Screens | Landscape on phones and tablets; the shell resizes to any window or screen | [spec/GAPS.md](spec/GAPS.md) R1 |
 | App sources | Curated PWA catalog shown as apps, an Android catalog, App Museum II and Preware as add-on catalogs; all towards the end of 1.0 | [APP-STORE.md](APP-STORE.md) |
@@ -310,7 +310,15 @@ simulator, the P2 rows are listed there.
 Device tiers, the driver plan and the phased timeline are in
 [HARDWARE.md](HARDWARE.md).
 
-- [ ] 🟡 First targets (owner, 11 October 2026; [HARDWARE.md](HARDWARE.md#first-targets)):
+- [ ] **Clicks Communicator, the first target** (the owner, 29 November 2026;
+      [CLICKS-COMMUNICATOR.md](CLICKS-COMMUNICATOR.md)): Halium on its
+      Dimensity 8300. Before it ships (late January 2027), in the simulator:
+      its device profile and touch-sensitive keyboard, the notification light
+      in colours, fingerprint, and its keys and switch.
+- [ ] A tablet in parallel: the Lenovo Xiaoxin Pad Pro 12.7 (TB375FC, the
+      Communicator's SoC) checked as the main tablet; the PineTab2 (out of
+      production until mid-2027) for the units people own
+- [ ] 🟡 First targets (owner, 11 October 2026; now after the Communicator; [HARDWARE.md](HARDWARE.md#first-targets)):
       Fairphone 6/6+ (phone), AYN Odin 2 Portal (tablet), PinePhone Pro and
       PineTab2 (the original PinePhone dropped, 11 October 2026), on mainline
       kernels: machines, pinned kernels, boot images and device configuration in
