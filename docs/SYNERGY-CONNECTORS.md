@@ -957,10 +957,13 @@ conflicts are `apps/dav`'s.
   Sync-collection pages (507) are followed to the end, and a listing cut
   short never removes anything. A calendar shared read-only (its
   privileges: `write-properties` alone is not write; or a 403 on a change,
-  remembered) shows read-only, and a change made on the device anyway is
+  `need-privileges` or naming no precondition, remembered) shows read-only, and a change made on the device anyway is
   undone and named in the sync's `refused` and `errors`. Two accounts keep
   apart (a new contact's photo is keyed by its account); removing one, or
-  turning a capability off, waits for a sync that is running.
+  turning a capability off, waits for a sync that is running. A 403 that
+  names a precondition about the item (`valid-calendar-data`,
+  `valid-address-data`, `max-resource-size`...; RFC 4791 5.3.2.1, RFC 6352
+  6.3.2.1) is that item's upload error only: kept, sent again next sync.
 - **Hosts from the image**: `/etc/palm/dav/presets.json`
   (`{"com.webosphoenix.icloud": {"carddav", "caldav"}}`, http(s) only; the
   simulator's store `systemConfig:dav/presets.json`) points a preset

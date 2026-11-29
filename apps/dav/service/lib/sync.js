@@ -42,9 +42,13 @@
 //
 // A collection the user may only read (a calendar shared with them
 // read-only: its privileges say so, or the server answers a change with
-// 403) takes no change from the device: an edit or a deletion made there
+// 403 need-privileges or a bare 403) takes no change from the device: an edit or a deletion made there
 // anyway is undone with the server's copy, a new object removed, and each
-// is counted in the result's refused and named in its errors.
+// is counted in the result's refused and named in its errors. A 403 that
+// names a precondition about the resource itself (valid-calendar-data,
+// valid-address-data, max-resource-size...: RFC 4791 5.3.2.1, RFC 6352
+// 6.3.2.1) is that one upload's error: kept on the device, sent again on
+// the next sync, and the collection still writable (davclient.js refused()).
 //
 // Uploads that may have reached the server without us hearing back (the
 // connection dropped) make no second copy: a new resource's href is kept
@@ -664,7 +668,9 @@ function createEngine(ctx) {
             ", as it was not saved there.";
         stats.errors.push(msg);
         log(msg);
-        if (state === "new") return removeLocal(col, { localId: "" }, group);
+        // The new object's own id, so a contact's person is rebuilt or
+        // removed with it (stats.contactsRemoved, linker.updatePersons).
+        if (state === "new") return removeLocal(col, { localId: group.parent._id }, group);
         return restoreFromServer(c, col, capability, item, group);
     }
 

@@ -390,7 +390,7 @@ function createClient(options) {
                 e.conflict = true;
                 throw e;
             }
-            if (res.status === 403) throw refused("PUT", href);
+            if (res.status === 403) throw refused("PUT", href, res.body);
             if (res.status < 200 || res.status >= 300) throw DavError("PUT " + href + " failed: HTTP " + res.status, res.status);
             // Servers may leave out the ETag when they changed the data; ask for it.
             if (res.headers.etag) return { etag: unquote(res.headers.etag) };
@@ -400,12 +400,38 @@ function createClient(options) {
         });
     }
 
-    // A change the server will not take (403: the collection is read-only
-    // to this user, as a calendar shared with them may be, RFC 3744 7.1.1).
-    function refused(method, href) {
+    // A change the server will not take (403). Two kinds, told apart by
+    // the body's DAV:error (RFC 4918 16):
+    // - the collection is read-only to this user, as a calendar shared with
+    //   them may be: DAV:need-privileges (RFC 3744 7.1.1), or a 403 that
+    //   names no precondition at all (an empty body, or not a DAV:error);
+    //   e.readOnly, and the sync engine stops sending changes there;
+    // - this one resource is refused: any other precondition, as CalDAV's
+    //   valid-calendar-data, supported-calendar-component, max-resource-size,
+    //   calendar-collection-location-ok, max-attendees-per-instance
+    //   (RFC 4791 5.3.2.1) or CardDAV's valid-address-data,
+    //   supported-address-data, max-resource-size (RFC 6352 6.3.2.1):
+    //   an upload error for that item alone (e.precondition), the
+    //   collection still writable.
+    function refused(method, href, body) {
+        var pre = precondition(body);
+        if (pre && !(pre.ns === NS.DAV && pre.name === "need-privileges")) {
+            var r = DavError(method + " " + href + ": the server refuses it (HTTP 403, " + pre.name + ")", 403, "REJECTED");
+            r.precondition = pre.name;
+            return r;
+        }
         var e = DavError(method + " " + href + ": the server refuses changes here (HTTP 403)", 403, "READ_ONLY");
         e.readOnly = true;
         return e;
+    }
+
+    // The first element inside a DAV:error body (RFC 4918 16), or null.
+    function precondition(body) {
+        if (!body || !/<[^?!]/.test(body)) return null;
+        var root;
+        try { root = X.parse(String(body)); } catch (err) { return null; }
+        if (!root || root.ns !== NS.DAV || root.name !== "error") return null;
+        return root.children[0] || null;
     }
 
     function del(href, etag) {
@@ -417,7 +443,7 @@ function createClient(options) {
                 throw e;
             }
             if (res.status === 404 || res.status === 410) return { gone: true };
-            if (res.status === 403) throw refused("DELETE", href);
+            if (res.status === 403) throw refused("DELETE", href, res.body);
             if (res.status < 200 || res.status >= 300) throw DavError("DELETE " + href + " failed: HTTP " + res.status, res.status);
             return {};
         });
