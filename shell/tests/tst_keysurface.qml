@@ -475,6 +475,22 @@ Item {
             verify(!surface.coasting);
             verify(!surface.suppressKeys, "the key that stopped it is not dropped");
         }
+        // The same with the finger landing first, as a touch to type does
+        // (and a click on the simulator's drawn keyboard: its press is the
+        // touch, its release the key): the landing stops the coast but
+        // arms no guard, so the key it types is not dropped.
+        function test_touchToTypeDuringCoastIsTyped() {
+            drag(10, 20, 10, 8, 6, 8);
+            verify(surface.coasting);
+            wait(surface.keyGuard + 50);
+            verify(!surface.suppressKeys);
+            surface.touchBegin(10, 20, 2000);
+            verify(!surface.coasting, "the finger landing stops the coast");
+            surface.keyPressed();
+            verify(!surface.suppressKeys, "the key it types is not dropped");
+            surface.touchEnd(2050);
+            verify(!surface.suppressKeys);
+        }
 
         // The mode changing under a coast (the screen locked, a card
         // maximized) stops it: the momentum is the last swipe's, not the

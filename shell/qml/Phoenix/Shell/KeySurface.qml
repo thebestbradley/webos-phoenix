@@ -130,7 +130,10 @@ Item {
     // ---- Inputs -------------------------------------------------------------------
 
     function touchBegin(x, y, t) {
-        stopMomentum();
+        // A finger landing stops a coast but arms no guard: it may be a
+        // key's press (a touch to type), which is meant; one that swipes
+        // drops keys once it locks (axis) and for keyGuard after it lifts.
+        cancelMomentum();
         _down = true;
         _startX = _lastX = x;
         _startY = _lastY = y;
@@ -283,8 +286,8 @@ Item {
         _endScroll();
         guard.restart();
     }
-    // The same without the key guard: a key, or the shell, stopped it, not
-    // a finger on the keys.
+    // The same without the key guard: a key, a finger landing, or the
+    // shell stopped it.
     function cancelMomentum() {
         if (!_coast)
             return;
