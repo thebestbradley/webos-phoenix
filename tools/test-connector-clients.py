@@ -174,40 +174,53 @@ try:
     check(r.returncode != 0 and "no secrets" in r.stderr and not os.path.exists(os.path.join(tmp, "bad")), "a secret in the file stops the install")
 
     # ---- The simulator --------------------------------------------------------------------
+    # --sim writes every registration GOOD names (Codex on #122: the drives
+    # one was overwritten and left with these test ids). Each is kept as it
+    # was before and put back after, or removed if there was none.
     sim_file = os.path.join(lib.SIM_DIR, "microsoft", "clients.json")
-    if os.path.exists(sim_file):
-        print("skip the simulator's part: %s is your own (it is left as it is)" % os.path.relpath(sim_file, REPO))
-    else:
+    sim_files = [os.path.join(lib.SIM_DIR, n, "clients.json") for n in GOOD if not n.startswith("//")]
+    kept = {}
+    for f in sim_files:
+        if os.path.exists(f):
+            with open(f, "rb") as fh:
+                kept[f] = fh.read()
+            os.remove(f)
+    try:
+        r = subprocess.run([sys.executable, TOOL, conf, "--sim"], capture_output=True, text=True)
+        check(r.returncode == 0 and os.path.isfile(sim_file), "--sim writes runtime/connector-settings/clients/microsoft/clients.json")
+        r = subprocess.run(["git", "-C", REPO, "check-ignore", "-q", sim_file])
+        check(r.returncode == 0, "git ignores it")
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        srv = subprocess.Popen([sys.executable, os.path.join(REPO, "tools", "serve-rootfs.py"), "--port", str(port), "--no-tcp",
+                                "--installed-dir", os.path.join(tmp, "installed")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            r = subprocess.run([sys.executable, TOOL, conf, "--sim"], capture_output=True, text=True)
-            check(r.returncode == 0 and os.path.isfile(sim_file), "--sim writes runtime/connector-settings/clients/microsoft/clients.json")
-            r = subprocess.run(["git", "-C", REPO, "check-ignore", "-q", sim_file])
-            check(r.returncode == 0, "git ignores it")
-            s = socket.socket()
-            s.bind(("127.0.0.1", 0))
-            port = s.getsockname()[1]
-            s.close()
-            srv = subprocess.Popen([sys.executable, os.path.join(REPO, "tools", "serve-rootfs.py"), "--port", str(port), "--no-tcp",
-                                    "--installed-dir", os.path.join(tmp, "installed")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            try:
-                body = None
-                for _ in range(100):
-                    try:
-                        body = urllib.request.urlopen("http://127.0.0.1:%d/etc/palm/microsoft/clients.json" % port, timeout=2).read()
-                        break
-                    except Exception:
-                        time.sleep(0.1)
-                check(body is not None and json.loads(body)["microsoft"]["clientId"] == "00000000-0000-0000-0000-000000000000",
-                      "the simulator serves it at /etc/palm/microsoft/clients.json")
-            finally:
-                srv.terminate()
-                srv.wait()
+            body = None
+            for _ in range(100):
+                try:
+                    body = urllib.request.urlopen("http://127.0.0.1:%d/etc/palm/microsoft/clients.json" % port, timeout=2).read()
+                    break
+                except Exception:
+                    time.sleep(0.1)
+            check(body is not None and json.loads(body)["microsoft"]["clientId"] == "00000000-0000-0000-0000-000000000000",
+                  "the simulator serves it at /etc/palm/microsoft/clients.json")
         finally:
-            if os.path.exists(sim_file):
-                os.remove(sim_file)
-            for d in (os.path.dirname(sim_file), lib.SIM_DIR):
-                if os.path.isdir(d) and not os.listdir(d):
-                    os.rmdir(d)
+            srv.terminate()
+            srv.wait()
+    finally:
+        for f in sim_files:
+            if f in kept:
+                with open(f, "wb") as fh:
+                    fh.write(kept[f])
+            elif os.path.exists(f):
+                os.remove(f)
+            d = os.path.dirname(f)
+            if os.path.isdir(d) and not os.listdir(d):
+                os.rmdir(d)
+        if os.path.isdir(lib.SIM_DIR) and not os.listdir(lib.SIM_DIR):
+            os.rmdir(lib.SIM_DIR)
 finally:
     shutil.rmtree(tmp)
 
