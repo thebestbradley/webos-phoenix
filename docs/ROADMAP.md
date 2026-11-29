@@ -316,8 +316,8 @@ Device tiers, the driver plan and the phased timeline are in
       its device profile and touch-sensitive keyboard, the notification light
       in colours, fingerprint, and its keys and switch.
 - [ ] A tablet in parallel: the Lenovo Xiaoxin Pad Pro 12.7 (TB375FC, the
-      Communicator's SoC) checked as the main tablet; the PineTab2 (out of
-      production until mid-2027) for the units people own
+      Communicator's SoC) is the main tablet (the owner, 29 November 2026);
+      the PineTab2 stays an active target (out of production until mid-2027)
 - [ ] 🟡 First targets (owner, 11 October 2026; now after the Communicator; [HARDWARE.md](HARDWARE.md#first-targets)):
       Fairphone 6/6+ (phone), AYN Odin 2 Portal (tablet), PinePhone Pro and
       PineTab2 (the original PinePhone dropped, 11 October 2026), on mainline

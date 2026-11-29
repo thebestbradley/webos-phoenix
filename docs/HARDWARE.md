@@ -16,8 +16,9 @@ the golden device for webOS"): a keyboard phone with a notification light, due
 from late January 2027, on a MediaTek Dimensity 8300 through Halium. Its plan
 is [CLICKS-COMMUNICATOR.md](CLICKS-COMMUNICATOR.md). A tablet goes on in
 parallel. The PineTab2 is out of production until mid-2027, so the main
-tablet candidate is now the Lenovo Xiaoxin Pad Pro 12.7 (TB375FC), which
-shares the Communicator's SoC. The targets below finish what is in flight
+tablet is now the Lenovo Xiaoxin Pad Pro 12.7 (TB375FC; the owner, 29
+November 2026), which shares the Communicator's SoC; the PineTab2 stays an
+active target. The targets below finish what is in flight
 (the PinePhone Pro image, the arm64 VM, the PineTab2 boot), then keep only
 their CI parsing until the Communicator is up.
 

@@ -144,14 +144,20 @@ goes further:
 
 ## The tablet in parallel
 
-PINE64 paused all its Linux devices, the PineTab2 included, from 20 August
-2026 until mid-2027 at the earliest
+**The owner's choice (29 November 2026): the Lenovo Xiaoxin Pad Pro 12.7
+(TB375FC) is the main tablet**, and the PineTab2 stays an active target.
+
+The TB375FC has the Communicator's SoC, so one kernel and one set of drivers
+serve both tracks. A mainline port of it already runs display, GPU, Wi-Fi,
+Bluetooth, audio and suspend ([buntos-TB375FC](https://github.com/ducdx86/buntos-TB375FC)).
+Its unlock relies on a development bootloader image of unknown origin, which
+needs checking.
+
+PINE64 paused all its Linux devices from 20 August 2026 until mid-2027 at the
+earliest
 ([Tom's Hardware](https://www.tomshardware.com/pc-components/dram/pine64-halts-all-linux-device-production-until-at-least-mid-2027-as-memory-shortage-bites)).
-So the PineTab2 stays a target for the units people already own, but it is
-no longer the main tablet. The **Lenovo Xiaoxin Pad Pro 12.7 (TB375FC)**
-shares the Communicator's SoC, so one kernel and one set of drivers serve
-both tracks. Its unlocking is unclear and needs checking. The AYN Odin 2
-Portal stays the alternative (mainline, Snapdragon 8 Gen 2).
+The PineTab2 still has its image built and waiting for the owner's boot, and
+stays a target for the units people own.
 
 ## The order of work
 
