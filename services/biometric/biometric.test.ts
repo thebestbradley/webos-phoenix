@@ -273,6 +273,21 @@ describe("the service over fprintd", () => {
         return { f, core, passcode, enrol, verify, state: () => JSON.parse(saved || "null"), advance: (ms: number) => { now += ms; } };
     }
 
+    // Codex on #162 (6fb99fd1): a token named after an inherited property
+    // ("constructor", "__proto__", "toString") looked up a truthy value on
+    // Object.prototype and passed, so enrolling needed no passcode.
+    it("an enrolment token must be one authorize issued, not an inherited name", async () => {
+        const w = world();
+        for (const token of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
+            const r = await w.core.methods.enroll({ token, subscribe: true }, "settings", () => {});
+            expect(r, token).toMatchObject({ returnValue: false, errorCode: "NOT_AUTHORIZED" });
+        }
+        expect(w.f.operation).toBeFalsy();
+        const { token } = await w.core.methods.authorize({ passCode: "2580" }, "settings");
+        const ok = await w.core.methods.enroll({ token, subscribe: true }, "settings", () => {});
+        expect(ok).toMatchObject({ stage: "started" });
+    });
+
     // Codex on #162 (71593bc9): enrolling took over from a read whose
     // VerifyStop had not answered yet, and claimed the reader it still held.
     it("an enrolment taking over from a read waits for the reader to be released", async () => {
