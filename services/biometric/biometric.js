@@ -209,7 +209,7 @@ function createBiometric(deps) {
         Object.keys(sessions).forEach(function (k) {
             var x = sessions[k];
             delete sessions[k];
-            try { x.handle.cancel(); } catch (e) { /* gone */ }
+            if (x.handle) try { x.handle.cancel(); } catch (e) { /* gone */ }
             x.emit(reply);
         });
     }
@@ -217,7 +217,7 @@ function createBiometric(deps) {
         var e = enrolling;
         enrolling = null;
         if (!e) return;
-        try { e.handle.cancel(); } catch (x) { /* gone */ }
+        if (e.handle) try { e.handle.cancel(); } catch (x) { /* gone */ }
         if (reply) e.emit(reply);
     }
 
@@ -350,21 +350,25 @@ function createBiometric(deps) {
             if (enrolling) return Promise.resolve(fail("BUSY", "Already enrolling a finger"));
             var s = load();
             if (s.fingers.length >= MAX_FINGERS) return Promise.resolve(fail("FULL", "At most " + MAX_FINGERS + " fingerprints"));
+            // Held from now, before anything waits, so cancelEnroll (or a
+            // passcode change) during the set-up stops it before the reader
+            // starts (Codex on #162). Until then it has no handle and its
+            // replies go to no one: the answer below says CANCELLED.
+            var mine = { emit: function () {}, handle: null };
+            enrolling = mine;
+            var gone = function () { return enrolling !== mine; };
+            var release = function (r) { if (!gone()) enrolling = null; return r; };
             return Promise.all([Promise.resolve(deps.reader.info()), Promise.resolve(deps.passcode.lockMode())]).then(function (r) {
-                if (!r[0] || !r[0].available) return fail("NOT_AVAILABLE", (r[0] && r[0].reason) || "No fingerprint reader");
-                if (r[1] === "none") return fail("NO_PASSCODE", "Set a PIN or password first");
-                if (enrolling) return fail("BUSY", "Already enrolling a finger");
+                if (gone()) return fail("CANCELLED", "Cancelled");
+                if (!r[0] || !r[0].available) return release(fail("NOT_AVAILABLE", (r[0] && r[0].reason) || "No fingerprint reader"));
+                if (r[1] === "none") return release(fail("NO_PASSCODE", "Set a PIN or password first"));
                 // One user of the reader at a time (fprintd's claim): a
                 // verify in progress gives way, and removals finish first.
                 endSessions(fail("CANCELLED", "The reader is enrolling"));
-                var mine = { emit: emit || function () {} };
-                enrolling = mine;
                 return serial(function () {}).then(function () {
-                if (enrolling !== mine) return fail("CANCELLED", "Cancelled");
-                if (!validToken(p.token)) {
-                    enrolling = null;
-                    return fail("NOT_AUTHORIZED", "Enter the passcode first");
-                }
+                if (gone()) return fail("CANCELLED", "Cancelled");
+                mine.emit = emit || function () {};
+                if (!validToken(p.token)) return release(fail("NOT_AUTHORIZED", "Enter the passcode first"));
                 var needed = 0;
                 mine.handle = deps.reader.enroll(function (ev) {
                     if (enrolling !== mine) return;
@@ -465,28 +469,40 @@ function createBiometric(deps) {
             if (!deps.isShell(sender)) return Promise.resolve(fail("DENIED", "Only the shell reads fingers"));
             var session = String(p.session || "default"), purpose = p.purpose === "prompt" ? "prompt" : "unlock";
             var s = load();
+            // The session is registered now, before anything waits (status,
+            // the reader's clean-up): cancelVerify, a newer read of the same
+            // session, or endSessions during the set-up make it give up
+            // before the reader starts (Codex on #162: it started after its
+            // caller had gone, and on fprintd kept the claim). Its replies go
+            // to no one until it starts: the answer says CANCELLED.
+            if (sessions[session]) {
+                var old = sessions[session];
+                delete sessions[session];
+                if (old.handle) try { old.handle.cancel(); } catch (e) { /* gone */ }
+            }
+            var mine = { emit: function () {}, purpose: purpose, handle: null };
+            sessions[session] = mine;
+            function gone() { return sessions[session] !== mine; }
+            function release(r) { if (!gone()) delete sessions[session]; return r; }
+            function end() {
+                if (sessions[session] !== mine) return false;
+                delete sessions[session];
+                if (mine.handle) try { mine.handle.cancel(); } catch (e) { /* gone */ }
+                return true;
+            }
             return status().then(function (st) {
-                if (!st.available) return fail("NOT_AVAILABLE", st.reason || "No fingerprint reader");
-                if (!s.fingers.length) return fail("NOT_AVAILABLE", "No fingerprints");
-                if (st.lockMode === "none") return fail("NOT_AVAILABLE", "No passcode is set");
-                if (purpose === "unlock" && s.unlockEnabled === false) return fail("NOT_AVAILABLE", "Unlock with fingerprint is off");
-                if (st.passcodeRequired) return fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: st.passcodeRequired });
-                if (enrolling) return fail("BUSY", "The reader is enrolling");
+                if (gone()) return fail("CANCELLED", "Cancelled");
+                if (!st.available) return release(fail("NOT_AVAILABLE", st.reason || "No fingerprint reader"));
+                if (!s.fingers.length) return release(fail("NOT_AVAILABLE", "No fingerprints"));
+                if (st.lockMode === "none") return release(fail("NOT_AVAILABLE", "No passcode is set"));
+                if (purpose === "unlock" && s.unlockEnabled === false) return release(fail("NOT_AVAILABLE", "Unlock with fingerprint is off"));
+                if (st.passcodeRequired) return release(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: st.passcodeRequired }));
+                if (enrolling) return release(fail("BUSY", "The reader is enrolling"));
                 return readerClean().then(function (clean) {
-                if (!clean) return fail("NOT_AVAILABLE", "The reader still holds a removed fingerprint");
-                if (enrolling) return fail("BUSY", "The reader is enrolling");
-                if (sessions[session]) {
-                    try { sessions[session].handle.cancel(); } catch (e) { /* gone */ }
-                    delete sessions[session];
-                }
-                var mine = { emit: emit || function () {}, purpose: purpose };
-                sessions[session] = mine;
-                function end() {
-                    if (sessions[session] !== mine) return false;
-                    delete sessions[session];
-                    try { mine.handle.cancel(); } catch (e) { /* gone */ }
-                    return true;
-                }
+                if (gone()) return fail("CANCELLED", "Cancelled");
+                if (!clean) return release(fail("NOT_AVAILABLE", "The reader still holds a removed fingerprint"));
+                if (enrolling) return release(fail("BUSY", "The reader is enrolling"));
+                mine.emit = emit || function () {};
                 mine.handle = deps.reader.verify(function (ev) {
                     if (sessions[session] !== mine) return;
                     var s2 = load();
@@ -543,7 +559,7 @@ function createBiometric(deps) {
             var x = sessions[String(p.session || "default")];
             if (x) {
                 delete sessions[String(p.session || "default")];
-                try { x.handle.cancel(); } catch (e) { /* gone */ }
+                if (x.handle) try { x.handle.cancel(); } catch (e) { /* gone */ }
                 x.emit(fail("CANCELLED", "Cancelled"));
             }
             return Promise.resolve(ok());

@@ -387,3 +387,76 @@ describe("the service over fprintd", () => {
         expect(w.state().fingers).toEqual([]);
     });
 });
+
+// Codex on #162 (41ad1543): a read or an enrolment cancelled while it was
+// still setting up (status, the reader's cleanup) started the reader all the
+// same, after its caller had gone; on fprintd that claim blocks the next.
+describe("cancelled while setting up", () => {
+    function slowWorld() {
+        let release: () => void = () => {};
+        let slow = false;
+        const calls = { verify: 0, enroll: 0, cancelled: 0 };
+        let saved: Any = JSON.stringify({ ...bio.emptyState(), fingers: [{ id: "f1", name: "Finger 1", ref: "t1" }],
+                                          passcodeBoot: "boot-1", lastPasscodeAt: 1_000_000 });
+        const reader = {
+            info: () => {
+                const r = { available: true, sensor: "spacebar", stages: 3 };
+                return slow ? new Promise((res) => { release = () => res(r); }) : Promise.resolve(r);
+            },
+            verify: () => { calls.verify++; return { cancel() { calls.cancelled++; } }; },
+            enroll: () => { calls.enroll++; return { cancel() { calls.cancelled++; } }; },
+            remove: () => Promise.resolve(),
+            list: () => Promise.resolve(["t1"]),
+        };
+        const core = bio.createBiometric({
+            state: { load: () => JSON.parse(saved), save: (o: Any) => { saved = JSON.stringify(o); } },
+            reader,
+            passcode: { verify: async (p: string) => p === "2580", lockMode: async () => "pin" },
+            now: () => 1_000_000, bootId: () => "boot-1", random: () => "tok",
+            isShell: (s: string) => s === "shell", isSystemManager: () => false, appOf: (s: string) => s,
+        });
+        return { core, calls, slowDown() { slow = true; }, fast() { slow = false; }, release: () => release(), take: () => release };
+    }
+
+    it("a read cancelled before it started never starts the reader", async () => {
+        const w = slowWorld();
+        w.slowDown();
+        const emitted: Any[] = [];
+        const pending = w.core.methods["phoenix/verify"]({ session: "prompt", purpose: "prompt", subscribe: true }, "shell", (r: Any) => emitted.push(r));
+        expect(await w.core.methods["phoenix/cancelVerify"]({ session: "prompt" }, "shell")).toMatchObject({ returnValue: true });
+        w.release();
+        expect(await pending).toMatchObject({ returnValue: false, errorCode: "CANCELLED" });
+        await settle();
+        expect(w.calls.verify).toBe(0);
+    });
+
+    it("a newer read of the same session replaces one still setting up", async () => {
+        const w = slowWorld();
+        w.slowDown();
+        const first = w.core.methods["phoenix/verify"]({ session: "unlock", subscribe: true }, "shell", () => {});
+        const firstRelease = w.take();
+        w.slowDown();
+        const second = w.core.methods["phoenix/verify"]({ session: "unlock", subscribe: true }, "shell", () => {});
+        firstRelease();
+        w.release();
+        expect(await first).toMatchObject({ errorCode: "CANCELLED" });
+        expect(await second).toMatchObject({ event: "started" });
+        expect(w.calls.verify).toBe(1);
+    });
+
+    it("an enrolment cancelled before it started never starts the reader", async () => {
+        const w = slowWorld();
+        const { token } = await w.core.methods.authorize({ passCode: "2580" }, "settings");
+        w.slowDown();
+        const pending = w.core.methods.enroll({ token, subscribe: true }, "settings", () => {});
+        await w.core.methods.cancelEnroll({}, "settings");
+        w.release();
+        expect(await pending).toMatchObject({ returnValue: false, errorCode: "CANCELLED" });
+        await settle();
+        expect(w.calls.enroll).toBe(0);
+        // And the reader is free for the next one.
+        w.fast();
+        expect(await w.core.methods.enroll({ token, subscribe: true }, "settings", () => {})).toMatchObject({ stage: "started" });
+        expect(w.calls.enroll).toBe(1);
+    });
+});
