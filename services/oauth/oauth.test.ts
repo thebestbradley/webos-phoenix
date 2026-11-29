@@ -224,6 +224,21 @@ describe("the sign-in through the Sign In card", () => {
         expect(await world.m.cancel({}, OWNER)).toEqual({ returnValue: true, canceled: false });
     });
 
+    // Codex on #117: a cancel while authorize was still opening its
+    // listener or computing the PKCE digest found nothing to cancel, and the
+    // card launched afterwards all the same.
+    it("cancel during the sign-in's set-up ends it before any card opens", async () => {
+        world.auto = false;
+        const p = world.m.authorize(authorizeParams(), OWNER);
+        const c = world.m.cancel({}, OWNER);
+        expect(await c).toEqual({ returnValue: true, canceled: true });
+        expect((await p).errorCode).toBe("CANCELED");
+        await new Promise((r) => setTimeout(r, 40));
+        expect(world.launches).toHaveLength(0);
+        expect(world.device.card.current()).toBeNull();
+        expect(await world.m.cancel({}, OWNER)).toEqual({ returnValue: true, canceled: false });
+    });
+
     // The network gone when the code is exchanged: said as such, not as an
     // unknown error with a socket's words.
     it("CONNECTION_FAILED when the token endpoint cannot be reached", async () => {

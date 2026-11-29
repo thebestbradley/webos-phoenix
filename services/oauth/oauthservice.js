@@ -199,23 +199,35 @@ function createOAuthService(env) {
                 var verifier = b64url(env.crypto.randomBytes(32));
                 var state = b64url(env.crypto.randomBytes(16));
                 var pending = null;
-                var done = function () { if (pending && pending.close) pending.close(); };
+                // cancel {} ends it as a closed sheet does, from now on: a
+                // cancel while the listener opens or the digest is computed
+                // ends it before any sheet opens (Codex on #117: it found
+                // nothing to cancel then, and the card opened all the same).
+                var cancelled = false, sheetOpen = false, endCancelled;
+                var canceled = new Promise(function (resolve) { endCancelled = resolve; });
+                var me = function () {
+                    cancelled = true;
+                    endCancelled(null);
+                    if (sheetOpen && env.closeSheet) env.closeSheet();
+                };
+                waiting[owner] = me;
+                var done = function () {
+                    if (waiting[owner] === me) delete waiting[owner];
+                    if (pending && pending.close) pending.close();
+                };
                 return Promise.resolve(env.redirect ? env.redirect(redirectUri, { state: state }) : { redirectUri: redirectUri }).then(function (pd) {
                     pending = pd;
                     redirectUri = pd.redirectUri;
+                    if (cancelled) return null;
                     return env.crypto.sha256(utf8(verifier));
                 }).then(function (digest) {
+                    if (cancelled) return null;
                     var url = p.authorizationEndpoint + (p.authorizationEndpoint.indexOf("?") < 0 ? "?" : "&") + form(Object.assign({
                         response_type: "code", client_id: p.clientId, redirect_uri: redirectUri, scope: p.scope || "",
                         state: state, code_challenge: b64url(digest), code_challenge_method: "S256"
                     }, p.params || {}));
                     log("sign-in for " + owner + " at " + url.replace(/\?.*$/, ""));
-                    // cancel {} ends it as a closed sheet does.
-                    var canceled = new Promise(function (resolve) {
-                        var me = function () { resolve(null); if (env.closeSheet) env.closeSheet(); };
-                        waiting[owner] = me;
-                        done = (function (d) { return function () { if (waiting[owner] === me) delete waiting[owner]; d(); }; })(done);
-                    });
+                    sheetOpen = true;
                     return Promise.race([env.sheet(url, redirectUri, pending), canceled]);
                 }).then(function (back) { done(); return back; }, function (e) { done(); throw e; }).then(function (back) {
                     if (!back) throw Object.assign(new Error("The sign-in was closed"), { errorCode: "CANCELED" });
