@@ -447,7 +447,12 @@ function signIn(ctx, p) {
     }).then(function (r) {
         var req = { authorizationEndpoint: client.authorizationEndpoint, tokenEndpoint: client.tokenEndpoint, clientId: client.clientId,
                     scope: client.scope,
-                    redirectUri: client.redirectUri || (OAUTH_PROVIDERS[provider].fixedRedirect && r.fixedRedirectUri) || r.redirectUri };
+                    // A relay sign-in comes back to a loopback address even
+                    // where this device's own sign-ins use a sheet (the
+                    // simulator), and a fixed-redirect provider to its fixed port.
+                    redirectUri: client.redirectUri ||
+                        (client.relay ? (OAUTH_PROVIDERS[provider].fixedRedirect && r.relayFixedRedirectUri) || r.relayRedirectUri
+                                      : OAUTH_PROVIDERS[provider].fixedRedirect && r.fixedRedirectUri) || r.redirectUri };
         if (client.relay) req.relay = client.relay;
         else if (client.clientSecret) req.clientSecret = client.clientSecret;
         if (client.revocationEndpoint && !client.relay) req.revocationEndpoint = client.revocationEndpoint;

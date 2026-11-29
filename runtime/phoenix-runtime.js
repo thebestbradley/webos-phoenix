@@ -13987,6 +13987,7 @@
                 Object.defineProperty(env, "redirectUri", { get: function () { return useCard() ? LOOPBACK : sheetRedirectUri(); } });
                 Object.defineProperty(env, "fixedRedirectUri", { get: function () { return useCard() ? FIXED_LOOPBACK : sheetRedirectUri(); } });
                 env.relayRedirectUri = LOOPBACK;
+                env.relayFixedRedirectUri = FIXED_LOOPBACK;
                 methods = loadModule("oauthservice.js").createOAuthService(env);
             }
             return methods;

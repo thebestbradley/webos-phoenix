@@ -92,6 +92,10 @@ async function world(opts?: { clients?: any; relay?: (p: any) => Promise<any> })
                   sha256: async (b: Uint8Array) => new Uint8Array(require("crypto").createHash("sha256").update(Buffer.from(b)).digest()) },
         redirectUri: "http://127.0.0.1:1/signed-in.html",
         relay: opts && opts.relay,
+        // As in the simulator's sheet mode: a relay sign-in comes back to
+        // the loopback addresses, Box's to the fixed port (#122).
+        relayRedirectUri: "http://127.0.0.1/oauth/callback",
+        relayFixedRedirectUri: "http://127.0.0.1:47613/oauth/callback",
         // The browser sheet: the provider's page, its redirects followed, until the redirect address.
         sheet: async (url: string, prefix: string) => {
             sheets.push(url);
@@ -404,6 +408,8 @@ describe("OAuth drives", () => {
             expect(r.returnValue, JSON.stringify(r)).toBe(true);
             expect(r.username).toBe("phoenix@box.test");
             expect(asked[0]).toMatchObject({ provider: "box", step: "exchange", code: expect.stringMatching(/^code-/), codeVerifier: expect.stringMatching(/^[\w-]{43}$/) });
+            // Box matches the registered redirect exactly: the fixed port's, not the sheet's or an ephemeral one.
+            expect(asked[0].redirectUri).toBe("http://127.0.0.1:47613/oauth/callback");
             const key = w.keys["key:" + r.credentials.common.oauthKey];
             expect(key).toMatchObject({ owner: SERVICE, relay: "box", clientSecret: "" });
             expect(JSON.stringify(w.keys) + JSON.stringify(asked)).not.toContain("left-in-the-file");

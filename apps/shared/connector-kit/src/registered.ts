@@ -133,7 +133,9 @@ export async function oauthSignIn(ctx: BaseContext, client: RegisteredClient, op
     const r = await lunaOk(ctx, OAUTH + "redirectUri", {});
     const req: Json = {
         authorizationEndpoint: client.authorizationEndpoint, tokenEndpoint: client.tokenEndpoint, clientId: client.clientId,
-        scope: (opts && opts.scope) || client.scope || "", redirectUri: client.redirectUri || r.redirectUri
+        scope: (opts && opts.scope) || client.scope || "",
+        // A relay sign-in comes back to a loopback address (oauthservice.js `redirectUri`).
+        redirectUri: client.redirectUri || (typeof client.relay === "string" && r.relayRedirectUri) || r.redirectUri
     };
     if (typeof client.relay === "string") req.relay = client.relay;
     else if (client.clientSecret) req.clientSecret = client.clientSecret;

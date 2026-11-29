@@ -55,7 +55,12 @@
 //                              fixed port (for providers that match exactly:
 //                              docs/DEVELOPER-APPS.md); in the simulator's
 //                              sheet both are its signed-in.html; relay:
-//                              whether authorize takes `relay` here
+//                              whether authorize takes `relay` here;
+//                              relayRedirectUri, relayFixedRedirectUri: the
+//                              same two for a relay sign-in, which always
+//                              comes back to a loopback address (in the
+//                              simulator's sheet mode too: Box's registration
+//                              takes only the fixed port's, #122)
 //   pending {session}       the Sign In card's page only: the address of
 //                           the sign-in it was launched for (signincard.js)
 //   wipe {}                 the system only (Erase): every key and client
@@ -217,7 +222,9 @@ function createOAuthService(env) {
 
     return {
         redirectUri: function () {
-            return Promise.resolve(ok({ redirectUri: env.redirectUri, fixedRedirectUri: env.fixedRedirectUri || env.redirectUri, relay: !!env.relay }));
+            return Promise.resolve(ok({ redirectUri: env.redirectUri, fixedRedirectUri: env.fixedRedirectUri || env.redirectUri, relay: !!env.relay,
+                                        relayRedirectUri: env.relayRedirectUri || env.redirectUri,
+                                        relayFixedRedirectUri: env.relayFixedRedirectUri || env.fixedRedirectUri || env.redirectUri }));
         },
 
         pending: function (p, caller) {
