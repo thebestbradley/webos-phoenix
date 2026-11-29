@@ -291,6 +291,14 @@ Item {
         function cleanup() {
             panel.shown = false;
             shell.unlock();
+            // An approval a failed test left waiting would make every later
+            // ask BUSY (one per app): refused here, so a failure stays its
+            // own test's.
+            if (bio.prompt) {
+                tryVerify(function () { return sheet.shown; });
+                sheet.cancel();
+                tryVerify(function () { return !bio.prompt; });
+            }
             settle();
         }
 
@@ -394,7 +402,7 @@ Item {
                 tryVerify(function () { return a.answer !== null; });
             }
             var c = ask("Copy the password");
-            tryVerify(function () { return sheet.shown; });
+            sheetUp();
             mouseClick(findChild(sheet, "biometricCancel"));
             tryVerify(function () { return c.answer !== null; });
             settle();
@@ -573,6 +581,14 @@ Item {
         }
 
         // ---- The approval sheet --------------------------------------------------------
+        // The sheet up and taking taps. It fades in (its opacity Behavior)
+        // and is not visible, so a tap goes past it, until the fade's first
+        // frame: `shown` alone does not promise that frame (macOS CI's
+        // click on Cancel was lost and the approval never answered).
+        function sheetUp() {
+            tryVerify(function () { return sheet.shown; });
+            tryCompare(sheet, "opacity", 1);
+        }
         function ask(reason) {
             var out = { answer: null };
             root.core.methods.authenticate({ reason: reason }, "org.webosphoenix.passwords").then(function (r) { out.answer = r; });
@@ -600,7 +616,7 @@ Item {
             enrollOne();
             shell.unlock();
             var a = ask("Copy the password");
-            tryVerify(function () { return sheet.shown; });
+            sheetUp();
             mouseClick(findChild(sheet, "biometricCancel"));
             tryVerify(function () { return a.answer !== null; });
             compare(a.answer.approved, false);
@@ -610,7 +626,7 @@ Item {
             enrollOne();
             shell.unlock();
             var a = ask("Copy the password");
-            tryVerify(function () { return sheet.shown; });
+            sheetUp();
             mouseClick(findChild(sheet, "biometricUsePasscode"));
             tryVerify(function () { return sheet.panel.shown; });
             compare(reader.active, null, "the reader no longer read");
