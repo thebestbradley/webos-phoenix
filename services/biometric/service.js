@@ -91,8 +91,13 @@ var core = bio.createBiometric({
         verify: function (pass) {
             return call("luna://com.palm.systemmanager/matchDevicePasscode", { passCode: pass }).then(function (r) { return r.returnValue !== false && !!r.succeeded; });
         },
+        // A failed reply is an error, never "none" (biometric.js lockMode).
         lockMode: function () {
-            return call("luna://com.palm.systemmanager/getDeviceLockMode", {}).then(function (r) { return r.returnValue !== false && r.lockMode ? r.lockMode : "none"; });
+            return call("luna://com.palm.systemmanager/getDeviceLockMode", {}).then(function (r) {
+                if (r.returnValue === false || typeof r.lockMode !== "string")
+                    throw new Error("getDeviceLockMode: " + (r.errorText || "no answer"));
+                return r.lockMode;
+            });
         }
     },
     now: function () { return Date.now(); },

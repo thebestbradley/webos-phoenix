@@ -293,14 +293,12 @@ function TotpRow({ entry, onCopy }: { entry: Entry; onCopy: (code: string) => vo
     );
 }
 
-function EntryDetail({ db, entry, onCopy, onEdit, onDelete, onClose }: {
-    db: Kdbx; entry: Entry; onCopy: (value: string, what: string) => void; onEdit: () => void; onDelete: () => void; onClose: () => void;
-}) {
-    useBack(() => { onClose(); return true; });
-    const url = text(entry, "URL");
-    const openUrl = /^https?:\/\//i.test(url) ? url : "";
-    // The user's approval for this entry's secrets, asked once while it is
-    // open (the system's sheet: a finger or the device passcode).
+/**
+ * The user's approval for one entry's secrets (the system's sheet: a finger
+ * or the device passcode), asked once while the view is open. A no shows
+ * "Not approved." and the next try asks again.
+ */
+function useApproval(entry: Entry) {
     const ok = useRef(false);
     const [denied, setDenied] = useState("");
     const approve = async (what: string) => {
@@ -314,6 +312,17 @@ function EntryDetail({ db, entry, onCopy, onEdit, onDelete, onClose }: {
         if (!ok.current) setDenied("Not approved.");
         return ok.current;
     };
+    return { approve, denied };
+}
+
+function EntryDetail({ db, entry, onCopy, onEdit, onDelete, onClose }: {
+    db: Kdbx; entry: Entry; onCopy: (value: string, what: string) => void; onEdit: () => void; onDelete: () => void; onClose: () => void;
+}) {
+    useBack(() => { onClose(); return true; });
+    const url = text(entry, "URL");
+    const openUrl = /^https?:\/\//i.test(url) ? url : "";
+    // The user's approval for this entry's secrets, asked once while it is open.
+    const { approve, denied } = useApproval(entry);
     return (
         <div className="pw-detail" data-testid="entry-detail">
             <div className="pw-detail-title">
@@ -377,6 +386,17 @@ function EntryEditor({ entry, isNew, initial, onSave, onCancel, onGenerate }: {
         notes: text(entry, "Notes"), otp: initialOtp, ...initial,
     }));
     const [show, setShow] = useState(isNew);
+    // Show in the editor reveals the stored password as the detail's Show
+    // does, so it asks the same (Codex on #162). Editing itself does not: the
+    // field stays masked and a password field cannot be copied from, and a
+    // title or a URL must stay editable without the sheet. A new entry, or a
+    // password replaced here (typed or generated), is the user's own: no ask.
+    const { approve, denied } = useApproval(entry);
+    const [replaced, setReplaced] = useState(false);
+    const toggleShow = async () => {
+        if (show) setShow(false);
+        else if (isNew || replaced || await approve("Show the password")) setShow(true);
+    };
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     useBack(() => { if (!busy) onCancel(); return true; });
@@ -404,17 +424,19 @@ function EntryEditor({ entry, isNew, initial, onSave, onCancel, onGenerate }: {
             <TextField label="User name" value={f.username} onChange={set("username")} testId="edit-username" />
             <div className="pw-password-edit">
                 <div className="pw-grow">
-                    <TextField label="Password" type={show ? "text" : "password"} value={f.password} onChange={set("password")} testId="edit-password" />
+                    <TextField label="Password" type={show ? "text" : "password"} value={f.password} testId="edit-password"
+                               onChange={(v) => { set("password")(v); if (!v) setReplaced(true); }} />
                 </div>
-                <button type="button" className="pw-icon-button" aria-label={show ? "Hide" : "Show"} onClick={() => setShow(!show)} data-testid="edit-show">
+                <button type="button" className="pw-icon-button" aria-label={show ? "Hide" : "Show"} onClick={() => void toggleShow()} data-testid="edit-show">
                     <EyeIcon size={20} off={show} />
                 </button>
                 <button type="button" className="pw-icon-button" aria-label="Generate a password" data-testid="edit-generate"
-                        onClick={() => onGenerate((pw) => { setF((x) => ({ ...x, password: pw })); setShow(true); })}>
+                        onClick={() => onGenerate((pw) => { setF((x) => ({ ...x, password: pw })); setReplaced(true); setShow(true); })}>
                     <DiceIcon size={20} />
                 </button>
             </div>
             <StrengthMeter bits={estimateBits(f.password)} />
+            {denied && <ErrorText testId="edit-denied">{denied}</ErrorText>}
             <TextField label="Website" value={f.url} onChange={set("url")} placeholder="https://" testId="edit-url" />
             <TextField label="One-time code" value={f.otp} onChange={set("otp")} placeholder="Setup key or otpauth:// link" testId="edit-otp" />
             <MultiLine label="Notes" value={f.notes} onChange={set("notes")} testId="edit-notes" />

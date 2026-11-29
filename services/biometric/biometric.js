@@ -48,7 +48,8 @@
 //
 // Methods (sysbus/: the ACG groups):
 //   getStatus {subscribe} -> {available, reason?, sensor, maxFingers,
-//       fingers: [{id, name}], unlockEnabled, lockMode, canUnlock,
+//       fingers: [{id, name}], unlockEnabled, lockMode ("unknown" when the
+//       device lock could not be read), canUnlock,
 //       passcodeRequired: reason | null, failuresLeft}       biometric.manage, .shell
 //   authorize {passCode} -> {token, expiresIn}: the passcode, checked by the
 //       device lock service (it counts as a try there), for enroll   biometric.manage
@@ -59,7 +60,9 @@
 //   rename {id, name}, remove {id}, setUnlockEnabled {enabled} biometric.manage
 //   authenticate {reason} -> {approved}: the shell's sheet, "Use fingerprint
 //       for <app>: <reason>", with the passcode as its fallback; the app hears
-//       only yes or no                                         biometric.authenticate
+//       only yes or no. NOT_AVAILABLE only when the device has no passcode
+//       (confirmed); LOCK_STATE_UNKNOWN when its lock could not be read
+//                                                              biometric.authenticate
 //   phoenix/verify {session, purpose: "unlock" | "prompt", subscribe} ->
 //       {event: "started"}, {event: "match", id}, {event: "nomatch",
 //       failuresLeft, passcodeRequired?}, {event: "retry", message}; or
@@ -106,7 +109,8 @@ function fail(code, text, extra) {
 }
 
 function emptyState() {
-    return { fingers: [], nextId: 1, unlockEnabled: true, failures: 0, required: null, passcodeBoot: "", lastPasscodeAt: 0 };
+    return { fingers: [], nextId: 1, unlockEnabled: true, failures: 0, required: null, passcodeBoot: "", lastPasscodeAt: 0,
+             pendingRemoval: [] };
 }
 
 // Why the passcode is needed in place of a finger now, or null. s: the
@@ -161,6 +165,7 @@ function createBiometric(deps) {
         var e = emptyState();
         for (var k in e) if (s[k] === undefined) s[k] = e[k];
         if (!Array.isArray(s.fingers)) s.fingers = [];
+        if (!Array.isArray(s.pendingRemoval)) s.pendingRemoval = [];
         return s;
     }
     function save(s) {
@@ -168,17 +173,29 @@ function createBiometric(deps) {
         notifyStatus();
     }
     function reason(s) { return fallbackReason(s, deps.now(), deps.bootId()); }
+    // The device's lock mode: "none", "pin", "password", or "unknown" when
+    // the device lock service could not say. Only a confirmed "none" means
+    // no passcode; a failed query never does (Codex on #162: it read as
+    // "none", authenticate answered NOT_AVAILABLE and Passwords showed the
+    // secret without asking).
+    function lockMode() {
+        return Promise.resolve().then(function () { return deps.passcode.lockMode(); }).then(function (m) {
+            return m === "none" || m === "pin" || m === "password" ? m : "unknown";
+        }, function () { return "unknown"; });
+    }
+    function hasPasscode(mode) { return mode === "pin" || mode === "password"; }
+    function lockUnknown() { return fail("LOCK_STATE_UNKNOWN", "The device lock could not be read; try again"); }
 
     function status() {
         var s = load();
         return Promise.all([Promise.resolve(deps.reader.info()).catch(function (e) { return { available: false, reason: String(e && e.message || e) }; }),
-                            Promise.resolve(deps.passcode.lockMode()).catch(function () { return "none"; })]).then(function (r) {
-            var info = r[0] || {}, mode = r[1] || "none";
+                            lockMode()]).then(function (r) {
+            var info = r[0] || {}, mode = r[1];
             var why = reason(s);
             var out = ok({ available: !!info.available, sensor: info.sensor || "", maxFingers: MAX_FINGERS,
                            fingers: s.fingers.map(function (f) { return { id: f.id, name: f.name }; }),
                            unlockEnabled: s.unlockEnabled !== false, lockMode: mode,
-                           canUnlock: !!info.available && s.fingers.length > 0 && s.unlockEnabled !== false && mode !== "none",
+                           canUnlock: !!info.available && s.fingers.length > 0 && s.unlockEnabled !== false && hasPasscode(mode),
                            passcodeRequired: why, failuresLeft: Math.max(0, MAX_FAILURES - (s.failures | 0)) });
             if (!info.available) out.reason = info.reason || "No fingerprint reader";
             return out;
@@ -207,7 +224,7 @@ function createBiometric(deps) {
         Object.keys(sessions).forEach(function (k) {
             var x = sessions[k];
             delete sessions[k];
-            try { x.handle.cancel(); } catch (e) { /* gone */ }
+            stopHandle(x.handle);
             x.emit(reply);
         });
     }
@@ -215,8 +232,75 @@ function createBiometric(deps) {
         var e = enrolling;
         enrolling = null;
         if (!e) return;
-        try { e.handle.cancel(); } catch (x) { /* gone */ }
+        stopHandle(e.handle);
         if (reply) e.emit(reply);
+    }
+
+    // ---- The reader's prints: one operation at a time ------------------------------
+    // fprintd ties each operation to a claim of the reader, one at a time
+    // (AlreadyInUse otherwise): removals, and the enrolments and reads that
+    // wait for them, go in turn. A print Phoenix let go of stays listed in
+    // pendingRemoval until the reader has really deleted it (Codex on #162:
+    // removals run at once failed silently and left a print that a later
+    // "any" verify matched).
+    var chain = Promise.resolve();
+    function serial(fn) {
+        var next = chain.then(fn, fn);
+        chain = next.then(function () {}, function () {});
+        return next;
+    }
+    // An operation's end: the reader's own clean-up (fprintd's Stop and
+    // release) goes in the line, so the next claim waits for it (Codex on
+    // #162: an enrolment claimed the reader a stopping read still held).
+    function stopHandle(h) {
+        if (!h) return;
+        var done;
+        try { done = h.cancel(); } catch (e) { done = null; }
+        serial(function () { return done; });
+    }
+    function removeFromReader(ref) {
+        return serial(function () { return deps.reader.remove(ref); });
+    }
+    // Every pending removal, in turn; true when none is left.
+    function drainRemovals() {
+        var refs = load().pendingRemoval.slice();
+        return refs.reduce(function (p, ref) {
+            return p.then(function () {
+                return removeFromReader(ref).then(function () {
+                    var s = load();
+                    s.pendingRemoval = s.pendingRemoval.filter(function (r) { return r !== ref; });
+                    save(s);
+                }, function (e) {
+                    log("the reader kept a removed print: " + String(e && e.message || e));
+                });
+            });
+        }, serial(function () {})).then(function () { return load().pendingRemoval.length === 0; });
+    }
+    // The reader holds only Phoenix's own prints: pending removals done and,
+    // where the reader can list its prints (fprintd), any it holds that
+    // Phoenix does not know (from before a wipe, another tool) deleted too.
+    // False while one is left: no finger is read then, since a reader that
+    // matches "any" (fprintd) would let that print unlock.
+    function readerClean() {
+        return drainRemovals().then(function (empty) {
+            if (!empty) return false;
+            if (typeof deps.reader.list !== "function") return true;
+            return serial(function () { return deps.reader.list(); }).then(function (held) {
+                var known = load().fingers.map(function (f) { return f.ref; });
+                var strangers = (held || []).filter(function (r) { return known.indexOf(r) < 0; });
+                if (!strangers.length) return true;
+                var s = load();
+                strangers.forEach(function (r) { if (s.pendingRemoval.indexOf(r) < 0) s.pendingRemoval.push(r); });
+                save(s);
+                return drainRemovals();
+            }, function () { return false; });
+        });
+    }
+    // Enrolling needs a fresh passcode: a change or removal revokes every
+    // token and ends an enrolment underway (Codex on #162).
+    function revokeEnrolment(why) {
+        tokens = {};
+        stopEnrolling(fail("NOT_AUTHORIZED", why));
     }
 
     function validToken(t) {
@@ -241,6 +325,8 @@ function createBiometric(deps) {
             return Promise.resolve(ok());
         }
         if (ev === "changed") {
+            revokeEnrolment("The passcode changed");
+            s = load();
             s.required = s.required ? stronger(s.required, "changed") : "changed";
             save(s);
             endSessions(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: s.required }));
@@ -248,15 +334,16 @@ function createBiometric(deps) {
         }
         if (ev === "removed") {
             // No passcode, no fingers: a finger only ever stands in for one.
-            stopEnrolling(fail("NO_PASSCODE", "The passcode was turned off"));
+            revokeEnrolment("The passcode was turned off");
             endSessions(fail("NOT_AVAILABLE", "No fingerprints"));
-            var refs = s.fingers.map(function (f) { return f.ref; });
+            s = load();
+            s.fingers.forEach(function (f) { if (s.pendingRemoval.indexOf(f.ref) < 0) s.pendingRemoval.push(f.ref); });
             s.fingers = [];
             s.failures = 0;
             s.required = null;
             save(s);
-            return Promise.all(refs.map(function (ref) { return Promise.resolve(deps.reader.remove(ref)).catch(function () {}); }))
-                .then(function () { return ok(); });
+            // One at a time; any the reader keeps stay pending (readerClean).
+            return drainRemovals().then(function () { return ok(); });
         }
         return Promise.resolve(fail("BAD_PARAMS", "event: matched, changed or removed"));
     }
@@ -272,8 +359,9 @@ function createBiometric(deps) {
             });
         },
         authorize: function (p) {
-            return Promise.resolve(deps.passcode.lockMode()).then(function (mode) {
+            return lockMode().then(function (mode) {
                 if (mode === "none") return fail("NO_PASSCODE", "Set a PIN or password first");
+                if (!hasPasscode(mode)) return lockUnknown();
                 return Promise.resolve(deps.passcode.verify(String(p.passCode || ""))).then(function (good) {
                     if (!good) return fail("WRONG_PASSCODE", "Incorrect passcode");
                     var t = deps.random();
@@ -287,15 +375,26 @@ function createBiometric(deps) {
             if (enrolling) return Promise.resolve(fail("BUSY", "Already enrolling a finger"));
             var s = load();
             if (s.fingers.length >= MAX_FINGERS) return Promise.resolve(fail("FULL", "At most " + MAX_FINGERS + " fingerprints"));
-            return Promise.all([Promise.resolve(deps.reader.info()), Promise.resolve(deps.passcode.lockMode())]).then(function (r) {
-                if (!r[0] || !r[0].available) return fail("NOT_AVAILABLE", (r[0] && r[0].reason) || "No fingerprint reader");
-                if (r[1] === "none") return fail("NO_PASSCODE", "Set a PIN or password first");
-                if (enrolling) return fail("BUSY", "Already enrolling a finger");
+            // Held from now, before anything waits, so cancelEnroll (or a
+            // passcode change) during the set-up stops it before the reader
+            // starts (Codex on #162). Until then it has no handle and its
+            // replies go to no one: the answer below says CANCELLED.
+            var mine = { emit: function () {}, handle: null };
+            enrolling = mine;
+            var gone = function () { return enrolling !== mine; };
+            var release = function (r) { if (!gone()) enrolling = null; return r; };
+            return Promise.all([Promise.resolve(deps.reader.info()), lockMode()]).then(function (r) {
+                if (gone()) return fail("CANCELLED", "Cancelled");
+                if (!r[0] || !r[0].available) return release(fail("NOT_AVAILABLE", (r[0] && r[0].reason) || "No fingerprint reader"));
+                if (r[1] === "none") return release(fail("NO_PASSCODE", "Set a PIN or password first"));
+                if (!hasPasscode(r[1])) return release(lockUnknown());
                 // One user of the reader at a time (fprintd's claim): a
-                // verify in progress gives way.
+                // verify in progress gives way, and removals finish first.
                 endSessions(fail("CANCELLED", "The reader is enrolling"));
-                var mine = { emit: emit || function () {} };
-                enrolling = mine;
+                return serial(function () {}).then(function () {
+                if (gone()) return fail("CANCELLED", "Cancelled");
+                mine.emit = emit || function () {};
+                if (!validToken(p.token)) return release(fail("NOT_AUTHORIZED", "Enter the passcode first"));
                 var needed = 0;
                 mine.handle = deps.reader.enroll(function (ev) {
                     if (enrolling !== mine) return;
@@ -306,9 +405,16 @@ function createBiometric(deps) {
                         mine.emit(ok({ stage: "retry", message: ev.message || "Try again" }));
                     } else if (ev.type === "done") {
                         enrolling = null;
+                        stopHandle(mine.handle);
                         var s2 = load();
                         if (s2.fingers.length >= MAX_FINGERS) {
-                            Promise.resolve(deps.reader.remove(ev.ref)).catch(function () {});
+                            // Off the reader, in turn and kept until it is
+                            // gone (it was removed at once, beside the
+                            // enrolment's own release, and its failure
+                            // ignored: a print left for "any" to match).
+                            if (s2.pendingRemoval.indexOf(ev.ref) < 0) s2.pendingRemoval.push(ev.ref);
+                            save(s2);
+                            drainRemovals();
                             mine.emit(fail("FULL", "At most " + MAX_FINGERS + " fingerprints"));
                             return;
                         }
@@ -320,12 +426,14 @@ function createBiometric(deps) {
                         mine.emit(ok({ stage: "done", finger: { id: f.id, name: f.name }, needed: needed, done: needed }));
                     } else if (ev.type === "failed") {
                         enrolling = null;
+                        stopHandle(mine.handle);
                         mine.emit(fail("FAILED", ev.message || "The reader could not enrol this finger"));
                     }
                 });
                 var first = ok({ stage: "started", needed: r[0].stages || 0 });
                 if (p.subscribe) first.subscribed = true;
                 return first;
+                });
             });
         },
         cancelEnroll: function () {
@@ -346,7 +454,7 @@ function createBiometric(deps) {
             var f = s.fingers.filter(function (x) { return x.id === p.id; })[0];
             if (!f) return Promise.resolve(fail("NOT_FOUND", "No such fingerprint"));
             // Off the reader first: a print the reader still has would match.
-            return Promise.resolve(deps.reader.remove(f.ref)).then(function () {
+            return removeFromReader(f.ref).then(function () {
                 var s2 = load();
                 s2.fingers = s2.fingers.filter(function (x) { return x.id !== p.id; });
                 save(s2);
@@ -366,7 +474,7 @@ function createBiometric(deps) {
                     if (sessions[k].purpose === "unlock") {
                         var x = sessions[k];
                         delete sessions[k];
-                        try { x.handle.cancel(); } catch (e) { /* gone */ }
+                        stopHandle(x.handle);
                         x.emit(fail("NOT_AVAILABLE", "Unlock with fingerprint is off"));
                     }
                 });
@@ -379,11 +487,13 @@ function createBiometric(deps) {
             if (!why || why.length > REASON_MAX)
                 return Promise.resolve(fail("BAD_PARAMS", "reason: what the approval is for, up to " + REASON_MAX + " characters"));
             var appId = String(deps.appOf(sender) || "");
-            return Promise.all([status(), Promise.resolve(deps.passcode.lockMode()).catch(function () { return "none"; })]).then(function (r) {
+            return Promise.all([status(), lockMode()]).then(function (r) {
                 var st = r[0];
-                // Nothing to approve with: no passcode (an app then goes on
-                // as it would without the API).
+                // Nothing to approve with: no passcode, confirmed (an app
+                // then goes on as it would without the API). A lock that
+                // could not be read is an error, never "no passcode".
                 if (r[1] === "none") return fail("NOT_AVAILABLE", "No passcode is set");
+                if (!hasPasscode(r[1])) return lockUnknown();
                 var fingerprint = st.available && st.fingers.length > 0 && !st.passcodeRequired;
                 return broker.ask({ appId: appId, reason: why, fingerprint: fingerprint }).then(function (a) {
                     if (a && a.error) return fail(a.error, a.errorText || a.error);
@@ -395,33 +505,53 @@ function createBiometric(deps) {
             if (!deps.isShell(sender)) return Promise.resolve(fail("DENIED", "Only the shell reads fingers"));
             var session = String(p.session || "default"), purpose = p.purpose === "prompt" ? "prompt" : "unlock";
             var s = load();
+            // The session is registered now, before anything waits (status,
+            // the reader's clean-up): cancelVerify, a newer read of the same
+            // session, or endSessions during the set-up make it give up
+            // before the reader starts (Codex on #162: it started after its
+            // caller had gone, and on fprintd kept the claim). Its replies go
+            // to no one until it starts: the answer says CANCELLED.
+            if (sessions[session]) {
+                var old = sessions[session];
+                delete sessions[session];
+                stopHandle(old.handle);
+            }
+            var mine = { emit: function () {}, purpose: purpose, handle: null };
+            sessions[session] = mine;
+            function gone() { return sessions[session] !== mine; }
+            function release(r) { if (!gone()) delete sessions[session]; return r; }
+            function end() {
+                if (sessions[session] !== mine) return false;
+                delete sessions[session];
+                stopHandle(mine.handle);
+                return true;
+            }
             return status().then(function (st) {
-                if (!st.available) return fail("NOT_AVAILABLE", st.reason || "No fingerprint reader");
-                if (!s.fingers.length) return fail("NOT_AVAILABLE", "No fingerprints");
-                if (st.lockMode === "none") return fail("NOT_AVAILABLE", "No passcode is set");
-                if (purpose === "unlock" && s.unlockEnabled === false) return fail("NOT_AVAILABLE", "Unlock with fingerprint is off");
-                if (st.passcodeRequired) return fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: st.passcodeRequired });
-                if (enrolling) return fail("BUSY", "The reader is enrolling");
-                if (sessions[session]) {
-                    try { sessions[session].handle.cancel(); } catch (e) { /* gone */ }
-                    delete sessions[session];
-                }
-                var mine = { emit: emit || function () {}, purpose: purpose };
-                sessions[session] = mine;
-                function end() {
-                    if (sessions[session] !== mine) return false;
-                    delete sessions[session];
-                    try { mine.handle.cancel(); } catch (e) { /* gone */ }
-                    return true;
-                }
+                if (gone()) return fail("CANCELLED", "Cancelled");
+                if (!st.available) return release(fail("NOT_AVAILABLE", st.reason || "No fingerprint reader"));
+                if (!s.fingers.length) return release(fail("NOT_AVAILABLE", "No fingerprints"));
+                if (st.lockMode === "none") return release(fail("NOT_AVAILABLE", "No passcode is set"));
+                if (!hasPasscode(st.lockMode)) return release(lockUnknown());
+                if (purpose === "unlock" && s.unlockEnabled === false) return release(fail("NOT_AVAILABLE", "Unlock with fingerprint is off"));
+                if (st.passcodeRequired) return release(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: st.passcodeRequired }));
+                if (enrolling) return release(fail("BUSY", "The reader is enrolling"));
+                return readerClean().then(function (clean) {
+                if (gone()) return fail("CANCELLED", "Cancelled");
+                if (!clean) return release(fail("NOT_AVAILABLE", "The reader still holds a removed fingerprint"));
+                if (enrolling) return release(fail("BUSY", "The reader is enrolling"));
+                mine.emit = emit || function () {};
                 mine.handle = deps.reader.verify(function (ev) {
                     if (sessions[session] !== mine) return;
                     var s2 = load();
                     if (ev.type === "match") {
-                        var f = s2.fingers.filter(function (x) { return ev.ref !== undefined && ev.ref !== null && x.ref === ev.ref; })[0];
+                        var hasRef = ev.ref !== undefined && ev.ref !== null;
+                        var f = s2.fingers.filter(function (x) { return hasRef && x.ref === ev.ref; })[0];
                         // A print the reader has and Phoenix does not (left
-                        // from before a wipe): not one of the user's.
-                        if (ev.ref !== undefined && ev.ref !== null && !f) ev = { type: "nomatch" };
+                        // from before a wipe): not one of the user's. A match
+                        // that names no print (fprintd's "any") counts only
+                        // from a reader that lists its prints, which
+                        // readerClean checked hold Phoenix's alone.
+                        if ((hasRef && !f) || (!hasRef && typeof deps.reader.list !== "function")) ev = { type: "nomatch" };
                         else {
                             // Checked again at the match: a reason may have
                             // come while the finger was down.
@@ -458,6 +588,7 @@ function createBiometric(deps) {
                 var first = ok({ event: "started", session: session, failuresLeft: st.failuresLeft });
                 if (p.subscribe) first.subscribed = true;
                 return first;
+                });
             });
         },
         "phoenix/cancelVerify": function (p, sender) {
@@ -465,7 +596,7 @@ function createBiometric(deps) {
             var x = sessions[String(p.session || "default")];
             if (x) {
                 delete sessions[String(p.session || "default")];
-                try { x.handle.cancel(); } catch (e) { /* gone */ }
+                stopHandle(x.handle);
                 x.emit(fail("CANCELLED", "Cancelled"));
             }
             return Promise.resolve(ok());

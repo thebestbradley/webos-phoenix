@@ -313,8 +313,24 @@ Item {
     // The lock as the service has it now: the lock mode, the PIN's length,
     // the policy's tries left and the policy; then(ok, pending) once known
     // (ok false: no lock service; pending: a policy waits for a passcode).
+    // A service that answers with an error has not said there is no
+    // passcode (Codex on #162): the passcode is asked for, its kind unknown,
+    // so in a password's field (which takes a PIN too), even within "Lock
+    // after". Only no lock service at all (no source: the simulator without
+    // its runtime) unlocks, as before.
+    property bool _lockQueryFailed: false
     function _askLock(then) {
         _call("getDeviceLockMode", {}, function (r) {
+            var failed = !!r && (r.returnValue === false || (r.lockMode !== "none" && r.lockMode !== "pin" && r.lockMode !== "password"));
+            lock._lockQueryFailed = failed;
+            if (failed) {
+                lock._lockMode = "password";
+                lock._pinLength = 0;
+                lock._retriesLeft = 0;
+                lock._policy = null;
+                then(true, false);
+                return;
+            }
             var ok = !!r && r.returnValue !== false;
             var mode = ok ? r.lockMode : "none";
             var pending = ok && r.policyState === "pending";
@@ -353,7 +369,7 @@ Item {
                 lock._showNewPinDialog();
                 return;
             }
-            if (lock._lockMode === "none" || !lock.requiresPasscode()) {
+            if (lock._lockMode === "none" || (!lock.requiresPasscode() && !lock._lockQueryFailed)) {
                 lock.unlockRequested();
                 return;
             }

@@ -16371,10 +16371,13 @@
             active = mine;
             host.postToHost("fingerprint", { op: "arm", mode: mode });
             return {
+                // Free at once (backends.js: cancel's promise).
                 cancel: function () {
-                    if (active !== mine) return;
-                    active = null;
-                    host.postToHost("fingerprint", { op: "disarm" });
+                    if (active === mine) {
+                        active = null;
+                        host.postToHost("fingerprint", { op: "disarm" });
+                    }
+                    return Promise.resolve();
                 }
             };
         }
@@ -16420,6 +16423,7 @@
             },
             enroll: function (onEvent) { return arm("enroll", onEvent); },
             verify: function (onEvent) { return arm("verify", onEvent); },
+            list: function () { return Promise.resolve(readerMemory().templates.slice()); },
             remove: function (ref) {
                 var m = readerMemory();
                 m.templates = m.templates.filter(function (t) { return t !== ref; });
