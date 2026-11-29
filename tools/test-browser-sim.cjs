@@ -148,6 +148,9 @@ function devtools(port) {
             const m = JSON.parse(e.data);
             if (m.id && waiting[m.id]) { waiting[m.id](m); delete waiting[m.id]; }
         };
+        // A page that goes (window.close(), its card closed) may never
+        // answer what was asked of it: the calls waiting end there.
+        ws.onclose = () => { Object.keys(waiting).forEach((n) => { waiting[n]({}); delete waiting[n]; }); };
         return {
             // tap: as the user's own (a user gesture: what a tap on the
             // page is to its popup blocker).
@@ -290,6 +293,24 @@ async function main() {
         await op.evaluate(`window.__late = window.open("/child?late"), true`);
         await sleep(2000);
         check(await dt.count(/\/child\?late$/) === 0, "windows: and later, without a tap, a script's window.open is still blocked");
+        // window.close() in a page another page opened closes its card,
+        // as the app's own page closes its window.
+        await tapped.evaluate(`window.close(), true`);
+        check(await until(async () => (await dt.count(APP)) === 2 && (await dt.count(/\/child\?tap$/)) === 0, 20000),
+              "windows: window.close() in the new card's page closes its card");
+        // Its opener closing it at once, before its card came: no card stays.
+        await op.evaluate(`(() => { const w = window.open("/child?closed"); w.close(); return true; })()`, true);
+        await sleep(6000);
+        const closedCount = await dt.count(APP);
+        check(closedCount === 2 && await dt.count(/\/child\?closed$/) === 0,
+              `windows: a page its opener closes before its card comes leaves no card (${closedCount} browser cards)`);
+        // Permissions: the browser has nothing to ask with; the page hears
+        // no at once instead of waiting for ever.
+        const perm = (expr) => op.evaluate(`Promise.race([${expr}, new Promise((r) => setTimeout(() => r("pending"), 5000))])`);
+        const notif = await perm(`Notification.requestPermission()`);
+        check(notif === "denied", `permissions: a page view's notification permission is refused (${notif})`);
+        const geo = await perm(`new Promise((r) => navigator.geolocation.getCurrentPosition(() => r("granted"), (e) => r("error " + e.code)))`);
+        check(geo === "error 1", `permissions: ... and its location (${geo})`);
 
         // ---- Certificates ----
         await app.evaluate(go(onceUrl));
@@ -482,9 +503,11 @@ async function main() {
                   "new-card certificate: Trust Once shows the page in the new card");
             check(await card.evaluate(SSL) === "" && await card.evaluate(DIALOG) === "", "new-card certificate: ... with no dialog over it");
             shot("browser-new-card-trusted.png");
+            // The new card's own page closes it (window.close()).
             const open = await dt.count(APP);
-            await card.evaluate(`window.close(), true`);
-            await until(async () => (await dt.count(APP)) === open - 1, 20000);
+            const popupPage = await dt.page(new RegExp("^" + popupUrl.replace(/[.:\/]/g, "\\$&") + "$"), 5000);
+            if (popupPage) await popupPage.evaluate(`window.close(), true`);
+            check(await until(async () => (await dt.count(APP)) === open - 1, 20000), "new-card certificate: its page's window.close() closes the new card");
         }
         card = await newCardCert(refuseUrl, "Don't Trust");
         if (card) {

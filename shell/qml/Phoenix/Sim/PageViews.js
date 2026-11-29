@@ -40,6 +40,28 @@ function take(id) {
     }
 }
 
+// A parked page that closed itself, or that its opener closed
+// (window.close()), before its card took it: it goes, and the card that
+// connects with its identifier closes (closed(id), once).
+var _closed = {};
+
+function drop(view) {
+    for (var id in _parked) {
+        if (_parked[id] === view) {
+            delete _parked[id];
+            _closed[id] = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+function closed(id) {
+    var was = _closed[id] === true;
+    delete _closed[id];
+    return was;
+}
+
 // The views owner parked that no card took: they go with it (the window
 // closing: WebAppWindow._dropViews). A view a card took is that card's.
 function release(owner) {
@@ -169,10 +191,10 @@ function secure(url, privateMode) {
 
 // What a page view carries when it starts again in another profile
 // (Private Browsing on or off: WebAppWindow _webView "private"): where it
-// is and whether it is shown, the app's redirects and script, and Block
-// Popups. The rest is the profile's (cookies, cache, the user agent) or
+// is and whether it is shown, the app's redirects and script, Block
+// Popups, and whether another page opened it (its card). The rest is the profile's (cookies, cache, the user agent) or
 // the window's (zoom).
-var CARRIED = ["x", "y", "width", "height", "visible", "redirects", "bridge", "blockPopups"];
+var CARRIED = ["x", "y", "width", "height", "visible", "redirects", "bridge", "blockPopups", "opened"];
 
 function carried(view) {
     var o = {};

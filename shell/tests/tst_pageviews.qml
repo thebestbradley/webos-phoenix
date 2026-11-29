@@ -31,6 +31,19 @@ Item {
             compare(PageViews.take(ia), a);
         }
 
+        // A parked page that closed before its card came: it goes, and the
+        // card that connects with its identifier closes, once.
+        function test_drop() {
+            const v = fakeView.createObject(root), w = fakeView.createObject(root);
+            const iv = PageViews.park(v);
+            verify(PageViews.drop(v));
+            verify(!PageViews.drop(w), "not parked");
+            compare(PageViews.take(iv), null);
+            verify(PageViews.closed(iv));
+            verify(!PageViews.closed(iv), "once");
+            verify(!PageViews.closed("phoenix-page-nope"));
+        }
+
         // A window closing takes the pages it parked that no card took,
         // not those another card has (WebAppWindow._dropViews).
         function test_release() {
@@ -78,9 +91,10 @@ Item {
         // Block Popups.
         function test_carried() {
             const v = { x: 1, y: 2, width: 3, height: 4, visible: true, redirects: [{ regex: "x" }], bridge: { origin: "o" },
-                        blockPopups: false, url: "https://example.com/", privateMode: false };
+                        blockPopups: false, opened: true, url: "https://example.com/", privateMode: false };
             const c = PageViews.carried(v);
             compare(c.blockPopups, false);
+            compare(c.opened, true, "a page another page opened keeps closing its card");
             compare(c.redirects, v.redirects);
             compare(c.bridge, v.bridge);
             compare([c.x, c.y, c.width, c.height, c.visible], [1, 2, 3, 4, true]);

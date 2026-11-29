@@ -52,6 +52,9 @@ QtObject {
             // A page another page opened, waiting for its card (PageViews.park):
             // what it does is not told to anyone until the card takes it.
             property bool parked: false
+            // A page another page opened (window.open, a link with a
+            // target), in its own card once taken: window.close() closes it.
+            property bool opened: false
             // An event for the app's adapter of this view (enyo WebView's
             // BrowserAdapter callbacks), through the window it is in.
             function send(name, args) {
@@ -201,7 +204,7 @@ QtObject {
             onNewWindowRequested: (request) => {
                 if (!page.owner || page.redirected(request.requestedUrl))
                     return;
-                const parked = page.owner._makeView("", page.privateMode, { redirects: page.redirects, parked: true });
+                const parked = page.owner._makeView("", page.privateMode, { redirects: page.redirects, parked: true, opened: true });
                 request.openIn(parked);
                 parked.viewId = PageViews.park(parked);
                 page.send("createPage", [parked.viewId]);
@@ -210,6 +213,17 @@ QtObject {
             // expired one, another host's): the browser asks (its SSL
             // dialog, Browser.js:248-280) unless the user trusts it always
             // for this host (the runtime's certificate store).
+            // window.close() in the page, or its opener closing it: a page
+            // another page opened closes its card, as the app's own page
+            // closes its window (WebAppWindow's view), or goes before a
+            // card took it (_pageCloseRequested).
+            onWindowCloseRequested: page.owner && page.owner._pageCloseRequested(page)
+            // Location, notifications, camera, microphone, screen sharing:
+            // the browser has no question to ask for a site (isis-browser
+            // has no such dialog, nor BrowserAdapter a callback for one),
+            // so the page hears no at once rather than waiting for ever.
+            // The apps' own pages get camera and microphone (WebAppWindow).
+            onFeaturePermissionRequested: (securityOrigin, feature) => page.grantFeaturePermission(securityOrigin, feature, false)
             onCertificateError: (error) => page.owner ? page.owner._certificateError(page, error) : error.rejectCertificate()
 
             // A file the view does not show (a PDF, a zip, a link with

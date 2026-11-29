@@ -586,6 +586,23 @@ Item {
         return v;
     }
 
+    // A page view's window.close() (or its opener's close() of it).
+    // Chromium asks only for a window a script may close. A page another
+    // page opened closes its card, as the app's own page closes its window
+    // (view.onWindowCloseRequested); one no card has taken yet just goes,
+    // and the card that comes for it closes (PageViews.drop). The other
+    // page views are part of their app's window (the browser's page,
+    // Email's message): the app decides about its window, not the page.
+    function _pageCloseRequested(v) {
+        if (v.parked) {
+            if (PageViews.drop(v))
+                v.destroy();
+            return;
+        }
+        if (v.opened && _webViews[v.viewId] === v)
+            closeRequested();
+    }
+
     // The window closing: its page views go with it, and the pages it
     // opened that no card has taken yet (PageViews.release). A view it
     // opened that another card took is that card's.
@@ -603,6 +620,12 @@ Item {
         if (p.op === "create") {
             if (v)
                 return;
+            // A page another page opened that closed before this card
+            // came: the card goes too.
+            if (p.identifier && PageViews.closed(p.identifier)) {
+                Qt.callLater(win.closeRequested);
+                return;
+            }
             // A page another page opened (createPage), waiting for this
             // card's view: it moves here and reports what it shows.
             const opened = p.identifier ? PageViews.take(p.identifier) : null;

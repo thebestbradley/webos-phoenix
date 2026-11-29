@@ -1592,13 +1592,40 @@ others, which therefore show no padlock either, and the store's sites and
 a revocation cover every port. Private Browsing on or off starts the page
 view again in the other profile with what it carries
 (`PageViews.carried`: its place, the app's redirects and script, Block
-Popups). The padlock (`AddressInput.js:84` showed it for any
+Popups, whether another page opened it). The padlock (`AddressInput.js:84` showed it for any
 https address) shows only over a page the view says is secure: loaded,
 https, its certificate not one let through (compat `phoenix-browser.js`,
 `runtime.webViewSecure`). Tests: `tools/test-browser-sim.cjs`
 (certificate, revoked, ports, new-card certificate, private),
 `shell/tests/tst_pageviews.qml`,
 `apps/settings/src/pages/Certificates.test.tsx`.
+
+**What a page view does, against the app's own page.** The page view
+(`PageViewFactory.qml`) and the window's own view (`WebAppWindow.qml`
+`view`) answer Qt WebEngine's requests as follows; a page waiting for its
+card (parked) tells nobody until the card takes it, which then hears its
+address, title and loading state.
+
+| Request | The app's own page | A page view |
+| --- | --- | --- |
+| Close (`window.close()`) | closes its window | a page another page opened closes its card; parked, it goes and the card that comes for it closes; other page views are part of their app's window, which the app closes |
+| Title, address, loading, progress | the window's page | `urlTitleChanged`, `loadStarted`, `loadProgressChanged`, `loadStopped`, `documentLoadFinished`, `mainDocumentLoadFailed` to the adapter |
+| New window | `windowRequested` (`enyo.windows`) | `createPage(identifier)`, a new card (above) |
+| Navigation | the app's links rules (`Links.js`) | the adapter's redirects; the certificate gate |
+| Permissions (location, notifications, camera, microphone, screen) | camera and microphone, as an app's `requiredPermissions`; the rest refused | refused at once: the browser has nothing to ask with (no such dialog in isis-browser, no callback in BrowserAdapter) |
+| Certificate errors | Chromium's refusal | the browser's SSL dialog (above) |
+| Context menu, touch selection | Phoenix's edit popup | the same, over the page view |
+| File inputs, File System Access | Phoenix's pickers | the same |
+| Downloads | the window's downloads | `mimeNotSupported` to the browser (below) |
+| Find on Page | (none) | `phoenixFindResult` |
+| Printing | the runtime's print | the adapter's print (`_print`); a page's own `window.print()` does nothing in either |
+| JavaScript dialogs, HTTP sign-in | Qt WebEngine's own | Qt WebEngine's own, as the app's; BrowserAdapter sent them to the browser's dialogs (`dialogAlert`, `dialogConfirm`, `dialogPrompt`, `dialogUserPassword`, enyo `BasicWebView.js:409-426`), not yet done |
+| Full screen | refused (not handled) | refused, as the app's |
+| The page's process ending | not handled | not handled, as the app's |
+| Favicon | not used | not used: BrowserAdapter had no icon callback; the browser makes bookmark icons from a picture of the page (`Browser.js:496`, `generateIconFromFile`) |
+
+Tests: `tools/test-browser-sim.cjs` (windows, permissions, new-card
+certificate), `shell/tests/tst_pageviews.qml` (`test_drop`).
 
 **Downloads.** A file the page view does not show (a PDF, a link with
 `download`) is not downloaded by Chromium: phoenix-sim's view hands it
