@@ -523,6 +523,17 @@ Item {
     // The passcode is needed in place of a finger now, and why.
     readonly property string fingerprintRequiredText: biometric && biometric.unlockSetUp && biometric.passcodeRequired !== ""
         ? biometric.requiredText(biometric.passcodeRequired, biometric.status.lockMode) : ""
+    // Bumped whenever a finger stops counting (the passcode is needed, or
+    // unlocking with one is off): a match still waiting on the device lock's
+    // answer unlocks only if nothing changed meanwhile (Codex on #162: a
+    // lockdown during that wait unlocked all the same).
+    property int _fingerGeneration: 0
+    Connections {
+        target: lock.biometric
+        ignoreUnknownSignals: true
+        function onPasscodeRequiredChanged() { lock._fingerGeneration++; }
+        function onCanUnlockChanged() { lock._fingerGeneration++; }
+    }
     function _fingerprintEvent(r) {
         if (!locked || !r)
             return;
@@ -541,9 +552,17 @@ Item {
             // before anything is unlocked (LockWindow::tryUnlock,
             // LockWindow.cpp:1257-1287; Codex on #163), and a lock the
             // service could not describe asks for the passcode.
+            var generation = _fingerGeneration;
             _askLock(function (ok, pending) {
                 if (!lock.locked || lock.dockMode)
                     return;
+                if (generation !== lock._fingerGeneration || !lock.biometric || !lock.biometric.canUnlock) {
+                    // The finger stopped counting while this waited: the
+                    // passcode, as the lock screen now says.
+                    lock.setupNew = "";
+                    lock._showPinPanel();
+                    return;
+                }
                 if (lock._policyPending(pending)) {
                     lock._showNewPinDialog();
                     return;
