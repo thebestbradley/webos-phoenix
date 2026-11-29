@@ -13884,13 +13884,21 @@
         }
         // The sheet over the card in front: the top page of this card (a
         // sign-in page is a frame in the Accounts card).
-        function sheet(url, prefix) {
+        function sheetRuntime() {
             var top = global;
             try { if (global.top && global.top.__phoenixRuntime && global.top.__phoenixRuntime.signInSheet) top = global.top; } catch (e) { top = global; }
-            var rt = top.__phoenixRuntime || runtime;
+            return top.__phoenixRuntime || runtime;
+        }
+        function sheet(url, prefix) {
+            var rt = sheetRuntime();
             if (!rt.signInSheet) return Promise.reject(Object.assign(new Error("No sign-in sheet in this page"), { errorCode: "UNSUPPORTED" }));
             return rt.signInSheet(url, prefix);
         }
+        // What each open sign-in was shown in (its provider address ->
+        // "card" | "sheet"), so cancel {} closes that one: the browser
+        // sheet by default, the card with the flag or for a relay sign-in
+        // (Codex on #117: cancel answered CANCELED and left both open).
+        var shownIn = {};
 
         // ---- The Sign In card's pieces in this page --------------------------------------
 
@@ -13992,11 +14000,22 @@
                         return useCard() || (opts && opts.relay) ? fakeLoopback(requested, opts) : Promise.resolve({ redirectUri: requested });
                     },
                     sheet: function (url, redirectUri, pending) {
-                        return useCard() || loadModule("loopback.js").isLoopback(redirectUri)
-                            ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
+                        var inCard = useCard() || loadModule("loopback.js").isLoopback(redirectUri);
+                        var shown = inCard ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
+                        shownIn[url] = inCard ? "card" : "sheet";
+                        var gone = function () { delete shownIn[url]; };
+                        shown.then(gone, gone);
+                        return shown;
                     },
-                    // cancel {}: the card closes (the sheet's own Cancel closes the sheet).
-                    closeSheet: function () { if (useCard() && card) card.cancel(); },
+                    // cancel {}: what this sign-in opened closes. The card
+                    // holds one sign-in at a time (signincard.js), so one still
+                    // open there is the card's current or queued one.
+                    closeSheet: function (url) {
+                        var where = shownIn[url];
+                        delete shownIn[url];
+                        if (where === "card" && card) card.cancel();
+                        else if (where === "sheet") { var rt = sheetRuntime(); if (rt.closeSignInSheet) rt.closeSignInSheet(url); }
+                    },
                     // The card's page is another page: what it asks is in the store.
                     card: {
                         pending: function (p, caller) {
@@ -17579,6 +17598,12 @@
             return showSheet("signin", { url: url, redirectPrefix: prefix }).then(function (r) {
                 return r && r.action === "redirect" && typeof r.url === "string" && r.url.indexOf(prefix) === 0 ? r.url : null;
             });
+        };
+        // The OAuth service's cancel {}: that sign-in's sheet closes, as its
+        // own Cancel would (null); another sheet open since is left alone.
+        runtime.closeSignInSheet = function (url) {
+            if (open && open.frame.getAttribute("data-phoenix-sheet") === "signin" && open.request && open.request.url === url)
+                closeSheet({ action: "cancel" });
         };
 
         // The app menu's Share (and anything else in the page): the sheet.

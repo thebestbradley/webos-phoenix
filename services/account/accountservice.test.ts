@@ -448,6 +448,30 @@ describe("signing in: the edge cases", () => {
         expect(called("forget").map((c) => c.params.keyId)).toEqual(["k-late"]);
     });
 
+    it.each(["browser", "code"])("%s: Cancel while the sign-in is still reading discovery ends it there: no card, no code", async (method) => {
+        let release: () => void = () => {};
+        const held = new Promise<void>((r) => { release = r; });
+        const svc = browserService({ authorize: () => ({ returnValue: true, keyId: "k-never", scope: "account" }) }, {
+            request: async (req: Any) => {
+                if (/openid-configuration/.test(req.url)) await held;
+                return device.request(req);
+            }
+        });
+        const p = svc.signIn({ method }, S);
+        await new Promise((r) => setTimeout(r, 20));
+        expect(await svc.cancelSignIn({}, S)).toMatchObject({ state: "signedOut", error: null });
+        release();
+        expect(await p).toMatchObject({ returnValue: false, errorCode: "CANCELED" });
+        expect(called("authorize")).toHaveLength(0);
+        await new Promise((r) => setTimeout(r, 50));
+        const st = await statusOf(svc);
+        expect(st).toMatchObject({ state: "signedOut", signIn: null, error: null });
+        // A new sign-in is not held by the cancelled one.
+        const again = await svc.signIn({ method: "code" }, S);
+        expect(again).toMatchObject({ state: "signingIn" });
+        await svc.cancelSignIn({}, S);
+    });
+
     it.each([
         ["CANCELED", "CANCELED", /closed before it finished; sign in again/],
         ["TIMEOUT", "TIMEOUT", /took too long; sign in again/],
@@ -537,6 +561,41 @@ describe("the sign-ins the server offers", () => {
         expect(r).toMatchObject({ returnValue: false, errorCode: "UNSUPPORTED" });
         expect(calls.some((c) => c.uri.includes("service.oauth/authorize"))).toBe(false);
         expect((await svc.getStatus({}, "org.webosphoenix.settings")).state).toBe("signedOut");
+    });
+    it("a kept discovery document past its day is read again, so a browser sign-in the server has since enabled is offered (Codex on #117)", async () => {
+        mock.state.deviceOnly = true;
+        const svc = service();
+        await svc.getStatus({}, "org.webosphoenix.settings");
+        await until(async () => (await svc.getStatus({}, "org.webosphoenix.settings")).methods !== null);
+        expect((await svc.getStatus({}, "org.webosphoenix.settings")).methods).toEqual(["code"]);
+        mock.state.deviceOnly = false;                 // the server now offers the browser sign-in
+        clock += 2 * 3600 * 1000;                      // within the day: the kept copy holds
+        await new Promise((r) => setTimeout(r, 50));
+        expect((await svc.getStatus({}, "org.webosphoenix.settings")).methods).toEqual(["code"]);
+        clock += 23 * 3600 * 1000;                     // past it: the kept copy still answers, and is read again
+        expect((await svc.getStatus({}, "org.webosphoenix.settings")).methods).toEqual(["code"]);
+        await until(async () => (await svc.getStatus({}, "org.webosphoenix.settings")).methods?.includes("browser") === true);
+        // A restarted service reads the same kept document (no second read within the day).
+        const again = service();
+        expect((await again.getStatus({}, "org.webosphoenix.settings")).methods).toEqual(["code", "browser"]);
+    });
+    it("an expired discovery document that cannot be read again keeps its methods, and is asked for again a minute later at most", async () => {
+        mock.state.deviceOnly = true;
+        const svc = service();
+        await svc.getStatus({}, "org.webosphoenix.settings");
+        await until(async () => (await svc.getStatus({}, "org.webosphoenix.settings")).methods !== null);
+        mock.state.deviceOnly = false;
+        offline = true;
+        clock += 25 * 3600 * 1000;
+        expect((await svc.getStatus({}, "org.webosphoenix.settings")).methods).toEqual(["code"]);
+        await new Promise((r) => setTimeout(r, 50));
+        expect((await svc.getStatus({}, "org.webosphoenix.settings")).methods).toEqual(["code"]);
+        offline = false;
+        await new Promise((r) => setTimeout(r, 50));
+        expect((await svc.getStatus({}, "org.webosphoenix.settings")).methods).toEqual(["code"]);   // within the minute: not asked
+        clock += 61000;
+        await svc.getStatus({}, "org.webosphoenix.settings");
+        await until(async () => (await svc.getStatus({}, "org.webosphoenix.settings")).methods?.includes("browser") === true);
     });
 });
 

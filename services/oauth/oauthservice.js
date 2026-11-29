@@ -88,7 +88,8 @@
 //       shows the provider's page (the simulator's sheet; on a device the
 //       Sign In card, signincard.js, which also ends on pending.result);
 //       may reject with errorCode "TIMEOUT"
-//   closeSheet()  optional: closes the sheet or card shown (cancel)
+//   closeSheet(url)  optional: closes the sheet or card shown for the
+//       sign-in whose provider address is url (cancel)
 //   card {pending(p, caller)}  optional: the Sign In card's question
 //   crypto {randomBytes(n) -> Uint8Array, sha256(bytes) -> Promise<Uint8Array>}
 //   redirectUri, fixedRedirectUri  the addresses above
@@ -273,12 +274,12 @@ function createOAuthService(env) {
                 // cancel while the listener opens or the digest is computed
                 // ends it before any sheet opens (Codex on #117: it found
                 // nothing to cancel then, and the card opened all the same).
-                var cancelled = false, sheetOpen = false, endCancelled;
+                var cancelled = false, sheetOpen = false, shownUrl = null, endCancelled;
                 var canceled = new Promise(function (resolve) { endCancelled = resolve; });
                 var me = function () {
                     cancelled = true;
                     endCancelled(null);
-                    if (sheetOpen && env.closeSheet) env.closeSheet();
+                    if (sheetOpen && env.closeSheet) env.closeSheet(shownUrl);
                 };
                 waiting[owner] = me;
                 var done = function () {
@@ -298,6 +299,7 @@ function createOAuthService(env) {
                     }, p.params || {}));
                     log("sign-in for " + owner + " at " + url.replace(/\?.*$/, ""));
                     sheetOpen = true;
+                    shownUrl = url;
                     return Promise.race([env.sheet(url, redirectUri, pending), canceled]);
                 }).then(function (back) { done(); return back; }, function (e) { done(); throw e; }).then(function (back) {
                     if (!back) throw Object.assign(new Error("The sign-in was closed"), { errorCode: "CANCELED" });

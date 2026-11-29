@@ -262,17 +262,19 @@ function createAccountService(deps) {
     // device code under its preview lock). Signed out and not yet read: read
     // it once, quietly, and tell the watchers, so Settings offers only what
     // works (a "Sign In on This Device" that cannot work is not shown).
+    // A kept document past its day (DISCOVERY_MS, as discovery() keeps it)
+    // still answers, and is read again the same way: a server that has
+    // since enabled the browser sign-in gets its button back (Codex on #117:
+    // a code-only server's copy was kept for good).
     var reading = null, readFailed = 0;
     function methodsOf(r, s) {
         var d = s.discovery && s.discovery.issuer === r.account.issuer ? s.discovery.doc : null;
-        if (!d) {
-            // Offline or a bad server: asked again a minute later at most.
-            if (!reading && !s.signedIn && now().getTime() - readFailed > 60000) {
-                reading = discovery(r).then(function () { reading = null; return changed(); },
-                                            function (e) { reading = null; readFailed = now().getTime(); log("discovery: " + e.message); });
-            }
-            return null;
+        // Offline or a bad server: asked again a minute later at most.
+        if ((!d || !fresh(s, r)) && !reading && !s.signedIn && now().getTime() - readFailed > 60000) {
+            reading = discovery(r).then(function () { reading = null; return changed(); },
+                                        function (e) { reading = null; readFailed = now().getTime(); log("discovery: " + e.message); });
         }
+        if (!d) return null;
         var grants = Array.isArray(d.grant_types_supported) ? d.grant_types_supported : null;
         var out = [];
         if (typeof d.device_authorization_endpoint === "string") out.push("code");
@@ -288,10 +290,16 @@ function createAccountService(deps) {
 
     // ---- Discovery and tokens -------------------------------------------------------------
 
+    // The discovery document is kept for a day.
+    var DISCOVERY_MS = 24 * 3600 * 1000;
+    function fresh(s, r) {
+        var age = s.discovery && s.discovery.issuer === r.account.issuer && s.discovery.fetched
+            ? now().getTime() - Date.parse(s.discovery.fetched) : NaN;
+        return age >= 0 && age < DISCOVERY_MS;
+    }
     function discovery(r) {
         var s = load();
-        if (s.discovery && s.discovery.issuer === r.account.issuer && s.discovery.fetched &&
-            now().getTime() - Date.parse(s.discovery.fetched) < 24 * 3600 * 1000) return Promise.resolve(s.discovery.doc);
+        if (fresh(s, r)) return Promise.resolve(s.discovery.doc);
         var url = r.account.issuer + "/.well-known/openid-configuration";
         return http({ method: "GET", url: url, headers: { Accept: "application/json" } }).then(function (res) {
             if (res.status !== 200) throw apiError(res, "The account server");
@@ -447,6 +455,9 @@ function createAccountService(deps) {
         var done = function () { if (starting === mine) starting = null; };
         mine.promise = setUp().then(function (r) {
             return discovery(r).then(function (d) {
+                // Cancelled while discovery was read: no card opens and no
+                // code is asked for (Settings' Cancel, cancelSignIn).
+                if (mine.cancelled) throw err("CANCELED", COPY.CANCELED);
                 lastError = null;
                 return method === "code" ? deviceCode(r, d) : browser(r, d);
             });
@@ -928,6 +939,9 @@ function createAccountService(deps) {
         getStatus: guard("getStatus", status),
         signIn: guard("signIn", signIn),
         cancelSignIn: guard("cancelSignIn", function () {
+            // One still being started ends before it opens anything; a new
+            // sign-in is a new one, not this.
+            if (starting) { starting.cancelled = true; starting = null; }
             if (pending && pending.timer) timers.clear(pending.timer);
             // The browser sign-in's card closes too (what it brings later is
             // forgotten: browser()).
