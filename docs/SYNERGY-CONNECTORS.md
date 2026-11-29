@@ -964,6 +964,11 @@ conflicts are `apps/dav`'s.
   names a precondition about the item (`valid-calendar-data`,
   `valid-address-data`, `max-resource-size`...; RFC 4791 5.3.2.1, RFC 6352
   6.3.2.1) is that item's upload error only: kept, sent again next sync.
+  A service whose host fails during discovery (5xx, retries used up, no
+  answer) is no answer about its collections: none is removed, the sync
+  fails for that service (its sync state ERROR, the other's synced), and
+  signing in fails; only a definite answer (a listing without them, 404,
+  403, 405, 501) removes collections.
 - **Hosts from the image**: `/etc/palm/dav/presets.json`
   (`{"com.webosphoenix.icloud": {"carddav", "caldav"}}`, http(s) only; the
   simulator's store `systemConfig:dav/presets.json`) points a preset

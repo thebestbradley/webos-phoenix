@@ -186,6 +186,9 @@ function createDavService(options) {
                                                 services: preset ? preset.services : undefined, username: p.username,
                                                 password: p.password, log: log, checkUrl: preset ? preset.checkUrl : undefined }).discover();
             }).then(function (found) {
+                // A service whose host failed: no account on half an answer.
+                var down = found.unavailable && (found.unavailable.addressbooks || found.unavailable.calendars);
+                if (down) throw down;
                 return {
                     returnValue: true,
                     username: p.username,

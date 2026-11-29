@@ -160,6 +160,9 @@ function createEngine(ctx) {
     // onCreate). Returns the discovery result.
     function setup(serverUrl) {
         return client(serverUrl).discover().then(function (found) {
+            // Signing in wants both services answering (davclient discover()).
+            var down = found.unavailable && (found.unavailable.addressbooks || found.unavailable.calendars);
+            if (down) throw down;
             return accountRecord().then(function (rec) {
                 var o = Object.assign(rec || { _kind: KINDS.account, accountId: accountId }, {
                     serverUrl: found.serverUrl, username: ctx.username, principalUrl: found.principalUrl || "",
@@ -779,6 +782,7 @@ function createEngine(ctx) {
         stats = { contactsChanged: [], contactsRemoved: [], eventsChanged: 0, eventsRemoved: 0, conflicts: 0, refused: 0,
                   uploaded: { created: 0, modified: 0, deleted: 0 }, errors: [], collections: 0 };
         var started = Date.now();
+        var failed = {}, linked = false;
         return accountRecord().then(function (rec) {
             if (!rec) throw davclient.DavError("The account has not been set up (no server address)", 0, "NOT_SET_UP");
             var c = client(rec.serverUrl);
@@ -788,6 +792,15 @@ function createEngine(ctx) {
                     var chain = Promise.resolve();
                     capabilities.forEach(function (cap) {
                         chain = chain.then(function () {
+                            // Its host failing is no answer about its
+                            // collections: none removed, nothing synced, and
+                            // this sync fails for it (the other still syncs).
+                            var down = found.unavailable && found.unavailable[cap === "CONTACTS" ? "addressbooks" : "calendars"];
+                            if (down) {
+                                failed[cap] = down;
+                                log("sync of " + accountId + ": " + cap + " not synced: " + down.message);
+                                return null;
+                            }
                             return reconcileCollections(cap, found).then(function (cols) {
                                 var ctxState = { allItems: [], touched: {} };
                                 var inner = refreshAllItems(ctxState);
@@ -802,6 +815,9 @@ function createEngine(ctx) {
                 })
                 .then(linkPersons)
                 .then(function () {
+                    linked = true;
+                    var cap = capabilities.filter(function (k) { return failed[k]; })[0];
+                    if (cap) throw failed[cap];
                     return db.merge([{ _id: rec._id, lastSync: Date.now() }]);
                 })
                 .then(function () {
@@ -817,10 +833,14 @@ function createEngine(ctx) {
                     // What was saved before the failure (contacts with their
                     // etags and the sync-token) is not brought again by the
                     // next sync: its persons are made now, or never.
-                    return linkPersons().catch(function (le) {
+                    return (linked ? Promise.resolve() : linkPersons()).catch(function (le) {
                         log("linking persons after a failed sync of " + accountId + ": " + (le && le.message));
                     }).then(function () {
-                        return Promise.all(capabilities.map(function (cap) { return setSyncState(cap, "ERROR", e); }));
+                        // A capability that synced while the other's host failed is not in error.
+                        var partial = Object.keys(failed).some(function (k) { return failed[k] === e; });
+                        return Promise.all(capabilities.map(function (cap) {
+                            return partial && !failed[cap] ? setSyncState(cap, "IDLE") : setSyncState(cap, "ERROR", failed[cap] || e);
+                        }));
                     }).then(function () { throw e; });
                 });
         });

@@ -243,6 +243,64 @@ describe.skipIf(!icloud.available())("iCloud at its edges", () => {
         });
     });
 
+    // A host that fails is no answer about what is on it: discovery fails
+    // for that service, and nothing of it is removed from the device.
+    describe("one service's host failing during discovery", () => {
+        let ic: Any;
+        beforeAll(async () => {
+            ic = await icloud.start();
+            await ic.card.put(ic.cardBook + "ada-1.vcf", card("ada-1", "Ada", "Palmer"));
+            await ic.cal.put(ic.calHome + "dinner-1.ics", event("dinner-1", "Dinner", "20261205T190000", "20261205T210000"));
+        }, 30000);
+        afterAll(() => ic && ic.stop());
+
+        const cases = [
+            { host: "contacts", status: 500, what: "HTTP 500" },
+            { host: "contacts", status: 502, what: "502 with its retries used up" },
+            { host: "caldav", status: 500, what: "HTTP 500" },
+            { host: "caldav", status: 504, what: "504 with its retries used up" }
+        ];
+        for (const f of cases) {
+            it(f.host + " answering " + f.what + ": its data and pending edits stay, the sync fails for it, the other syncs", async () => {
+                const d = device(ic);
+                await d.add("acct", ic);
+                expect((await d.svc.sync({ accountId: "acct" })).returnValue).toBe(true);
+                const ada = given(d.db, "Ada")[0];
+                const dinner = live(d.db, EVENT).find((e: Any) => e.subject === "Dinner");
+                expect(ada && dinner).toBeTruthy();
+                const personsBefore = live(d.db, "com.palm.person:1").map((p: Any) => p._id).sort();
+                expect(personsBefore).toHaveLength(1);
+                // Edits made on the device, not yet sent.
+                await d.db.merge([{ _id: ada._id, note: "pending" }, { _id: dinner._id, location: "pending" }]);
+                ic.faults.length = 0;
+                ic.faults.push({ host: f.host, method: "PROPFIND", status: f.status, times: 50 });
+                const r = await d.svc.sync({ accountId: "acct" });
+                ic.faults.length = 0;
+                expect(r.returnValue).toBe(false);
+                expect(given(d.db, "Ada").map((c: Any) => [c._id, c.note])).toEqual([[ada._id, "pending"]]);
+                expect(live(d.db, "com.palm.person:1").map((p: Any) => p._id).sort()).toEqual(personsBefore);
+                expect(live(d.db, EVENT).filter((e: Any) => e.subject === "Dinner").map((e: Any) => [e._id, e.location]))
+                    .toEqual([[dinner._id, "pending"]]);
+                expect(live(d.db, CALENDAR).length).toBeGreaterThan(0);
+                const failedCap = f.host === "contacts" ? "contacts" : "calendar";
+                d.syncState("acct").forEach((st: Any) => expect(st.syncState).toBe(st.capabilityProvider.endsWith(failedCap) ? "ERROR" : "IDLE"));
+                // The other service synced: its edit is on the server.
+                if (f.host === "contacts") expect((await ic.cal.get(ic.calHome + "dinner-1.ics")).body).toContain("LOCATION:pending");
+                else expect(vcard.toContact((await ic.card.get(ic.cardBook + "ada-1.vcf")).body).contact.note).toBe("pending");
+                // Answering again: the rest goes up, and nothing was lost.
+                const again = await d.svc.sync({ accountId: "acct" });
+                expect(again.returnValue).toBe(true);
+                expect(again.stats.errors).toEqual([]);
+                expect((await ic.cal.get(ic.calHome + "dinner-1.ics")).body).toContain("LOCATION:pending");
+                expect(vcard.toContact((await ic.card.get(ic.cardBook + "ada-1.vcf")).body).contact.note).toBe("pending");
+                expect(given(d.db, "Ada").map((c: Any) => c._id)).toEqual([ada._id]);
+                // The server's copies are as the device left them for the next case.
+                await ic.card.put(ic.cardBook + "ada-1.vcf", card("ada-1", "Ada", "Palmer"));
+                await ic.cal.put(ic.calHome + "dinner-1.ics", event("dinner-1", "Dinner", "20261205T190000", "20261205T210000"));
+            });
+        }
+    });
+
     describe("the network drops mid-sync", () => {
         let ic: Any;
         beforeAll(async () => { ic = await icloud.start(); }, 30000);

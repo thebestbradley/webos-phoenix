@@ -56,6 +56,16 @@ function stops(e) {
     return e.status === 401 || e.status === 429 || e.status === 503 || e.errorCode === "503_SERVICE_UNAVAILABLE";
 }
 
+// An answer that says nothing about whether a service or collection is
+// there: no answer at all (network errors, retries used up), a server
+// error (5xx but 501 Not Implemented, which is definite: no PROPFIND
+// here) or 408. Discovery fails on it rather than take the service for
+// absent, which would remove its collections and their data on the
+// device (sync.js reconcileCollections).
+function transient(e) {
+    return !e || !e.status || e.status === 408 || (e.status >= 500 && e.status !== 501);
+}
+
 function base64(s) {
     if (typeof Buffer !== "undefined") return Buffer.from(s, "utf8").toString("base64");
     var bytes = new TextEncoder().encode(s), bin = "";
@@ -181,9 +191,12 @@ function createClient(options) {
         var origin = new URL(base).origin;
         candidates.push(origin + "/.well-known/" + service);
         candidates.push(base);
-        var i = 0;
+        var i = 0, failed = null;
         function next() {
-            if (i >= candidates.length) return Promise.resolve(null);
+            // None found: the service is absent only if every candidate
+            // said so (207 without a principal, 404, 403, 405, 501...);
+            // a server error or no answer is that error (transient()).
+            if (i >= candidates.length) return failed ? Promise.reject(failed) : Promise.resolve(null);
             var url = candidates[i++];
             return propfind(url, 0, ["d:current-user-principal", "d:resourcetype"]).then(function (list) {
                 var item = list[0];
@@ -195,6 +208,7 @@ function createClient(options) {
                 // problem (not found, refused, TLS), not a missing service.
                 if (stops(e) || (services && !e.status)) throw e;
                 log("discovery: " + url + ": " + e.message);
+                if (transient(e)) failed = failed || e;
                 return next();
             });
         }
@@ -249,6 +263,10 @@ function createClient(options) {
 
     // Everything the account needs: principal, home sets and collections.
     // A URL that is itself an address book or calendar is used as the only one.
+    // A service that could not be asked (its host failing: transient())
+    // while the other answered is named in result.unavailable
+    // ({addressbooks?, calendars?}: the error), its list left empty and
+    // not to be taken as "none on the server".
     function discover() {
         var result = { serverUrl: server, addressbooks: [], calendars: [] };
         // A preset's hosts are service roots, never a collection themselves.
@@ -259,16 +277,27 @@ function createClient(options) {
                 if (hasChild(rt, NS.CARD, "addressbook")) result.addressbooks.push(describeCollection(item, "addressbook"));
                 if (hasChild(rt, NS.CAL, "calendar")) result.calendars.push(describeCollection(item, "calendar"));
             }, function (e) {
-                // No answer at all (host not found, refused, TLS): give up now.
-                if (stops(e) || !e.status) throw e;
+                // No answer at all (host not found, refused, TLS), or a
+                // server error: give up now.
+                if (stops(e) || transient(e)) throw e;
                 // Servers may refuse PROPFIND on "/" (only the well-known URIs work).
                 log("discovery: " + server + ": " + e.message);
             });
         return probe
             .then(function () {
                 if (result.addressbooks.length || result.calendars.length) return result;
-                return Promise.all([findPrincipal("carddav"), findPrincipal("caldav")]).then(function (found) {
+                var errors = {};
+                function asked(service) {
+                    return findPrincipal(service).catch(function (e) {
+                        if (stops(e) || !transient(e)) throw e;
+                        errors[service] = e;
+                        return null;
+                    });
+                }
+                return Promise.all([asked("carddav"), asked("caldav")]).then(function (found) {
                     var principals = found.filter(Boolean).map(function (f) { return f.principal; });
+                    // Neither answered: that failure, not "no service".
+                    if (!principals.length && (errors.carddav || errors.caldav)) throw errors.carddav || errors.caldav;
                     if (!principals.length) {
                         throw DavError("No CardDAV or CalDAV service found at " +
                                        (services ? Object.keys(services).map(function (k) { return services[k]; }).join(" and ") : server), 404, "NO_DAV_SERVICE");
@@ -293,6 +322,12 @@ function createClient(options) {
                     }).then(function (cols) {
                         result.addressbooks = cols[0];
                         result.calendars = cols[1];
+                        // One service's host failed, and the other's
+                        // principal did not name its home set either.
+                        var unavailable = {};
+                        if (errors.carddav && !result.addressbookHome) unavailable.addressbooks = errors.carddav;
+                        if (errors.caldav && !result.calendarHome) unavailable.calendars = errors.caldav;
+                        if (unavailable.addressbooks || unavailable.calendars) result.unavailable = unavailable;
                         return result;
                     });
                 });
