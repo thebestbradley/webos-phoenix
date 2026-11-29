@@ -239,6 +239,9 @@ export const activities = {
     },
     /** Cancel a scheduled activity (fine when there is none). */
     async cancel(name: string): Promise<void> {
-        await request("luna://com.palm.activitymanager/complete", { activityName: name }).catch(() => undefined);
+        // cancel, not complete: complete queues an interval activity again for
+        // its next point (webosose/activitymanager Activity.cpp:1229-1238,
+        // IntervalSchedule.cpp:119-147).
+        await request("luna://com.palm.activitymanager/cancel", { activityName: name }).catch(() => undefined);
     },
 };

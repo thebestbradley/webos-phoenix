@@ -13099,8 +13099,18 @@
             var iv = intervalMs(sc.interval, !sc.precise), off = frameOffset(sc, now), cur = now + off;
             var start = sc.start ? parseStart(sc) + off : DAY_ONE;
             var last = typeof a.lastFinished === "number" ? a.lastFinished : null;   // in the frame
-            var base = !sc.precise ? smartBase(st) : sc.relative && last !== null ? last : start;
-            var next = cur > base ? base + (Math.floor((cur - base) / iv) + 1) * iv : base;
+            var fromLast = !!sc.precise && !!sc.relative && last !== null;
+            var base = !sc.precise ? smartBase(st) : fromLast ? last : start;
+            // A start is due at its start; a finish is not: a relative
+            // schedule runs again its interval after it last finished
+            // (IntervalSchedule.cpp:312-319 getBaseStartTime, 56-73), so a
+            // reschedule in the millisecond it finished (cur === base) is
+            // still an interval away. (The original counts whole seconds, so
+            // there a reschedule in the second it finished falls to the
+            // "else m_nextStart = start" branch, IntervalSchedule.cpp:65-72,
+            // and is due at its finish; the next start meant is the finish
+            // plus the interval.)
+            var next = cur > base || (fromLast && cur === base) ? base + (Math.floor((cur - base) / iv) + 1) * iv : base;
             if (!sc.skip) {
                 if (last === null) {
                     if (start !== DAY_ONE && next - start > iv) next = cur;

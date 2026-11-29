@@ -260,6 +260,21 @@ describe("notifications", () => {
         // (webosose/activitymanager IntervalSchedule.cpp, ActivityExtractor.cpp:519-547).
         expect(bus.calls[0].params).toMatchObject({ activity: { schedule: { interval: "1d", precise: true, start: expect.any(String) } } });
     });
+
+    it("cancels with the activity manager's cancel, which an interval activity's complete is not", async () => {
+        bus.handle(/activitymanager\/cancel/, () => ({}));
+        await activities.cancel("com.example.app.sync");
+        // complete without restart queues an interval again for its next
+        // point (webosose/activitymanager Activity.cpp:1229-1238,
+        // IntervalSchedule.cpp:119-147); cancel ends it.
+        expect(bus.calls.map((c) => c.uri)).toEqual(["luna://com.palm.activitymanager/cancel"]);
+        expect(bus.calls[0].params).toEqual({ activityName: "com.example.app.sync" });
+    });
+
+    it("cancelling an activity that is not there is fine", async () => {
+        bus.handle(/activitymanager\/cancel/, () => { throw Object.assign(new Error("Activity not found"), { errorCode: 2 }); });
+        await expect(activities.cancel("com.example.app.none")).resolves.toBeUndefined();
+    });
 });
 
 describe("Just Type and the Assistant", () => {

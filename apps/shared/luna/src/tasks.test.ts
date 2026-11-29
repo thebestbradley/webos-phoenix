@@ -7,7 +7,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { call, LunaError } from "./bridge";
 import { db } from "./db8";
 import {
@@ -78,6 +78,42 @@ describe("activity manager (simulated com.palm.activitymanager)", () => {
         expect(rt.activities.list()).toEqual([]);
         const gone = await call("luna://com.palm.activitymanager/cancel", { activityName: "clockAlarm1" }).catch((x) => x);
         expect(gone.errorCode).toBe(2);
+    });
+
+    describe("a relative interval, completed", () => {
+        afterEach(() => { vi.restoreAllMocks(); });
+        const due = (name: string) => (JSON.parse(localStorage.getItem("phoenix:activities") || "{}").byName || {})[name]?.due as number;
+
+        it("is next due one interval after it finished, even when rescheduled in the same millisecond", async () => {
+            // Time stands still across complete: informActivityFinished and
+            // the reschedule see the same now, so the schedule's base (its
+            // last finish) is the current time. A relative schedule's next
+            // start is its last finish plus the interval
+            // (webosose/activitymanager IntervalSchedule.cpp:312-319,
+            // getBaseStartTime; 56-73, calcNextStartTime), never the finish.
+            const t = Math.floor(Date.now() / 1000) * 1000 + 500;
+            vi.spyOn(Date, "now").mockReturnValue(t);
+            await call("luna://com.palm.activitymanager/create", {
+                start: true, replace: true,
+                activity: { name: "rel", schedule: { interval: "1h", precise: true, relative: true },
+                            callback: { method: "luna://com.palm.db/find", params: {} } },
+            });
+            await call("luna://com.palm.activitymanager/complete", { activityName: "rel" });
+            expect(due("rel")).toBe(t + HOUR);
+            await call("luna://com.palm.activitymanager/complete", { activityName: "rel" });
+            expect(due("rel")).toBe(t + HOUR);
+        });
+
+        it("a precise interval from a start, at its start, is due then", async () => {
+            const start = Math.floor(Date.now() / 1000) * 1000 + HOUR;
+            vi.spyOn(Date, "now").mockReturnValue(start);
+            await call("luna://com.palm.activitymanager/create", {
+                start: true, replace: true,
+                activity: { name: "fromStart", schedule: { interval: "1h", precise: true, start: activityDateString(start) },
+                            callback: { method: "luna://com.palm.db/find", params: {} } },
+            });
+            expect(due("fromStart")).toBe(start);
+        });
     });
 
     it("fires a due app launch once, with $activity in the launch params, for the shell", async () => {
