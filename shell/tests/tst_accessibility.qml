@@ -41,6 +41,7 @@ Item {
         function test_lockScreen() { scenes.lockScreen(); }
         function test_cardView() { scenes.cardView(); }
         function test_launcher() { scenes.launcher(); }
+        function test_launcherFolder() { scenes.launcherFolder(); }
         function test_systemMenu() { scenes.systemMenu(); }
         function test_dashboard() { scenes.dashboard(); }
         function test_justType() { scenes.justType(); }

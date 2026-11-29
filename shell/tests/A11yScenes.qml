@@ -90,6 +90,47 @@ QtObject {
         noUnnamed("an icon's menu");
         hasName(/Close the menu/, "an icon's menu");
     }
+    // An open folder (LauncherGroup.qml): its apps, drawn non-interactive
+    // under one MouseArea, are each a button named for its app whose press
+    // launches it, as a tap does; the folder's name a button that renames it.
+    function launcherFolder() {
+        var savedLayout = shell.launcherLayout;
+        var ids = savedLayout.pages[0].slice(0, 2);
+        var g = shell.groupLauncherApps(ids, "Folder");
+        test.verify(g, "a folder made");
+        try {
+            var launched = [], members = [];
+            for (var k = 0; k < ids.length; ++k) {
+                shell.gestureUp();
+                test.tryCompare(shell, "launcherOpen", true, 2000);
+                shell.openLauncherGroup(g);
+                var view = find("launcherGroup");
+                test.tryCompare(view, "open", true, 2000);
+                test.wait(400);
+                noUnnamed("an open folder");
+                hasName(/^Folder, folder name$/, "an open folder");
+                members = view.members;
+                var m = members[k];
+                var buttons = A11y.named(view, acc).filter(function (n) { return n.name === m.title; });
+                test.compare(buttons.length, 1, "one control named " + m.title + " in the folder: "
+                             + JSON.stringify(A11y.named(view, acc).map(function (n) { return n.name; })));
+                test.compare(buttons[0].role, Accessible.Button, m.title + " is a button");
+                var before = windows.cards.count;
+                buttons[0].item.Accessible.pressAction();
+                test.tryVerify(function () { return windows.cards.count === before + 1; }, 2000, m.title + " launched");
+                launched.push(windows.cards.get(windows.cards.count - 1).appId);
+                test.tryCompare(shell, "launcherOpen", false, 2000);
+                // Back to an empty card view for the next app (an app up
+                // takes the up gesture to card view, not the launcher).
+                while (windows.cards.count > 0)
+                    windows.close(windows.cards.get(0).uid);
+                test.tryCompare(shell.cardView, "maximizeProgress", 0, 2000);
+            }
+            test.compare(launched.sort(), members.map(function (x) { return x.appId; }).sort());
+        } finally {
+            shell.setLauncherLayout(savedLayout);
+        }
+    }
     function systemMenu() {
         shell.openSystemMenu();
         var menu = find("systemMenu");
