@@ -288,6 +288,38 @@ async function main() {
         check((await page.inputValue(tid("edit-password"))) === password, "approval: yes, and the editor shows it");
         await page.keyboard.press("Escape");
         await page.waitForSelector(tid("entry-detail"));
+        // Codex on #162: cleared, then Undo brought the stored password back,
+        // and Show showed it without asking. Any Show of an existing entry
+        // asks, whatever was typed: cleared and undone, or retyped.
+        await page.click(tid("edit-entry"));
+        await page.waitForSelector(tid("entry-editor"));
+        await page.fill(tid("edit-password"), "");
+        await page.focus(tid("edit-password"));
+        await page.keyboard.press("Control+z");
+        check((await page.inputValue(tid("edit-password"))) === password, "approval: Undo brings the stored password back into the field");
+        await page.click(tid("edit-show"));
+        await page.waitForTimeout(300);
+        check(!!(await promptNow()), "approval: cleared and undone, Show still asks");
+        check((await page.getAttribute(tid("edit-password"), "type")) === "password", "approval: cleared and undone, it stays masked while it waits");
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: false });
+        await page.waitForSelector(tid("edit-denied"));
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(tid("entry-detail"));
+        await page.click(tid("edit-entry"));
+        await page.waitForSelector(tid("entry-editor"));
+        await page.fill(tid("edit-password"), "");
+        await page.fill(tid("edit-password"), password);
+        await page.click(tid("edit-show"));
+        await page.waitForTimeout(300);
+        check(!!(await promptNow()), "approval: a retyped password asks too");
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: true });
+        await page.waitForFunction(() => document.querySelector("[data-testid='edit-password']").getAttribute("type") === "text");
+        await page.click(tid("edit-show"));
+        await page.click(tid("edit-show"));
+        check(!(await promptNow()) && (await page.getAttribute(tid("edit-password"), "type")) === "text",
+            "approval: once per editor opened (Show again did not ask)");
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(tid("entry-detail"));
         // The app hears only the answer.
         const reply = page.evaluate(() => new Promise((res) => {
             const b = new PalmServiceBridge();

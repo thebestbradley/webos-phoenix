@@ -312,7 +312,7 @@ function useApproval(entry: Entry) {
         if (!ok.current) setDenied("Not approved.");
         return ok.current;
     };
-    return { approve, denied };
+    return { approve, denied, approvedNow: () => ok.current };
 }
 
 function EntryDetail({ db, entry, onCopy, onEdit, onDelete, onClose }: {
@@ -387,15 +387,16 @@ function EntryEditor({ entry, isNew, initial, onSave, onCancel, onGenerate }: {
     }));
     const [show, setShow] = useState(isNew);
     // Show in the editor reveals the stored password as the detail's Show
-    // does, so it asks the same (Codex on #162). Editing itself does not: the
-    // field stays masked and a password field cannot be copied from, and a
-    // title or a URL must stay editable without the sheet. A new entry, or a
-    // password replaced here (typed or generated), is the user's own: no ask.
-    const { approve, denied } = useApproval(entry);
-    const [replaced, setReplaced] = useState(false);
+    // does, so for an existing entry it asks the same, whatever was typed in
+    // the field: once per editor opened (Codex on #162: an exemption for a
+    // password the user had replaced let Undo bring the stored one back and
+    // show it). Editing itself does not ask: the field stays masked and a
+    // password field cannot be copied from, and a title or a URL must stay
+    // editable without the sheet. A new entry has no stored password.
+    const { approve, denied, approvedNow } = useApproval(entry);
     const toggleShow = async () => {
         if (show) setShow(false);
-        else if (isNew || replaced || await approve("Show the password")) setShow(true);
+        else if (isNew || await approve("Show the password")) setShow(true);
     };
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
@@ -425,13 +426,18 @@ function EntryEditor({ entry, isNew, initial, onSave, onCancel, onGenerate }: {
             <div className="pw-password-edit">
                 <div className="pw-grow">
                     <TextField label="Password" type={show ? "text" : "password"} value={f.password} testId="edit-password"
-                               onChange={(v) => { set("password")(v); if (!v) setReplaced(true); }} />
+                               onChange={set("password")} />
                 </div>
                 <button type="button" className="pw-icon-button" aria-label={show ? "Hide" : "Show"} onClick={() => void toggleShow()} data-testid="edit-show">
                     <EyeIcon size={20} off={show} />
                 </button>
                 <button type="button" className="pw-icon-button" aria-label="Generate a password" data-testid="edit-generate"
-                        onClick={() => onGenerate((pw) => { setF((x) => ({ ...x, password: pw })); setReplaced(true); setShow(true); })}>
+                        onClick={() => onGenerate((pw) => {
+                            setF((x) => ({ ...x, password: pw }));
+                            // Shown at once only where Show would not ask: in
+                            // plain text, Undo could bring the stored one back.
+                            if (isNew || approvedNow()) setShow(true);
+                        })}>
                     <DiceIcon size={20} />
                 </button>
             </div>
