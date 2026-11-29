@@ -382,7 +382,9 @@ battery, **Shift+F6** the battery stops reporting (or reports again), **F7** plu
 **Shift+F12** onto another Touchstone,
 **F9** (or **Home**+**F3**, **Print Screen**, **Ctrl+Alt+P**) a screen capture,
 **F10** / **F11** the volume keys (down / up),
-**Ctrl+Shift+R** the ringer switch (silent mutes), **Ctrl+Shift+H** a headset
+**Ctrl+Shift+R** the ringer switch (silent mutes); with `--device clicks-communicator`,
+**Ctrl+F1** / **Ctrl+F3** press / hold the Prompt Key, **Ctrl+F9** the Clicks Key and
+**Ctrl+F12** its kill switch (docs/CLICKS-COMMUNICATOR.md, 4); **Ctrl+Shift+H** a headset
 in or out, **Ctrl+Shift+B** its button (twice within a second: a double
 click), **Ctrl+Shift+M** the play/pause media key, **Ctrl+Shift+L** the
 light on the light sensor (dark, dim, indoor, outdoor: with automatic

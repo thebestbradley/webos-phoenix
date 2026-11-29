@@ -64,6 +64,14 @@ struct DeviceConfig
     int ringerType = -1;            // EV_SW or EV_KEY
     int ringerCode = -1;
     int ringerSilentValue = 1;
+    // A kill switch (the Clicks Communicator's): a two-position switch the
+    // user gives a job in Settings (do-not-disturb, airplane mode, the
+    // notification light off), reported on /switches as "killswitch",
+    // "down" on, "up" off (the shell's DeviceKeys.qml does the job). Its
+    // EV_SW or EV_KEY code and its value when on; -1: none.
+    int killSwitchType = -1;
+    int killSwitchCode = -1;
+    int killSwitchOnValue = 1;
     bool loaded = false;            // the file was there and read
     static DeviceConfig load(const std::string &path);
 };

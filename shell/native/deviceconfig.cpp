@@ -150,6 +150,33 @@ QVariantMap DeviceConfig::keySurface() const
     return m_values.value(QStringLiteral("keySurface")).toObject().toVariantMap();
 }
 
+// {"code": n} -> {code, scanCode}: the XKB keycode a key event carries
+// (evdev + 8). 0 or no code: the key is there, its code not known (no scan
+// code matches it; the simulator's Device menu still presses it).
+QVariantMap DeviceConfig::keyEntry(const char *name) const
+{
+    const QJsonValue v = m_values.value(QLatin1String(name));
+    if (!v.isObject())
+        return QVariantMap();
+    const int code = v.toObject().value(QStringLiteral("code")).toInt(0);
+    if (code < 0 || code > 0x2ff) {
+        qWarning("phoenix: %s: %s.code %d is not an evdev key code; the key is not read", qPrintable(m_path), name, code);
+        return QVariantMap { { QStringLiteral("code"), 0 }, { QStringLiteral("scanCode"), 0 } };
+    }
+    return QVariantMap { { QStringLiteral("code"), code }, { QStringLiteral("scanCode"), code > 0 ? code + 8 : 0 } };
+}
+
+QVariantMap DeviceConfig::killSwitch() const
+{
+    const QJsonValue v = m_values.value(QStringLiteral("killSwitch"));
+    if (!v.isObject())
+        return QVariantMap();
+    const QJsonObject o = v.toObject();
+    return QVariantMap { { QStringLiteral("type"), o.value(QStringLiteral("type")).toString(QStringLiteral("EV_SW")) },
+                         { QStringLiteral("code"), o.value(QStringLiteral("code")).toInt(-1) },
+                         { QStringLiteral("onValue"), o.value(QStringLiteral("onValue")).toInt(1) } };
+}
+
 QVariantMap DeviceConfig::notificationLight() const
 {
     const QJsonValue v = m_values.value(QStringLiteral("notificationLight"));

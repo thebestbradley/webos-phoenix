@@ -70,6 +70,18 @@
 //         multicolor  it is one of the kernel's multicolour LEDs
 //                     (multi_intensity), so it shows the colours; false: a
 //                     single colour, patterns only
+//   promptKey, clicksKey  (object) the Clicks Communicator's Prompt Key
+//       (hold to talk to the Assistant) and Clicks Key (the user's
+//       shortcut): {"code": n}, the evdev EV_KEY code the key sends
+//       (KEY_ASSISTANT, 583, and KEY_PROG1, 148, unless the port says
+//       otherwise; docs/CLICKS-COMMUNICATOR.md 4). The shell knows them by
+//       their scan code, code + 8 (scanCode in the map). Present: the key
+//       exists (DeviceKeys.qml; Settings > Screen & Lock > Keys and switch)
+//   killSwitch  (object) a two-position switch the user gives a job
+//       (do-not-disturb, airplane mode, the notification light off):
+//       {"type": "EV_SW" | "EV_KEY", "code": n, "onValue": 1}, read by
+//       phoenix-devices and reported on com.palm.keys /switches as
+//       "killswitch" ("down" on, "up" off), as the ringer switch is
 
 #pragma once
 
@@ -101,6 +113,12 @@ class DeviceConfig : public QObject
     Q_PROPERTY(QVariantMap keySurface READ keySurface CONSTANT)
     Q_PROPERTY(QVariantMap notificationLight READ notificationLight CONSTANT)
     Q_PROPERTY(bool hasNotificationLight READ hasNotificationLight CONSTANT)
+    Q_PROPERTY(QVariantMap promptKey READ promptKey CONSTANT)
+    Q_PROPERTY(QVariantMap clicksKey READ clicksKey CONSTANT)
+    Q_PROPERTY(QVariantMap killSwitch READ killSwitch CONSTANT)
+    Q_PROPERTY(bool hasPromptKey READ hasPromptKey CONSTANT)
+    Q_PROPERTY(bool hasClicksKey READ hasClicksKey CONSTANT)
+    Q_PROPERTY(bool hasKillSwitch READ hasKillSwitch CONSTANT)
     Q_PROPERTY(QString path READ path CONSTANT)
 
 public:
@@ -122,9 +140,16 @@ public:
     QVariantMap keySurface() const;
     QVariantMap notificationLight() const;
     bool hasNotificationLight() const { return !notificationLight().isEmpty(); }
+    QVariantMap promptKey() const { return keyEntry("promptKey"); }
+    QVariantMap clicksKey() const { return keyEntry("clicksKey"); }
+    QVariantMap killSwitch() const;
+    bool hasPromptKey() const { return !promptKey().isEmpty(); }
+    bool hasClicksKey() const { return !clicksKey().isEmpty(); }
+    bool hasKillSwitch() const { return !killSwitch().isEmpty(); }
     QString path() const { return m_path; }
 
 private:
+    QVariantMap keyEntry(const char *name) const;
     QString m_path;
     QJsonObject m_values;
 };

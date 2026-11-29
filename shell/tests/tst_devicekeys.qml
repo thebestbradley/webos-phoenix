@@ -1,0 +1,345 @@
+// Copyright (c) 2026 webOS Phoenix contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The Clicks Communicator's keys and switch (DeviceKeys.qml; docs/
+// CLICKS-COMMUNICATOR.md 4): the kill switch is a position (applied at
+// start once the preferences are in, what it did last undone when it is
+// off, a new job taking over while it is on), Do Not Disturb is the ringer
+// silent (the light follows it); the Prompt Key opens the Assistant
+// listening, held it is push to talk, a tap stops by itself; the keys are
+// known by their scan codes; the Clicks Key's shortcut (the flashlight by
+// default, an app, a Just Type action, nothing).
+// Run: qmltestrunner -import qml -import build/qml -input tests
+
+import QtQuick
+import QtTest
+import Phoenix.Shell
+import Phoenix.Sim
+import Phoenix.Native
+
+Item {
+    id: root
+    width: 320
+    height: 480
+
+    Shell {
+        id: shell
+        anchors.fill: parent
+        formFactor: "phone"
+        density: 1
+        virtualKeyboard: true
+        source: SimWindowSource { id: windows }
+        system: SimSystemStatus { id: sys }
+    }
+
+    // A device at start: its status and DeviceKeys made together.
+    Component {
+        id: deviceComponent
+        Item {
+            property alias status: st
+            property alias keys: dk
+            SimSystemStatus { id: st }
+            DeviceKeys {
+                id: dk
+                system: st
+                hasPromptKey: true
+                hasClicksKey: true
+                hasKillSwitch: true
+                promptScanCode: 583 + 8
+                clicksScanCode: 148 + 8
+            }
+        }
+    }
+
+    // Stands in for org.webosphoenix.assistant: on, and every call answered.
+    QtObject {
+        id: fakeAssistant
+        property var calls: []
+        function lunaCall(uri, params, cb) {
+            calls.push(uri.replace(/^.*\//, ""));
+            cb({ returnValue: true, settings: { enabled: true }, threads: [], thread: { messages: [] } });
+        }
+    }
+    QtObject {
+        id: fakeDictation
+        property bool listening: false
+        property bool busy: false
+        property real loudness: 0
+        property string owner: ""
+        property string prompt: ""
+        property bool autoStop: false
+        property int stops: 0
+        signal stateChanged()
+        signal transcribed(string text, string error)
+        function start() { listening = true; stateChanged(); }
+        function stop() { stops++; listening = false; busy = true; stateChanged(); }
+        function cancel() { listening = false; busy = false; stateChanged(); }
+    }
+
+    SignalSpy { id: clicksSpy; target: shell.deviceKeys; signalName: "clicksPressed" }
+
+    TestCase {
+        name: "DeviceKeys"
+        when: windowShown
+
+        property var dev: null
+        function device(props) {
+            var d = createTemporaryObject(deviceComponent, root);
+            for (var k in props || {})
+                d.status[k] = props[k];
+            return d;
+        }
+
+        function init() {
+            shell.unlock();
+            shell.closeAssistant();
+            while (windows.cards.count > 0)
+                windows.close(windows.cards.get(0).uid);
+        }
+
+        // ---- The kill switch ------------------------------------------------------------
+
+        function test_switchIsAPosition() {
+            var d = device({ killSwitch: "off" });
+            var s = d.status, k = d.keys;
+            compare(k.ready, false, "not before the preferences are in");
+            s.killSwitch = "on";
+            compare(s.muted, false, "nothing done before they are in");
+            s.killSwitch = "off";
+            s.deviceKeysReady = true;
+            compare(k.ready, true);
+            compare(k.killSwitchFunction, "dnd", "Do Not Disturb by default");
+            wait(0);
+            compare(k.applied, "");
+            // On: the ringer silent (Mute Sound's Key_Ringer down).
+            s.killSwitch = "on";
+            compare(s.muted, true);
+            compare(k.applied, "dnd");
+            compare(s.killSwitchApplied, "dnd", "kept for the next start");
+            // The job changed while it is on: the old undone, the new done.
+            s.deviceKeys = { killSwitch: "airplane" };
+            tryCompare(s, "airplaneMode", true);
+            compare(s.muted, false);
+            compare(s.killSwitchApplied, "airplane");
+            s.deviceKeys = { killSwitch: "light" };
+            tryCompare(k, "lightOff", true);
+            compare(s.airplaneMode, false);
+            // Off: undone.
+            s.killSwitch = "off";
+            compare(k.lightOff, false);
+            compare(k.applied, "");
+            compare(s.killSwitchApplied, "");
+            // Changing the job while it is off does nothing.
+            s.deviceKeys = { killSwitch: "airplane" };
+            wait(0);
+            compare(s.airplaneMode, false);
+            // An unknown job is Do Not Disturb.
+            s.deviceKeys = { killSwitch: "rocket" };
+            compare(k.killSwitchFunction, "dnd");
+        }
+
+        // At start the position is applied, whatever it was before.
+        function test_appliedAtStart() {
+            var d = device({ killSwitch: "on", deviceKeys: { killSwitch: "airplane" } });
+            compare(d.status.airplaneMode, false);
+            d.status.deviceKeysReady = true;
+            tryCompare(d.status, "airplaneMode", true);
+            compare(d.status.killSwitchApplied, "airplane");
+        }
+        // Turned off while the device was off: undone at start.
+        function test_offAtStartUndoesTheLastBoot() {
+            var d = device({ killSwitch: "off", killSwitchApplied: "airplane", airplaneMode: true,
+                             deviceKeys: { killSwitch: "airplane" } });
+            d.status.deviceKeysReady = true;
+            tryCompare(d.status, "airplaneMode", false);
+            compare(d.status.killSwitchApplied, "");
+            // Off, and it had done nothing: airplane mode the user chose stays.
+            var e = device({ killSwitch: "off", killSwitchApplied: "", airplaneMode: true });
+            e.status.deviceKeysReady = true;
+            wait(0);
+            compare(e.status.airplaneMode, true);
+        }
+        // On, but its job changed while the device was off.
+        function test_jobChangedAtStart() {
+            var d = device({ killSwitch: "on", killSwitchApplied: "dnd", muted: true, deviceKeys: { killSwitch: "airplane" } });
+            d.status.deviceKeysReady = true;
+            tryCompare(d.status, "airplaneMode", true);
+            compare(d.status.muted, false);
+        }
+        // A new job from the system service's report (the preferences, while
+        // the status applies them and sends nothing back): its effects come
+        // after, so they reach the service. Done during the report,
+        // muted went unsaved, and the service later put it back on.
+        function test_effectsAfterTheReport() {
+            var d = device({ killSwitch: "on" });
+            d.status.applyAppStatus({ deviceKeys: { killSwitch: "dnd" } });
+            tryCompare(d.status, "muted", true);
+            var during = [];
+            var watch = function () { during.push(d.status.applyingAppStatus); };
+            d.status.mutedChanged.connect(watch);
+            d.status.airplaneModeChanged.connect(watch);
+            d.status.applyAppStatus({ deviceKeys: { killSwitch: "airplane" } });
+            tryCompare(d.status, "airplaneMode", true);
+            compare(d.status.muted, false);
+            compare(during, [false, false], "not while the report is applied");
+            d.status.mutedChanged.disconnect(watch);
+            d.status.airplaneModeChanged.disconnect(watch);
+        }
+
+        // A device without one: never touched.
+        function test_noSwitch() {
+            var d = device({});
+            d.keys.hasKillSwitch = false;
+            d.status.deviceKeysReady = true;
+            d.status.killSwitch = "on";
+            compare(d.status.muted, false);
+        }
+
+        // In the shell: the light stays dark with the switch on "light", and
+        // Do Not Disturb (muted) quiets it when it follows Do Not Disturb.
+        function test_shellLight() {
+            var k = shell.deviceKeys;
+            k.hasKillSwitch = true;
+            sys.deviceKeys = { killSwitch: "light" };
+            sys.deviceKeysReady = true;
+            wait(0);
+            sys.killSwitch = "on";
+            compare(shell.notificationLight.suppressed, true);
+            sys.killSwitch = "off";
+            compare(shell.notificationLight.suppressed, false);
+            sys.muted = true;
+            compare(shell.notificationLight.doNotDisturb, true, "the ringer silent is Do Not Disturb");
+            sys.muted = false;
+            compare(shell.notificationLight.doNotDisturb, false);
+            k.hasKillSwitch = false;
+        }
+
+        // ---- The Prompt Key ---------------------------------------------------------------
+
+        function overlay() { return findChild(shell, "assistantOverlay"); }
+
+        function withAssistant(fn) {
+            var ov = overlay();
+            var realSource = ov.source, realDictation = ov.dictation;
+            ov.source = fakeAssistant;
+            ov.dictation = fakeDictation;
+            shell.deviceKeys.hasPromptKey = true;
+            fakeDictation.stops = 0;
+            try {
+                fn(ov);
+            } finally {
+                ov.stopListening(true);
+                fakeDictation.cancel();
+                fakeDictation.owner = "";
+                shell.closeAssistant();
+                ov.source = realSource;
+                ov.dictation = realDictation;
+                shell.deviceKeys.hasPromptKey = false;
+            }
+        }
+
+        // Held: push to talk; let go, what was said is transcribed.
+        function test_promptHold() {
+            withAssistant(function (ov) {
+                shell.promptKey(true);
+                tryCompare(ov, "open", true, 2000);
+                tryCompare(ov, "listening", true, 2000);
+                compare(fakeDictation.autoStop, true, "until the hold, it would stop by itself");
+                tryCompare(ov, "pushToTalk", true, 1000);
+                compare(fakeDictation.autoStop, false, "held: until let go");
+                shell.promptKey(false);
+                compare(fakeDictation.stops, 1, "let go: the recording ends");
+                compare(ov.pushToTalk, false);
+            });
+        }
+        // A tap: listening, and it stops by itself when the speaker does.
+        function test_promptTap() {
+            withAssistant(function (ov) {
+                shell.promptKey(true);
+                shell.promptKey(false);
+                tryCompare(ov, "listening", true, 2000);
+                compare(fakeDictation.autoStop, true);
+                wait(shell.deviceKeys.holdDelay + 100);
+                compare(ov.pushToTalk, false);
+                compare(fakeDictation.stops, 0);
+                verify(fakeDictation.listening);
+            });
+        }
+        // Not over the lock screen (as the held launcher button).
+        function test_promptLocked() {
+            withAssistant(function (ov) {
+                shell.lock();
+                shell.promptKey(true);
+                shell.promptKey(false);
+                wait(100);
+                compare(ov.open, false);
+                shell.unlock();
+            });
+        }
+        // The key from the keyboard, by its scan code (evdev KEY_ASSISTANT + 8).
+        function test_promptScanCode() {
+            withAssistant(function (ov) {
+                shell.deviceKeys.promptScanCode = 583 + 8;
+                KeyInjector.sendHardwareKey(shell, true, Qt.Key_unknown, 0, "", false, 583 + 8);
+                compare(shell.deviceKeys.promptDown, true);
+                tryCompare(ov, "listening", true, 2000);
+                KeyInjector.sendHardwareKey(shell, false, Qt.Key_unknown, 0, "", false, 583 + 8);
+                compare(shell.deviceKeys.promptDown, false);
+                // Another scan code is not it.
+                KeyInjector.sendHardwareKey(shell, true, Qt.Key_unknown, 0, "", false, 600);
+                compare(shell.deviceKeys.promptDown, false);
+                KeyInjector.sendHardwareKey(shell, false, Qt.Key_unknown, 0, "", false, 600);
+                shell.deviceKeys.promptScanCode = 0;
+            });
+        }
+        // No Prompt Key on this device: nothing.
+        function test_noPromptKey() {
+            shell.deviceKeys.hasPromptKey = false;
+            shell.promptKey(true);
+            compare(shell.deviceKeys.promptDown, false);
+            compare(overlay().open, false);
+        }
+
+        // ---- The Clicks Key ---------------------------------------------------------------
+
+        function test_clicksShortcut() {
+            var k = shell.deviceKeys;
+            k.hasClicksKey = true;
+            clicksSpy.clear();
+            try {
+                sys.deviceKeys = {};
+                shell.clicksKey();
+                compare(clicksSpy.count, 1);
+                compare(clicksSpy.signalArguments[0][0].kind, "flashlight", "the flashlight by default");
+                // An app: opened as the launcher opens it.
+                sys.deviceKeys = { clicksKey: { kind: "app", appId: "org.webosphoenix.email" } };
+                shell.clicksKey();
+                tryCompare(windows.cards, "count", 1, 2000);
+                compare(windows.cards.get(0).appId, "org.webosphoenix.email");
+                // A Just Type action: its app with its parameter.
+                sys.deviceKeys = { clicksKey: { kind: "action", appId: "org.webosphoenix.memos", params: { text: "" } } };
+                shell.clicksKey();
+                compare(clicksSpy.signalArguments[2][0].params.text, "");
+                tryCompare(windows.cards, "count", 2, 2000);
+                // Locked: the screen on, nothing opened.
+                shell.lock();
+                sys.deviceKeys = { clicksKey: { kind: "app", appId: "org.webosphoenix.calendar" } };
+                shell.clicksKey();
+                wait(50);
+                compare(windows.cards.count, 2);
+                shell.unlock();
+                // Nothing.
+                sys.deviceKeys = { clicksKey: { kind: "none" } };
+                clicksSpy.clear();
+                shell.clicksKey();
+                compare(clicksSpy.count, 0);
+                // A broken one is the flashlight.
+                sys.deviceKeys = { clicksKey: { kind: "app" } };
+                compare(k.clicksShortcut.kind, "flashlight");
+            } finally {
+                k.hasClicksKey = false;
+                sys.deviceKeys = {};
+            }
+        }
+    }
+}

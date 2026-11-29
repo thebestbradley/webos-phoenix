@@ -239,6 +239,7 @@ private:
     OrientationFilter m_orientation;
     bool m_accelOn = false;
     guint m_accelTimer = 0;
+    std::string m_killSwitch = "unknown";
     std::string m_ringer = "up", m_headsetJack = "up", m_headsetMic = "up", m_power = "up";
     bool m_headphoneIn = false, m_micIn = false;
 

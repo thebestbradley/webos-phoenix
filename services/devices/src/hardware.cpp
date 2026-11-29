@@ -103,6 +103,13 @@ DeviceConfig DeviceConfig::load(const std::string &path)
         c.ringerCode = static_cast<int>(r["code"].num());
         c.ringerSilentValue = static_cast<int>(r["silentValue"].num(1));
     }
+    // "killSwitch": {"type": "EV_SW" | "EV_KEY", "code": n, "onValue": 1}
+    const Json &k = j["killSwitch"];
+    if (k.isObject() && k["code"].isNumber()) {
+        c.killSwitchType = k["type"].str("EV_SW") == "EV_KEY" ? EV_KEY : EV_SW;
+        c.killSwitchCode = static_cast<int>(k["code"].num());
+        c.killSwitchOnValue = static_cast<int>(k["onValue"].num(1));
+    }
     return c;
 }
 
@@ -631,6 +638,8 @@ bool InputInfo::wanted(const DeviceConfig &config) const
         return true;
     if (config.ringerCode >= 0 && has(config.ringerType, config.ringerCode))
         return true;
+    if (config.killSwitchCode >= 0 && has(config.killSwitchType, config.killSwitchCode))
+        return true;
     for (int code : ReportedKeys)
         if (has(EV_KEY, code))
             return true;
@@ -677,7 +686,10 @@ std::string InputInfo::summary(const DeviceConfig &config) const
     if (config.ringerCode >= 0 && has(config.ringerType, config.ringerCode))
         addSw(std::string("ringer (") + (config.ringerType == EV_KEY ? "EV_KEY " : "EV_SW ") + std::to_string(config.ringerCode) + ")");
     // Switches it has that Phoenix does not use yet, worth knowing about.
-    if (has(EV_SW, SW_MUTE_DEVICE) && !(config.ringerType == EV_SW && config.ringerCode == SW_MUTE_DEVICE))
+    if (config.killSwitchCode >= 0 && has(config.killSwitchType, config.killSwitchCode))
+        addSw(std::string("kill switch (") + (config.killSwitchType == EV_KEY ? "EV_KEY " : "EV_SW ") + std::to_string(config.killSwitchCode) + ")");
+    if (has(EV_SW, SW_MUTE_DEVICE) && !(config.ringerType == EV_SW && config.ringerCode == SW_MUTE_DEVICE)
+        && !(config.killSwitchType == EV_SW && config.killSwitchCode == SW_MUTE_DEVICE))
         addSw("mute (SW_MUTE_DEVICE; the ringer? see device.json)");
     if (has(EV_SW, SW_DOCK))
         addSw("dock (not used)");

@@ -2210,7 +2210,7 @@ Item {
     // not the pages' to overrule.
     readonly property var _shellOwned: ["deviceLocked", "orientation", "ime", "firstUse", "launcherLayout", "gestureArea", "dockMode",
                                         "debugOverlays", "usbHost", "gamepads", "usbDrives", "simAirPods", "simTracker", "formFactor", "screen",
-                                        "marketplaceCatalog", "learnedWords", "notifications"]
+                                        "marketplaceCatalog", "learnedWords", "notifications", "keysAndSwitch"]
     property var _shellStatus: ({})
 
     function pushSystemStatus(changes) {

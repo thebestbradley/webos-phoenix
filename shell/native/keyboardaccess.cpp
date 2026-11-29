@@ -407,6 +407,16 @@ bool KeyboardAccess::translate(const QString &layout, int key, bool shift, int *
 bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
 {
     const QEvent::Type type = event->type();
+    // A key a shortcut takes (phoenix-sim's Ctrl+Alt+digit, an app's
+    // QShortcut) comes only as a ShortcutOverride, never as a press: it is
+    // still another key since a latching modifier went down, or Orange
+    // (Alt) pressed with it latched on its release as if pressed alone.
+    if (type == QEvent::ShortcutOverride && !m_sending && qobject_cast<QWindow *>(watched)) {
+        const int code = static_cast<QKeyEvent *>(event)->key();
+        if (m_modifierDown && !isModifierKey(code))
+            m_otherSinceModifier = true;
+        return false;
+    }
     if (type != QEvent::KeyPress && type != QEvent::KeyRelease)
         return false;
     // Once per key, at the window (it then goes to the focused item).

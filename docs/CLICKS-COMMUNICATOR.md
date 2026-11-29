@@ -425,6 +425,100 @@ a fake fprintd; the Halium bridge waits for a device port (GAPS K6).
 - **The switch:** do-not-disturb, airplane mode or the light, chosen in
   Settings.
 
+**Built (29 November 2026, `cloud/clicks-keys`; on #162, #159 and #158).**
+In the simulator, tested; the device side is written and waits for units
+(GAPS V11).
+
+- **The nearest original:** webOS had none of these keys; the Pre's ringer
+  switch is the closest. luna-sysmgr kept the switch's last state
+  (`InputManager::setKeyState`, `InputManager.cpp:801-806`) and answered
+  `com.palm.keys /switches/status {get}` from it (`getKeyState`,
+  `:768-777`); audiod kept the ringer silent for as long as it was down
+  (`NativeAlertManager::actOnChanged`, `NativeAlertManager.cpp:374-382`);
+  Key_Ringer went through with the screen off and over the lock screen
+  without waking it (`DisplayManager.cpp:3147-3165`, `LockWindow.cpp:1934,
+  1963`); and the system menu's Mute Sound sent the same key
+  (`SystemMenu.cpp:900-915`). The kill switch follows all of that.
+- **Prompt Key** (`DeviceKeys.qml`): down, the screen comes on and the
+  Assistant opens listening, through the same `Shell.openAssistant` the
+  quick launch's held launcher button uses (`QuickLaunch.assistantRequested`;
+  the gesture bar's own hold is the meta key, `GestureArea.metaHeld`, so it
+  is the launcher button's hold that the key shares): not over the lock
+  screen, in First Use or dock mode, nor with the Assistant turned off.
+  Held past 400 ms (the gesture bar's hold, `GestureArea.holdDelay`) it is
+  push to talk: the recording goes on until the key is let go
+  (`AssistantOverlay.pushToTalk`, `endPushToTalk`), then what was said is
+  asked. **A short press** starts exactly what the hold starts, and the
+  Assistant then stops listening by itself when the speaker does (its
+  microphone's `autoStop`). Why: a press that did nothing would make the
+  key feel broken, and one that did something else would teach two
+  gestures for one key; the press and the hold differ only in how the
+  recording ends, as Clicks describes the key ("hold to dictate"). Already
+  open, the key listens again.
+- **Clicks Key:** Settings > Screen & Lock > Keys and Switch
+  (`KeysAndSwitch.tsx`; the system preference `deviceKeys.clicksKey`): the
+  flashlight, an app, a Just Type action (a Quick Action from Just Type's
+  list: its app with its launch parameter empty, as Just Type launches it)
+  or nothing. **The default is the flashlight:** it is the one choice that
+  needs no set-up and works with the screen off and locked (torchd's
+  `toggle`, as the Flashlight app uses it), and a torch is what a phone's
+  spare key most often does. An app or an action turns the screen on and
+  opens over the unlocked device; locked, the lock screen is what shows.
+- **The kill switch:** a position, not a press. While it is on its job is
+  done; off, undone. Its job (`deviceKeys.killSwitch`): **Do Not Disturb**
+  (the default, the Pre's ringer switch: the sound muted through the same
+  `system.muted` the system menu's Mute Sound sets, which the notification
+  light's "dark with Do Not Disturb" now follows as well as the ringer
+  switch), **airplane mode** (`system.airplaneMode`, the system menu's own
+  row) or **the notification light off** (lane 2's
+  `NotificationLight.suppressed`). A new job chosen while it is on: the old
+  one undone, the new one done, at once. At boot the position is applied
+  once the preferences are in; what the switch last did is kept
+  (`killSwitchApplied`), so one turned off while the device was off undoes
+  it at boot. The effects of a job that arrives with the system service's
+  report wait until that report is applied, or they would not be saved
+  (found in the simulator: muted came back after the switch went off).
+  `shell.fingerprintLockdown()` (lane 3) is not one of the jobs: Clicks
+  lists three, and none is lockdown.
+- **The simulator:** Device > Clicks Keys: Press Prompt Key (Ctrl+F1), Hold
+  Prompt Key (Ctrl+F3, checked while held: choose again to let go), Press
+  Clicks Key (Ctrl+F9), Kill Switch On (Ctrl+F12, checked while on). The
+  switch is drawn on the device's left edge (the profile's `switch`; where
+  Clicks puts it is not known), orange with its knob down while on, and it
+  stays where it was left from one start to the next, so a start applies it
+  as a boot does. **The modifier leak lane 3 found** (Ctrl+Alt+digit
+  shortcuts left the Communicator's Orange latched): Qt sends a key a
+  shortcut takes only as a `ShortcutOverride`, never as a key press, so
+  `KeyboardAccess` saw Alt pressed and let go with nothing between, and
+  latched it. It now counts a `ShortcutOverride` as the other key
+  (`tst_keyboardaccess` test_shortcutDoesNotLatch); the new shortcuts use
+  Ctrl with function keys all the same, as Ctrl never latches.
+- **Tests:** `tst_devicekeys` (the switch's rules at start and live, the
+  light, the Prompt Key's tap, hold and scan code, the Clicks Key's
+  shortcuts), `tst_keyboardaccess`, `devices-test` (the switch on
+  `/switches`, device.json), Settings' vitest (`KeysAndSwitch.test.tsx`),
+  `systemmanager.test.ts` (getSystemStatus `keysAndSwitch`),
+  `tools/test-device-profiles.py`.
+
+**The device contract** (what the shell expects; the real codes are not
+known until units ship):
+
+| | Linux input event | How it reaches the shell | device.json |
+| --- | --- | --- | --- |
+| Prompt Key | `EV_KEY` `KEY_ASSISTANT` (583), press and release | the compositor's key event, scan code 591 (code + 8), taken whatever has the focus (`SystemKeys.scanCodes`) | `"promptKey": {"code": 583}` |
+| Clicks Key | `EV_KEY` `KEY_PROG1` (148), press | the compositor's key event, scan code 156 | `"clicksKey": {"code": 148}` |
+| Kill switch | `EV_SW` `SW_MUTE_DEVICE` (14), 1 on, 0 off; readable at any time (`EVIOCGSW`) | `phoenix-devices`: `com.palm.keys /switches` `{key: "killswitch", state: "down" \| "up"}`, and `{get: "killswitch"}` at start | `"killSwitch": {"type": "EV_SW", "code": 14, "onValue": 1}` |
+
+The port either makes the kernel send these (the keys' `linux,code` in the
+device tree, or a udev hwdb keymap for the keyboard's controller) or
+changes the numbers in device.json to what the hardware sends; nothing
+else changes. A switch that sends keys instead (`EV_KEY`, as OnePlus's
+alert slider) is `"type": "EV_KEY"` with its code and the value that means
+on. If the keys come through Android's input stack under Halium, the
+bridge passes them on as these evdev events (a `uinput` device). Left: the
+real codes, where the switch sits (for the simulator's drawing), and a run
+on the device.
+
 ## The tablet in parallel
 
 **The owner's choice (29 November 2026): the Lenovo Xiaoxin Pad Pro 12.7

@@ -445,7 +445,7 @@ Item {
     // STATUS: written against services/lock's tests; not yet run on a device.
     function pushSystemStatus(changes) {
         var report = {};
-        ["deviceLocked", "dockMode", "orientation", "ime", "formFactor"].forEach(function(k) {
+        ["deviceLocked", "dockMode", "orientation", "ime", "formFactor", "keysAndSwitch"].forEach(function(k) {
             if (changes && changes[k] !== undefined)
                 report[k] = changes[k];
         });

@@ -293,6 +293,8 @@ Item {
                 // time, before the system UI's page reports them: the boot
                 // animation (its style, its pace) starts with the first frame.
                 tweaks: root.savedTweaks()
+                killSwitch: root.savedValue("device/killSwitch") === "on" ? "on" : "off"
+                killSwitchApplied: root.savedValue("device/killSwitchApplied")
                 reduceMotion: typeof simSettings !== "undefined" && !!simSettings && simSettings.value("accessibility/reduceMotion") === "1"
             }
         }
@@ -540,6 +542,18 @@ Item {
                 ? root.simDeviceProfile.light.at * (root.height - root.keyboardHeight) / Math.max(1, root.height) : 0.2
             pixelsPerMm: root.panelPixelsPerMm > 0 ? root.panelPixelsPerMm : 10
         }
+        // The kill switch, on the edge its profile puts it (switch), for a
+        // device whose device.json has one: its position always in sight,
+        // orange while on (Device > Clicks Keys > Kill Switch On).
+        SimKillSwitch {
+            objectName: "simKillSwitch"
+            visible: DeviceConfig.hasKillSwitch
+            on: status.killSwitch === "on"
+            edge: root.simDeviceProfile && root.simDeviceProfile["switch"] ? root.simDeviceProfile["switch"].edge || "left" : "left"
+            at: root.simDeviceProfile && root.simDeviceProfile["switch"] && typeof root.simDeviceProfile["switch"].at === "number"
+                ? root.simDeviceProfile["switch"].at * (root.height - root.keyboardHeight) / Math.max(1, root.height) : 0.2
+            pixelsPerMm: root.panelPixelsPerMm > 0 ? root.panelPixelsPerMm : 10
+        }
     }
 
     // Turn the device a quarter turn (steps: 1 counter-clockwise, -1
@@ -712,6 +726,26 @@ Item {
             if (root.scene === "launchergroupopen")
                 shell.openLauncherGroup(shell.launcherLayout.pages[0][1]);
         }
+    }
+
+    // The kill switch stays where it was left, as a switch does: its
+    // position and what the shell did with it (killSwitchApplied) are kept
+    // for the next start (device/killSwitch, device/killSwitchApplied), so a
+    // start applies the position (DeviceKeys) as a boot does.
+    function setKillSwitch(on) {
+        status.killSwitch = on ? "on" : "off";
+        if (typeof simSettings !== "undefined" && simSettings)
+            simSettings.setValue("device/killSwitch", status.killSwitch);
+    }
+    Connections {
+        target: status
+        function onKillSwitchAppliedChanged() {
+            if (typeof simSettings !== "undefined" && simSettings)
+                simSettings.setValue("device/killSwitchApplied", status.killSwitchApplied);
+        }
+    }
+    function savedValue(key) {
+        return typeof simSettings !== "undefined" && simSettings ? String(simSettings.value(key) || "") : "";
     }
 
     // Settings > Advanced as last reported (system/tweaks), or {} (the defaults).
@@ -1119,6 +1153,30 @@ Item {
         { id: "ringer", menu: "device", text: qsTr("Ringer Switch Off (Silent)"), keys: ["Ctrl+Shift+R"], icon: "ringer",
           run: function () { status.ringerSwitch = status.ringerSwitch === "down" ? "up" : "down"; },
           checked: function () { return status.ringerSwitch === "down"; } },
+        // The Clicks Communicator's keys and switch (DeviceKeys.qml; docs/
+        // CLICKS-COMMUNICATOR.md 4), where the --device profile has them.
+        // Ctrl with a function key, never Alt or Shift: those are its
+        // keyboard's Orange and Shift, which latch (a shortcut's key no
+        // longer counts as alone since KeyboardAccess sees ShortcutOverride,
+        // but a function key with Ctrl stays clear of them either way).
+        { id: "promptPress", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Press Prompt Key"), keys: ["Ctrl+F1"],
+          tip: qsTr("A tap: the Assistant opens listening, and stops when you stop speaking"),
+          enabled: function () { return DeviceConfig.hasPromptKey; },
+          run: function () { shell.promptKey(true); shell.promptKey(false); } },
+        { id: "promptHold", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Hold Prompt Key"), keys: ["Ctrl+F3"],
+          tip: qsTr("Held down until chosen again: push to talk; let go, what was said is asked"),
+          enabled: function () { return DeviceConfig.hasPromptKey; },
+          run: function () { shell.promptKey(!shell.deviceKeys.promptDown); },
+          checked: function () { return shell.deviceKeys.promptDown; } },
+        { id: "clicksPress", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Press Clicks Key"), keys: ["Ctrl+F9"],
+          tip: qsTr("The shortcut chosen in Settings > Screen & Lock > Keys and Switch (the flashlight unless changed)"),
+          enabled: function () { return DeviceConfig.hasClicksKey; },
+          run: function () { shell.clicksKey(); } },
+        { id: "killSwitch", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Kill Switch On"), keys: ["Ctrl+F12"],
+          tip: qsTr("The switch's position: on does what Settings > Screen & Lock > Keys and Switch says (Do Not Disturb unless changed)"),
+          enabled: function () { return DeviceConfig.hasKillSwitch; },
+          run: function () { root.setKillSwitch(status.killSwitch !== "on"); },
+          checked: function () { return status.killSwitch === "on"; } },
         { separator: true, menu: "device" },
         { id: "rotateLeft", menu: "device", text: qsTr("Rotate Left"), keys: ["Ctrl+Left"], icon: "rotate-left",
           tip: qsTr("A quarter turn counter-clockwise"), run: function () { root.turnDevice(1); } },
@@ -2050,6 +2108,8 @@ Item {
         pushOrientation();
         // Settings offers Advanced gestures where there is a gesture area.
         windows.pushSystemStatus({ gestureArea: Theme.gestureAreaHeight > 0 });
+        // ... and Keys and Switch where the device has them (DeviceKeys).
+        windows.pushSystemStatus({ keysAndSwitch: shell.deviceKeys.capabilities });
         // The accessories (none at boot) and what the device is: Settings
         // offers tethering on phones.
         windows.pushSystemStatus({ gamepads: [], usbDrives: [] });

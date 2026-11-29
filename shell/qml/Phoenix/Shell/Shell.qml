@@ -620,6 +620,69 @@ FocusScope {
             return info && info.icon ? String(info.icon) : "";
         }
         onProgramChanged: shell._showLight()
+        // The kill switch set to the light (DeviceKeys.lightOff).
+        suppressed: deviceKeys.lightOff
+    }
+
+    // ---- The Clicks Communicator's keys and switch (docs/CLICKS-COMMUNICATOR.md, 4) ----
+    // DeviceKeys.qml: the Prompt Key (push to talk to the Assistant), the
+    // Clicks Key (the user's shortcut) and the kill switch (Do Not
+    // Disturb, airplane mode or the light), where device.json has them.
+    // promptKey(down) and clicksKey() are the keys (the simulator's
+    // Device menu presses them too).
+    readonly property alias deviceKeys: deviceKeys
+    DeviceKeys {
+        id: deviceKeys
+        objectName: "deviceKeys"
+        system: shell.system
+        hasPromptKey: DeviceConfig.hasPromptKey
+        hasClicksKey: DeviceConfig.hasClicksKey
+        hasKillSwitch: DeviceConfig.hasKillSwitch
+        promptScanCode: DeviceConfig.hasPromptKey ? DeviceConfig.promptKey.scanCode : 0
+        clicksScanCode: DeviceConfig.hasClicksKey ? DeviceConfig.clicksKey.scanCode : 0
+        onPromptPressed: shell._promptKeyDown()
+        onPromptHeld: assistantView.pushToTalk = true
+        onPromptReleased: (held) => { if (held) assistantView.endPushToTalk(); }
+        onClicksPressed: (shortcut) => shell._clicksShortcut(shortcut)
+    }
+    function promptKey(down) { deviceKeys.promptKey(down); }
+    function clicksKey() { deviceKeys.clicksKey(); }
+    // The Prompt Key down: the screen on, then the Assistant listening, as
+    // the held launcher button opens it (openAssistant: not over the lock
+    // screen, in First Use or dock mode, nor with the Assistant off), from
+    // the bottom of the screen, where the key is. Already open: listening
+    // again.
+    function _promptKeyDown() {
+        backlight.turnOn();
+        backlight.activity();
+        if (assistantView.open) {
+            if (!assistantView.listening)
+                assistantView.listen();
+            return;
+        }
+        assistantView.pushToTalk = false;
+        assistantView.origin = Qt.point(assistantView.width / 2, assistantView.height);
+        openAssistant(true);
+    }
+    // The Clicks Key's shortcut: the flashlight at once, whatever the
+    // screen (torchd's toggle, as the Flashlight app and the system menu's
+    // row use it); an app or a Just Type action with the screen on and
+    // unlocked (otherwise the screen comes on, and the lock screen is what
+    // shows), as the launcher opens an app.
+    function _clicksShortcut(s) {
+        if (s.kind === "flashlight") {
+            if (source && typeof source.lunaCall === "function")
+                source.lunaCall("luna://org.webosports.service.torch/toggle", {}, function () {});
+            return;
+        }
+        backlight.turnOn();
+        backlight.activity();
+        if (locked || firstUse)
+            return;
+        if (s.kind === "app")
+            openApp(s.appId);
+        else if (s.kind === "action")
+            launch(s.appId, s.params, appRelaunch);
     }
     function _showLight() {
         if (source && typeof source.notificationLight === "function")

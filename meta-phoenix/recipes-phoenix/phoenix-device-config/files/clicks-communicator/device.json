@@ -23,5 +23,16 @@
     "fingerprint": {
         "backend": "halium",
         "sensor": "spacebar"
+    },
+    "promptKey": {
+        "code": 583
+    },
+    "clicksKey": {
+        "code": 148
+    },
+    "killSwitch": {
+        "type": "EV_SW",
+        "code": 14,
+        "onValue": 1
     }
 }

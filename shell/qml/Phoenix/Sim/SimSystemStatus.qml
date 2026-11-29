@@ -239,6 +239,16 @@ QtObject {
     // The ringer switch: "up" sound on, "down" silent (Ctrl+Shift+R); a
     // headset: "none", "headset" or "headset-mic" (Ctrl+Shift+H).
     property string ringerSwitch: "up"
+    // The Clicks Communicator's kill switch: "on", "off" (Device > Kill
+    // Switch, Ctrl+F12; sim.qml keeps it for the next start, as a switch
+    // stays where it was left). What the shell's DeviceKeys did with it
+    // last (killSwitchApplied: "", "dnd", "airplane", "light"), and the
+    // preferences (deviceKeys; deviceKeysReady once the system UI's page
+    // has reported them).
+    property string killSwitch: "off"
+    property string killSwitchApplied: ""
+    property var deviceKeys: ({})
+    property bool deviceKeysReady: false
     property string headset: "none"
     // Fixed time for reproducible screenshots; null = live clock.
     property var fixedTime: null
@@ -451,7 +461,7 @@ QtObject {
     // (0-100), rotationLocked, muted, timeFormat, showAlertsWhenLocked,
     // screenTimeout, lockTimeout, advancedGestures, appRelaunch, keyboardShortcuts,
     // volume, streams, systemSounds, tapSounds, textAssist, keyboards,
-    // keyboard, keyboardSize, ringtone, alerttone,
+    // keyboard, keyboardSize, ringtone, alerttone, deviceKeys,
     // notificationtone, callForwarding, reduceMotion, keyboardAccess, tweaks, browser, proxy,
     // vpnProfiles, exhibitionApps, devMode, devModeUnlocked, dockModeSound, exhibition {enabled,
     // startAfter, nightMode, nightStart, nightEnd}, dockWallpaperUrl,
@@ -496,6 +506,10 @@ QtObject {
             notificationRepeat = s.notificationRepeat;
         if (s.notificationLight !== undefined && s.notificationLight !== null)
             notificationLight = s.notificationLight;
+        if (s.deviceKeys !== undefined && s.deviceKeys !== null) {
+            deviceKeys = s.deviceKeys;
+            deviceKeysReady = true;
+        }
         if (s.screenTimeout !== undefined)
             screenTimeout = s.screenTimeout;
         if (s.lockTimeout !== undefined)

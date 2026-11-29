@@ -139,8 +139,27 @@ check("clicks-communicator: the fingerprint reader in the space bar, through Hal
       fp == {"backend": "halium", "sensor": "spacebar"}, str(fp))
 check("minimal-phone-2: no fingerprint reader until it is confirmed", "fingerprint" not in mp
       and "fingerprint" in mp_profile.get("notes", ""))
+# The keys and the switch (docs/CLICKS-COMMUNICATOR.md, 4): the
+# Communicator's Prompt Key (KEY_ASSISTANT), Clicks Key (KEY_PROG1) and kill
+# switch (EV_SW SW_MUTE_DEVICE), the codes the shell expects until units
+# ship; the Minimal Phone 2 has none published.
+check("clicks-communicator: the Prompt Key sends KEY_ASSISTANT", cc.get("promptKey") == {"code": 583}, str(cc.get("promptKey")))
+check("clicks-communicator: the Clicks Key sends KEY_PROG1", cc.get("clicksKey") == {"code": 148}, str(cc.get("clicksKey")))
+check("clicks-communicator: the kill switch is EV_SW SW_MUTE_DEVICE, on at 1",
+      cc.get("killSwitch") == {"type": "EV_SW", "code": 14, "onValue": 1}, str(cc.get("killSwitch")))
+check("clicks-communicator: the simulator draws the switch on an edge",
+      cc_profile.get("switch", {}).get("edge") in ("left", "right", "top", "bottom") and 0 <= cc_profile["switch"].get("at", -1) <= 1)
+check("minimal-phone-2: no Prompt Key, Clicks Key or kill switch", not ({"promptKey", "clicksKey", "killSwitch"} & set(mp))
+      and "switch" not in mp_profile and "kill switch" in mp_profile.get("notes", ""))
 for p in profiles:
     cfg = json.load(open(os.path.join(FILES, p["config"], "device.json")))
+    for k in ("promptKey", "clicksKey"):
+        if k in cfg:
+            check(p["id"] + ": " + k + " is {code}", set(cfg[k]) <= {"code"} and isinstance(cfg[k].get("code", 0), int), str(cfg[k]))
+    if "killSwitch" in cfg:
+        kw = cfg["killSwitch"]
+        check(p["id"] + ": killSwitch's keys are known ones", set(kw) <= {"type", "code", "onValue"}, str(kw))
+        check(p["id"] + ": killSwitch.type is EV_SW or EV_KEY", kw.get("type", "EV_SW") in ("EV_SW", "EV_KEY"), str(kw))
     if "fingerprint" in cfg:
         fpk = cfg["fingerprint"]
         check(p["id"] + ": fingerprint's keys are known ones", set(fpk) <= {"backend", "sensor"}, str(fpk))

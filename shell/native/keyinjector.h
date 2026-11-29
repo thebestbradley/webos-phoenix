@@ -69,8 +69,10 @@ public:
     // of `item` as the keyboard's own keys come (a spontaneous event, so
     // KeyboardAccess and every key handler treat it as typed on the
     // keyboard; autoRepeat: one of the keyboard's own repeats). phoenix-sim's drawing of a device's keyboard types with it.
+    // nativeScanCode: the XKB keycode (evdev + 8) a device's keyboard
+    // gives it (0: none), for keys known only by it (SystemKeys.scanCodes).
     Q_INVOKABLE void sendHardwareKey(QQuickItem *item, bool press, int key, int modifiers, const QString &text,
-                                     bool autoRepeat = false);
+                                     bool autoRepeat = false, quint32 nativeScanCode = 0);
 
     Q_INVOKABLE bool sendWheel(QQuickItem *item, qreal x, qreal y, const QPoint &pixelDelta,
                                const QPoint &angleDelta, int phase, bool inverted);

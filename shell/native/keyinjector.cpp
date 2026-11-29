@@ -106,10 +106,17 @@ bool KeyInjector::sendWheel(QQuickItem *item, qreal x, qreal y, const QPoint &pi
 }
 
 void KeyInjector::sendHardwareKey(QQuickItem *item, bool press, int key, int modifiers, const QString &text,
-                                  bool autoRepeat)
+                                  bool autoRepeat, quint32 nativeScanCode)
 {
     if (!item || !item->window())
         return;
+    if (nativeScanCode) {
+        // (No synchronous form of this one: delivered at once by the flush.)
+        QWindowSystemInterface::handleExtendedKeyEvent(item->window(), press ? QEvent::KeyPress : QEvent::KeyRelease, key,
+                                                       Qt::KeyboardModifiers(modifiers), nativeScanCode, 0, 0, text, autoRepeat);
+        QWindowSystemInterface::flushWindowSystemEvents();
+        return;
+    }
     QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
         item->window(), press ? QEvent::KeyPress : QEvent::KeyRelease, key, Qt::KeyboardModifiers(modifiers), text, autoRepeat);
 }

@@ -2098,6 +2098,12 @@
         BlinkNotifications: true,
         notificationLight: { patterns: {}, appColors: {}, quietHours: { enabled: false, start: "22:00", end: "07:00" },
                              followDnd: false, chargedColor: "green" },
+        // The Clicks Communicator's keys and switch (docs/CLICKS-COMMUNICATOR.md
+        // 4; Settings > Screen & Lock > Keys and Switch; the shell's
+        // DeviceKeys.qml): the Clicks Key's shortcut ({kind: "flashlight" |
+        // "app" | "action" | "none", appId, params, title}) and the kill
+        // switch's job ("dnd", "airplane" or "light").
+        deviceKeys: { clicksKey: { kind: "flashlight" }, killSwitch: "dnd" },
         // Screen & Lock: seconds until the screen turns off (Phoenix's key
         // for the original's com.palm.display timeout), and how long it
         // stays locked before the PIN or password is asked for ("Lock
@@ -7029,6 +7035,8 @@
                     enabled: p.LEDThrobberEnabled !== false,
                     blink: p.BlinkNotifications !== false
                 }),
+                // The Clicks Communicator's keys and switch (DeviceKeys.qml).
+                deviceKeys: p.deviceKeys || {},
                 // What the volume keys adjust, as audiod's scenarios
                 // (NativeAlertManager::actOnChanged): the shell's volume
                 // indicator draws the phone, ringtone or music picture.
@@ -7806,7 +7814,7 @@
                     save(st);
                 }
             }
-            if (["rotationLock", "wallpaper", "timeFormat", "showAlertsWhenLocked", "lockScreenPreviews", "notificationRepeat", "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight", "screenTimeout", "lockTimeout", "enableALS", "sysUiEnableNextPrevGestures", "appRelaunch", "keyboardShortcuts", "systemSounds", "ringtone", "alerttone",
+            if (["rotationLock", "wallpaper", "timeFormat", "showAlertsWhenLocked", "lockScreenPreviews", "notificationRepeat", "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight", "deviceKeys", "screenTimeout", "lockTimeout", "enableALS", "sysUiEnableNextPrevGestures", "appRelaunch", "keyboardShortcuts", "systemSounds", "ringtone", "alerttone",
                  "notificationtone", "x_palm_virtualkeyboard_prefs", "x_palm_virtualkeyboard_settings", "x_palm_textinput", "accessibility", "hardwareKeyboard",
                  "dockwallpaper", "dockModeSoundPref", "exhibition", "browserContentBlocker", "browserUserAgent",
                  "networkProxy", "devModeUnlocked"].concat(TWEAK_KEYS).some(function (k) { return k in p; })) {
@@ -8119,7 +8127,7 @@
                     // Assist shows the keyboard's options by it.
                     return ok({ ime: { visible: !!store.get("imeVisible", false) }, orientation: { ui: o.ui || "up", device: o.device || "up" },
                                 gestureArea: !!store.get("gestureArea", false), learnedWords: store.get("learnedWords", []),
-                                formFactor: store.get("formFactor", "") });
+                                formFactor: store.get("formFactor", ""), keysAndSwitch: store.get("keysAndSwitch", {}) });
                 });
             },
             "/getDeviceLockMode": function (p, reply, ctx) {
@@ -8867,6 +8875,12 @@
             // the adaptive simulator's window resized.
             if (st.screen && toJson(st.screen) !== toJson(store.get("screen", null))) {
                 store.set("screen", { width: st.screen.width, height: st.screen.height });
+                changed();
+            }
+            // The Communicator's keys and switch (getSystemStatus keysAndSwitch).
+            if (st.keysAndSwitch && typeof st.keysAndSwitch === "object" && toJson(st.keysAndSwitch) !== toJson(store.get("keysAndSwitch", {}))) {
+                store.set("keysAndSwitch", { promptKey: st.keysAndSwitch.promptKey === true, clicksKey: st.keysAndSwitch.clicksKey === true,
+                                             killSwitch: st.keysAndSwitch.killSwitch === true });
                 changed();
             }
             // The device has a gesture area (getSystemStatus gestureArea).

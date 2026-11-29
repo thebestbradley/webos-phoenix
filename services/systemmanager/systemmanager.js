@@ -189,7 +189,7 @@ function passcodeError(code, mode) {
 function createSystemManager(deps) {
     var watchers = { lockMode: [], lock: [], dock: [], system: [] };
     var shell = { deviceLocked: true, dockMode: false, orientation: { ui: "up", device: "up" }, ime: { visible: false },
-                  learnedWords: [], formFactor: "" };
+                  learnedWords: [], formFactor: "", keysAndSwitch: {} };
     var startupPrefs = {};
 
     function load() {
@@ -341,7 +341,8 @@ function createSystemManager(deps) {
         getDockModeStatus: function () { return Promise.resolve(ok({ enabled: shell.dockMode })); },
         getSystemStatus: function () {
             return Promise.resolve(ok({ ime: { visible: shell.ime.visible }, orientation: { ui: shell.orientation.ui, device: shell.orientation.device },
-                                        learnedWords: shell.learnedWords.slice(), formFactor: shell.formFactor }));
+                                        learnedWords: shell.learnedWords.slice(), formFactor: shell.formFactor,
+                                        keysAndSwitch: Object.assign({}, shell.keysAndSwitch) }));
         },
         // The shell's state: {deviceLocked, dockMode, orientation: {ui,
         // device}, ime: {visible}, formFactor: "phone" | "tablet" (its
@@ -376,6 +377,16 @@ function createSystemManager(deps) {
             if ((p.formFactor === "phone" || p.formFactor === "tablet" || p.formFactor === "desktop") && p.formFactor !== shell.formFactor) {
                 shell.formFactor = p.formFactor;
                 changed.system = true;
+            }
+            // The Communicator's keys and switch, from the shell's device.json
+            // (Settings > Screen & Lock > Keys and Switch).
+            if (p.keysAndSwitch && typeof p.keysAndSwitch === "object") {
+                var dk = {};
+                ["promptKey", "clicksKey", "killSwitch"].forEach(function (k) { dk[k] = p.keysAndSwitch[k] === true; });
+                if (JSON.stringify(dk) !== JSON.stringify(shell.keysAndSwitch)) {
+                    shell.keysAndSwitch = dk;
+                    changed.system = true;
+                }
             }
             if (changed.lock) methods.getLockStatus().then(function (r) { notify("lock", r); });
             if (changed.dock) methods.getDockModeStatus().then(function (r) { notify("dock", r); });

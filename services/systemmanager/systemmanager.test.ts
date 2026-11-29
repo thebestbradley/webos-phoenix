@@ -189,7 +189,7 @@ describe("the shell's state, for the apps", () => {
         await new Promise((r) => setTimeout(r, 0));
         expect(locks).toEqual([{ returnValue: true, locked: false }]);
         expect(systems.at(-1)).toEqual({ returnValue: true, ime: { visible: true }, orientation: { ui: "left", device: "left" }, learnedWords: [],
-                                         formFactor: "" });
+                                         formFactor: "", keysAndSwitch: {} });
         expect((await w.call("getDockModeStatus")).enabled).toBe(false);
         // The same again: no news.
         await w.call("phoenix/report", { deviceLocked: false }, "com.webos.surfacemanager");
@@ -205,6 +205,11 @@ describe("the shell's state, for the apps", () => {
         await new Promise((r) => setTimeout(r, 0));
         expect(systems.length).toBe(before);
         expect((await w.call("getSystemStatus")).formFactor).toBe("tablet");
+        // The Communicator's keys and switch (Settings > Screen & Lock > Keys
+        // and Switch): booleans only.
+        await w.call("phoenix/report", { keysAndSwitch: { promptKey: true, clicksKey: true, killSwitch: true, extra: true } },
+                     "com.webos.surfacemanager");
+        expect((await w.call("getSystemStatus")).keysAndSwitch).toEqual({ promptKey: true, clicksKey: true, killSwitch: true });
     });
 });
 

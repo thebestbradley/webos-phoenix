@@ -6,7 +6,9 @@
 // (NotificationLight.tsx: LEDThrobberEnabled, BlinkNotifications and
 // Phoenix's notificationLight), Phoenix announcements, secure unlock
 // (PIN / password) and its fingerprints (Fingerprints.tsx: Phoenix's own,
-// on a device with a reader; com.webosphoenix.biometric).
+// on a device with a reader; com.webosphoenix.biometric), and the Clicks
+// Communicator's keys and switch (KeysAndSwitch.tsx, where the device has
+// them: getSystemStatus keysAndSwitch).
 // Services:
 //   com.webos.settingsservice get/setSystemSettings {category:"picture", backlight}
 //   com.webos.service.systemservice get/setPreferences
@@ -28,6 +30,7 @@ import {
 import { useBack } from "../nav";
 import { WALLPAPERS, WallpaperPicker } from "../WallpaperPicker";
 import { FingerprintsPage } from "./Fingerprints";
+import { KILL_SWITCH, KeysAndSwitchPage } from "./KeysAndSwitch";
 import { NotificationLightPage } from "./NotificationLight";
 
 const APP_DIR = "/usr/palm/applications/org.webosphoenix.settings/";
@@ -56,12 +59,16 @@ const LOCK_AFTER = [
 
 const PREF_KEYS: (keyof SystemPreferences)[] = ["screenTimeout", "lockTimeout", "rotationLock", "wallpaper", "showAlertsWhenLocked", "lockScreenPreviews",
     "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "phoenixAnnouncements",
-    "sysUiEnableNextPrevGestures"];
+    "sysUiEnableNextPrevGestures", "deviceKeys"];
 
 export function ScreenPage() {
     const prefs = useLuna<SystemPreferences>((cb, err) => system.watchPreferences(PREF_KEYS, cb, err), []).value ?? {};
     // Advanced gestures need a gesture area (the TouchPad's Screen & Lock had none).
-    const gestureArea = useLuna<SystemStatus>((cb, err) => systemStatus.watch(cb, err), []).value?.gestureArea === true;
+    const status = useLuna<SystemStatus>((cb, err) => systemStatus.watch(cb, err), []).value;
+    const gestureArea = status?.gestureArea === true;
+    // The Clicks Communicator's keys and switch, where the device has any.
+    const deviceKeys = status?.keysAndSwitch ?? {};
+    const hasKeys = !!(deviceKeys.promptKey || deviceKeys.clicksKey || deviceKeys.killSwitch);
     // picture.backlight. Not there yet, the slider still moves and sets it (27 November 2026): OSE's
     // settingsservice has no default for it, so on a device's first boot its get answers errorKey
     // ["backlight"] (PrefsDb8Get::sendResultReply), and the slider, disabled until an answer with a value,
@@ -89,6 +96,9 @@ export function ScreenPage() {
     // {page: "screen", section: "fingerprints"}: straight to Fingerprints.
     const [fingerprintsPage, setFingerprintsPage] = useState(launch.section === "fingerprints");
     useEffect(() => { setFingerprintsPage(launch.section === "fingerprints"); }, [launch]);
+    // {page: "screen", section: "keys"}: straight to Keys and Switch.
+    const [keysPage, setKeysPage] = useState(launch.section === "keys");
+    useEffect(() => { setKeysPage(launch.section === "keys"); }, [launch]);
 
     useEffect(() => {
         deviceLock.mode().then(setLockMode).catch(() => setLockMode("none"));
@@ -104,6 +114,8 @@ export function ScreenPage() {
         return <NotificationLightPage onDone={() => setLightPage(false)} />;
     if (fingerprintsPage)
         return <FingerprintsPage onDone={() => setFingerprintsPage(false)} />;
+    if (keysPage)
+        return <KeysAndSwitchPage onDone={() => setKeysPage(false)} />;
 
     if (picking) {
         return (
@@ -168,6 +180,12 @@ export function ScreenPage() {
                      subtitle={prefs.LEDThrobberEnabled === false ? "Off"
                          : (typeof prefs.BlinkNotifications === "boolean" ? prefs.BlinkNotifications : prefs.blinkNotifications) === false
                              ? "Blink notifications off" : "Blinks for what you have not seen"} />
+                {hasKeys && (
+                    <Row title="Keys and switch" chevron testId="keys-and-switch" onClick={() => setKeysPage(true)}
+                         subtitle={deviceKeys.killSwitch
+                             ? `Switch: ${(KILL_SWITCH.find((k) => k.value === prefs.deviceKeys?.killSwitch) ?? KILL_SWITCH[0]).label}`
+                             : "The Clicks Key's shortcut"} />
+                )}
                 <Row title="Announcements" subtitle="News from Phoenix"
                      testId="announcements">
                     <ToggleButton value={prefs.phoenixAnnouncements !== false} label="Phoenix announcements" testId="announcements-toggle"

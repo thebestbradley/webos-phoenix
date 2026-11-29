@@ -225,6 +225,17 @@ QtObject {
     // (its tests); not yet run on a device. M1 keeps the preferences in the
     // system service (enableALS; com.palm.display's onWhenConnected).
     property string ringerSwitch: "up"
+    // The Clicks Communicator's kill switch ("on" when phoenix-devices
+    // reports "killswitch" down, "off" up; "" until it answers, or on a
+    // device whose device.json has none). The shell's DeviceKeys applies
+    // it once the preferences are in (deviceKeysReady): deviceKeys (Settings
+    // > Screen & Lock > Keys and Switch) and killSwitchApplied (what it
+    // did last, kept across a restart).
+    property string killSwitch: ""
+    property var deviceKeys: ({})
+    property bool deviceKeysReady: false
+    property string killSwitchApplied: ""
+    onKillSwitchAppliedChanged: _savePref("killSwitchApplied", killSwitchApplied)
     property string headset: "none"
     property int lightLevel: -1
     property int lightRegion: 0
@@ -246,6 +257,8 @@ QtObject {
             // {key, state}: a switch, or a headset in or out.
             if (r.key === "ringer" && (r.state === "up" || r.state === "down"))
                 status.ringerSwitch = r.state;
+            if (r.key === "killswitch" && (r.state === "up" || r.state === "down"))
+                status.killSwitch = r.state === "down" ? "on" : "off";
             if (r.key === "headset" || r.key === "headset-mic") {
                 if (r.state === "down")
                     status.headset = r.key;
@@ -257,6 +270,7 @@ QtObject {
             call("luna://com.palm.keys", "/switches/status", JSON.stringify({ subscribe: true }));
             call("luna://com.palm.keys", "/headset/status", JSON.stringify({ subscribe: true }));
             call("luna://com.palm.keys", "/switches/status", JSON.stringify({ get: "ringer" }));
+            call("luna://com.palm.keys", "/switches/status", JSON.stringify({ get: "killswitch" }));
             call("luna://com.palm.keys", "/switches/status", JSON.stringify({ get: "headset" }));
             call("luna://com.palm.keys", "/switches/status", JSON.stringify({ get: "headset-mic" }));
             call("luna://com.palm.ambientLightSensor", "/control/status", JSON.stringify({ subscribe: true }));
@@ -552,7 +566,8 @@ QtObject {
         var prefKeys = LsmStatus.tweakKeys.concat(["rotationLock", "airplaneMode", "muteSound", "ringtone", "alerttone",
                                                    "notificationtone", "systemSounds", "x_palm_virtualkeyboard_prefs",
                                                    "timeFormat", "showAlertsWhenLocked", "show3GForEvdo",
-                                                   "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight"]);
+                                                   "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight",
+                                                   "deviceKeys", "killSwitchApplied"]);
         _call("luna://com.webos.service.systemservice/getPreferences", { keys: prefKeys }, function(r) {
             if (!r || r.returnValue === false)
                 return;
@@ -580,6 +595,14 @@ QtObject {
                 status.show3GForEvdo = r.show3GForEvdo;
             if ("LEDThrobberEnabled" in r || "BlinkNotifications" in r || "blinkNotifications" in r || "notificationLight" in r)
                 status.notificationLight = LsmStatus.notificationLight(status.notificationLight, r);
+            if (r.deviceKeys && typeof r.deviceKeys === "object")
+                status.deviceKeys = r.deviceKeys;
+            if (typeof r.killSwitchApplied === "string" && !status.deviceKeysReady)
+                status.killSwitchApplied = r.killSwitchApplied;
+            // After this reply is applied, so that what DeviceKeys then
+            // does (killSwitchApplied, muted, airplaneMode) is saved.
+            if (!status.deviceKeysReady)
+                Qt.callLater(function () { status.deviceKeysReady = true; });
         }, true);
         _brightnessSubscribe();
         // The active output's volume (LsmStatus.masterVolumeQuery: not "alsa").
