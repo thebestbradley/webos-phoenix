@@ -91,8 +91,11 @@ function locale(t) {
 // The locale's short time format as a clock: the seconds left out, the
 // hour 12 h without a leading zero ("h", as StatusBarClock::tick dropped
 // the '0' of "%I") or 24 h (the locale's own "H" or "HH", else "HH" as
-// "%H"). 12 h keeps an AM/PM marker ("AP": Qt counts "h" in 12 h only
-// beside one); clock() takes its text out again.
+// "%H"). 12 h keeps an AM/PM marker (Qt counts "h" in 12 h only beside
+// one); clock() takes its text out again. The marker is "Ap", the
+// locale's amText/pmText as they are; "AP" upper-cases them (qlocale.cpp,
+// QCalendarBackend::dateTimeToString), Spanish's "p. m." becoming "P. M.",
+// which clock(), looking for pmText, would not find.
 //
 // A format without its day-period tokens (Qt's "AP", "ap", "Ap", "aP", "A",
 // "a"), wherever they are: after the minutes ("h:mm AP", en-US), before
@@ -139,7 +142,7 @@ function clockFormat(t, twentyFourHour) {
     var twelve = /h/.test(f);
     if (twentyFourHour)
         return twelve ? f.replace(/h+/, "HH") : f;
-    return f.replace(/H+|h+/, "h") + " AP";
+    return f.replace(/H+|h+/, "h") + " Ap";
 }
 
 // The European digits for a string in another script's (Arabic-Indic,

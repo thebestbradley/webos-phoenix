@@ -88,6 +88,19 @@ Item {
                 { tag: "ko-KR 24 h (Ap h:mm)", locale: "ko-KR", h24: true, date: june6, text: "21:41" },
                 { tag: "as-IN 12 h (Ap h.mm, Bengali digits)", locale: "as-IN", h24: false, date: june6, text: "\u09EF.\u09EA\u09E7" },
                 { tag: "ja-JP 24 h", locale: "ja-JP", h24: true, date: june6, text: "21:41" },
+                // A marker Qt changes under "AP" (upper case: "P. M." for
+                // "p. m."); the clock's own marker keeps the locale's case.
+                { tag: "es-ES 12 h (p. m.)", locale: "es-ES", h24: false, date: june6, text: "9:41" },
+                { tag: "es-ES 12 h morning (a. m.)", locale: "es-ES", h24: false, date: morning, text: "9:05" },
+                { tag: "es-US 12 h (p.m.)", locale: "es-US", h24: false, date: june6, text: "9:41" },
+                { tag: "ca-ES 12 h", locale: "ca-ES", h24: false, date: june6, text: "9:41" },
+                { tag: "gl-ES 12 h", locale: "gl-ES", h24: false, date: morning, text: "9:05" },
+                { tag: "nl-NL 12 h", locale: "nl-NL", h24: false, date: june6, text: "9:41" },
+                { tag: "el-GR 12 h (μ.μ.)", locale: "el-GR", h24: false, date: june6, text: "9:41" },
+                { tag: "sv-SE 12 h (em)", locale: "sv-SE", h24: false, date: june6, text: "9:41" },
+                { tag: "pt-PT 12 h (da tarde)", locale: "pt-PT", h24: false, date: june6, text: "9:41" },
+                { tag: "en-AU 12 h (pm)", locale: "en-AU", h24: false, date: june6, text: "9:41" },
+                { tag: "en-CA 12 h (a.m.)", locale: "en-CA", h24: false, date: morning, text: "9:05" },
                 { tag: "fi-FI 24 h (a full stop)", locale: "fi-FI", h24: true, date: june6, text: "21.41" },
                 { tag: "ar-SA 12 h (Arabic digits)", locale: "ar-SA", h24: false, date: june6, text: "٩:٤١" },
             ];
@@ -235,6 +248,24 @@ Item {
             status.localeInfo = info("en-US", "zh-HK");
             compare(clock.text, "21:41");
             status.twentyFourHour = false;
+            compare(clock.text, "9:41");
+        }
+
+        // Spanish's "p. m." (Qt upper-cases it under "AP": "P. M."): not in
+        // the status bar or on the lock screen.
+        function test_spanishClock() {
+            status.localeInfo = info("es-ES");
+            var bar = findChild(shell, "statusBar");
+            compare(bar.clockText, "9:41");
+            status.fixedTime = morning;
+            compare(bar.clockText, "9:05");
+            status.fixedTime = june6;
+            shell.lock();
+            var clock = findChild(shell, "lockClock");
+            compare(clock.text, "9:41");
+            tryVerify(function() { return findChild(clock, "lockClockChar3") !== null; });
+            compare(findChild(clock, "lockClockChar4"), null);
+            status.localeInfo = info("en-US", "ca-ES");
             compare(clock.text, "9:41");
         }
 
