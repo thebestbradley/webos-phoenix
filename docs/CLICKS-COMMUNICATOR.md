@@ -1,4 +1,4 @@
-# Clicks Communicator: the first target
+# Clicks Communicator (and Minimal Phone 2): the first target
 
 The owner, 29 November 2026: the Clicks Communicator "will have an unlocked
 bootloader upon request ... this is the golden device for webOS". A
@@ -64,8 +64,20 @@ PCIe modem modules (`t7xx`). So:
    ([buntos-TB375FC](https://github.com/ducdx86/buntos-TB375FC)). Without a
    modem driver, mainline means a phone with no calls, so it waits.
 
-**One port, more devices:** the **Minimal Phone 2** (QWERTY, due December
-2026) uses the same SoC, and so does the TB375FC tablet.
+**One port, two phones (the owner, 29 November 2026):** the **Minimal Phone
+2** is a target alongside the Communicator, because it is "basically the same
+phone":
+- the same Dimensity 8300;
+- a QWERTY keyboard under a 3.92" 1080×1240 AMOLED (90 Hz);
+- 8 GB, or 12 GB in the founders' edition;
+- unlockable, per its Kickstarter FAQ;
+- due December 2026, so it may arrive before the Communicator.
+
+The Halium port, the keyboard work and the simulator profile serve both, and
+`--device minimal-phone-2` gets its own profile. Its touch surface,
+fingerprint reader and notification light are unconfirmed, so each feature
+is switched on per device in `device.json`. The Lenovo TB375FC tablet shares
+the SoC as well.
 
 | Subsystem | Verdict, 29 Nov 2026 |
 | --- | --- |

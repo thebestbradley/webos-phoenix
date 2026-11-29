@@ -312,7 +312,7 @@ Device tiers, the driver plan and the phased timeline are in
 
 - [ ] **Clicks Communicator, the first target** (the owner, 29 November 2026;
       [CLICKS-COMMUNICATOR.md](CLICKS-COMMUNICATOR.md)): Halium on its
-      Dimensity 8300. Before it ships (late January 2027), in the simulator:
+      Dimensity 8300, with the Minimal Phone 2 (the same SoC, QWERTY) alongside. Before it ships (late January 2027), in the simulator:
       its device profile and touch-sensitive keyboard, the notification light
       in colours, fingerprint, and its keys and switch.
 - [ ] A tablet in parallel: the Lenovo Xiaoxin Pad Pro 12.7 (TB375FC, the

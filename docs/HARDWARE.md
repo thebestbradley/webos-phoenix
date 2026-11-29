@@ -14,7 +14,9 @@ says so.
 **The Clicks Communicator is first** (the owner, 29 November 2026: "this is
 the golden device for webOS"): a keyboard phone with a notification light, due
 from late January 2027, on a MediaTek Dimensity 8300 through Halium. Its plan
-is [CLICKS-COMMUNICATOR.md](CLICKS-COMMUNICATOR.md). A tablet goes on in
+is [CLICKS-COMMUNICATOR.md](CLICKS-COMMUNICATOR.md). The Minimal Phone 2 (the same
+SoC, QWERTY, due December 2026) is a target with it (the owner, 29 November
+2026). A tablet goes on in
 parallel. The PineTab2 is out of production until mid-2027, so the main
 tablet is now the Lenovo Xiaoxin Pad Pro 12.7 (TB375FC; the owner, 29
 November 2026), which shares the Communicator's SoC; the PineTab2 stays an
@@ -1147,7 +1149,7 @@ a must.
 | Device | SoC, RAM | Bootloader | Status | For Phoenix |
 | --- | --- | --- | --- | --- |
 | **Zinwa Q25** (BlackBerry Classic restomod) | Helio G99, 12 GB | **Unlocked** from the factory | Shipping since late 2025 (~$400, or a ~$300 kit for your own Classic); Ubuntu Touch offered | **First keyboard target.** LuneOS already has a machine config (`q25`) |
-| **Minimal Phone 2** (QWERTY, 3.92" 1080x1240 AMOLED, 90 Hz) | Dimensity 8300, 8 GB (12 GB founders edition) | Unlockable (per the Kickstarter FAQ) | Due December 2026 | Good candidate. The first Minimal Phone (E Ink, MediaTek) has a LuneOS config (`mp01`); E Ink would need a low-refresh mode |
+| **Minimal Phone 2** (QWERTY, 3.92" 1080x1240 AMOLED, 90 Hz) | Dimensity 8300, 8 GB (12 GB founders edition) | Unlockable (per the Kickstarter FAQ) | Due December 2026 | **A first target with the Communicator** (the owner, 29 Nov 2026: the same SoC and a keyboard; [CLICKS-COMMUNICATOR.md](CLICKS-COMMUNICATOR.md)). The first Minimal Phone (E Ink, MediaTek) has a LuneOS config (`mp01`); E Ink would need a low-refresh mode |
 | **BlackBerry KEY2** | Snapdragon 660, 6 GB | *Check per unit* | Used market only | LuneOS config (`athena`) |
 | **Unihertz Titan 2 / Titan 2 Elite** | Dimensity 7300 / 7400 / 8400, 12 GB | *Not confirmed*; ask Unihertz | Titan 2 shipped October 2025; Elite June and October 2026 | Candidate once unlocking is confirmed |
 | **Clicks Communicator** | Dimensity 8300, 12 GB, Android 17 | Unlockable on request (the owner, 29 Nov 2026; Clicks' own process not published yet) | Deliveries from late January 2027 | **The first target** ([CLICKS-COMMUNICATOR.md](CLICKS-COMMUNICATOR.md)) |
