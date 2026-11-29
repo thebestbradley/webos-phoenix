@@ -397,6 +397,33 @@ describe("Phoenix's token relay", () => {
     });
 });
 
+// Codex on #122: in the simulator's default sheet the redirect is the share
+// sheet's signed-in.html, which the relay refuses (it takes only
+// http://127.0.0.1[:port]/oauth/callback). A relay sign-in must come back to
+// the loopback address wherever the environment offers one.
+describe("a relay sign-in's redirect", () => {
+    it("is the environment's relay redirect, and the environment is told it is a relay sign-in", async () => {
+        const { createOAuthService } = require("./oauthservice.js");
+        const seen: any[] = [];
+        const env: any = {
+            redirectUri: "/usr/palm/applications/org.webosphoenix.sharesheet/signed-in.html",
+            relayRedirectUri: "http://127.0.0.1/oauth/callback",
+            redirect: (requested: string, opts: any) => { seen.push({ requested, relay: opts && opts.relay }); return Promise.resolve({ redirectUri: "http://127.0.0.1:50000/oauth/callback" }); },
+            sheet: () => Promise.resolve(null),
+            relay: async () => ({ returnValue: true }),
+            keystore: { get: async () => undefined, put: async () => {}, del: async () => {} },
+            crypto: { randomBytes: (n: number) => crypto.randomBytes(n), sha256: async (b: Uint8Array) => crypto.createHash("sha256").update(b).digest() },
+            request: async () => ({ status: 500, body: "" }),
+        };
+        const m = createOAuthService(env);
+        await m.authorize(authorizeParams({ tokenEndpoint: undefined, relay: "box", redirectUri: undefined }), OWNER);
+        expect(seen[0]).toEqual({ requested: "http://127.0.0.1/oauth/callback", relay: true });
+        // Without the relay, the environment's own redirect, as before.
+        await m.authorize(authorizeParams({ redirectUri: undefined }), OWNER);
+        expect(seen[1]).toEqual({ requested: env.redirectUri, relay: false });
+    });
+});
+
 describe("Phoenix's token relay when it fails", () => {
     const SECRET = "box-secret-only-on-the-server";
     // A relay that answers as the account service does, once signed in: `next` decides each refresh.

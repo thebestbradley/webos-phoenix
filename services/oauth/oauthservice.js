@@ -245,12 +245,15 @@ function createOAuthService(env) {
                     if (!/^https?:\/\//.test(String(p[k] || "")) && k !== "clientId") throw Object.assign(new Error(k + " must be an http(s) address"), { errorCode: "BAD_PARAMS" });
                     if (!p[k]) throw Object.assign(new Error(k + " is required"), { errorCode: "BAD_PARAMS" });
                 });
-                var redirectUri = p.redirectUri || env.redirectUri;
+                // The relay takes only a loopback redirect: where the way in
+                // is otherwise another page (the simulator's sheet), a relay
+                // sign-in comes back to the environment's loopback (Codex on #122).
+                var redirectUri = p.redirectUri || (relay && env.relayRedirectUri) || env.redirectUri;
                 var verifier = b64url(env.crypto.randomBytes(32));
                 var state = b64url(env.crypto.randomBytes(16));
                 var pending = null;
                 var done = function () { if (pending && pending.close) pending.close(); };
-                return Promise.resolve(env.redirect ? env.redirect(redirectUri, { state: state }) : { redirectUri: redirectUri }).then(function (pd) {
+                return Promise.resolve(env.redirect ? env.redirect(redirectUri, { state: state, relay: !!relay }) : { redirectUri: redirectUri }).then(function (pd) {
                     pending = pd;
                     redirectUri = pd.redirectUri;
                     return env.crypto.sha256(utf8(verifier));

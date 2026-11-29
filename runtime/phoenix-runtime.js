@@ -13941,11 +13941,16 @@
                         del: function (id) { var all = store.get(KEYS, {}); delete all[id]; store.set(KEYS, all); return Promise.resolve(); },
                         wipe: function () { store.set(KEYS, {}); return Promise.resolve(); }
                     },
+                    // A relay sign-in goes the Sign In card's way (a loopback
+                    // redirect) even when the sheet is the default: the relay
+                    // takes only http://127.0.0.1[:port]/oauth/callback
+                    // (docs/SYNERGY-CONNECTORS.md; Codex on #122).
                     redirect: function (requested, opts) {
-                        return useCard() ? fakeLoopback(requested, opts) : Promise.resolve({ redirectUri: requested });
+                        return useCard() || (opts && opts.relay) ? fakeLoopback(requested, opts) : Promise.resolve({ redirectUri: requested });
                     },
                     sheet: function (url, redirectUri, pending) {
-                        return useCard() ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
+                        return useCard() || loadModule("loopback.js").isLoopback(redirectUri)
+                            ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
                     },
                     // The card's page is another page: what it asks is in the store.
                     card: {
@@ -13981,6 +13986,7 @@
                 // The addresses follow the way chosen (redirectUri {}).
                 Object.defineProperty(env, "redirectUri", { get: function () { return useCard() ? LOOPBACK : sheetRedirectUri(); } });
                 Object.defineProperty(env, "fixedRedirectUri", { get: function () { return useCard() ? FIXED_LOOPBACK : sheetRedirectUri(); } });
+                env.relayRedirectUri = LOOPBACK;
                 methods = loadModule("oauthservice.js").createOAuthService(env);
             }
             return methods;
