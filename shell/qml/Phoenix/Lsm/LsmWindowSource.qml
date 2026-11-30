@@ -461,7 +461,10 @@ Item {
     // STATUS: written against services/lock's tests; not yet run on a device.
     function pushSystemStatus(changes) {
         var report = {};
-        ["deviceLocked", "dockMode", "orientation", "ime", "formFactor", "keysAndSwitch"].forEach(function(k) {
+        // (gestureArea: Settings > Screen & Lock offers Advanced gestures by
+        // it, as the simulator's runtime answers; services/systemmanager
+        // keeps every one of these, systemstatus-parity.test.ts.)
+        ["deviceLocked", "dockMode", "orientation", "ime", "formFactor", "gestureArea", "keysAndSwitch"].forEach(function(k) {
             if (changes && changes[k] !== undefined)
                 report[k] = changes[k];
         });

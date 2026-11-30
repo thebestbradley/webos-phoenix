@@ -194,6 +194,8 @@ FocusScope {
         windows.lunaSubscribe("luna://com.webos.bootManager/getBootStatus", { subscribe: true }, root._bootStatus);
         windows.pushSystemStatus({ deviceLocked: phoenix.locked, dockMode: phoenix.dockMode,
                                    ime: { visible: phoenix.keyboardOpen }, formFactor: phoenix.tablet ? "tablet" : "phone",
+                                   // Settings offers Advanced gestures where there is a gesture area (as sim.qml).
+                                   gestureArea: Theme.gestureAreaHeight > 0,
                                    // The Communicator's keys and switch (Settings > Screen & Lock
                                    // shows Keys and Switch where the device.json has them).
                                    keysAndSwitch: phoenix.deviceKeys.capabilities });
