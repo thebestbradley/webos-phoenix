@@ -33,6 +33,13 @@ function loadPlaywright() {
 }
 
 const REPO = path.resolve(__dirname, "..");
+// The bus permissions (docs/SIM-PARITY.md): from the Marketplace's page it turns Developer Mode on, as Settings would,
+// launches the Developer Mode Enabler, as Just Type's Konami code does (the launcher's com.palm.applicationManager
+// launch), asks OSE's installer to remove an app, as the shell does when it is deleted in the launcher, and puts an
+// account in db8, as Accounts would (an account type already added): calls that are the test's,
+// not the app's, so the app gets those groups for them here. The page standing in for phoenix-sim's has them too
+// (its host.json).
+const BUS_GRANTS = {busGrants: {"org.webosphoenix.marketplace": ["phoenix.devmode.management", "phoenix.appmanager.launch", "applicationinstall.management", "database.operation"]}};
 const servers = require(path.join(REPO, "apps/marketplace/service/test/servers.cjs"));
 
 // A response read to its end: one left unread, its socket closed under it,
@@ -89,7 +96,7 @@ async function main() {
     serversJson.feeds = `http://127.0.0.1:${phoenixPort}/`;
     fs.mkdirSync(path.join(device, "etc/palm/phoenix"), { recursive: true });
     fs.writeFileSync(path.join(device, "etc/palm/phoenix/servers.json"), JSON.stringify(serversJson));
-    const rootfs = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port), "--installed-dir", installedDir,
+    const rootfs = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port), "--host-json", JSON.stringify(BUS_GRANTS), "--installed-dir", installedDir,
                                      "--extra-rootfs", device], { stdio: "ignore" });
     const appUrl = (id, params) => `${origin}/usr/palm/applications/${id}/index.html` + (params ? "?launchParams=" + encodeURIComponent(JSON.stringify(params)) : "");
     let browser;
@@ -537,7 +544,11 @@ async function main() {
         {
             const simPort = await servers.freePort();
             const sim = await browser.newContext({ viewport });
-            await sim.route("**/usr/share/phoenix/host.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify({ marketplaceCatalog: true }) }));
+            // As phoenix-sim's host.json (shell/sim/main.cpp hostInfo): the bus permissions as
+            // PHOENIX_BUS_PERMISSIONS says, and this test's grants, as serve-rootfs.py's has them.
+            const busMode = ["enforce", "log", "off"].includes(process.env.PHOENIX_BUS_PERMISSIONS) ? { busPermissions: process.env.PHOENIX_BUS_PERMISSIONS } : {};
+            const simHost = Object.assign({ marketplaceCatalog: true }, busMode, BUS_GRANTS, process.env.PHOENIX_BUS_LOG ? { busPermissionsReport: true } : {});
+            await sim.route("**/usr/share/phoenix/host.json", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify(simHost) }));
             // The device's servers.json, its feeds at that port (where the built-in
             // Phoenix catalog looks: docs/PLATFORM-CLIENT.md).
             await sim.route("**/etc/palm/phoenix/servers.json", async (r) => {
