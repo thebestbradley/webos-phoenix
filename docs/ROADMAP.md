@@ -706,6 +706,22 @@ Decided, not scheduled yet.
       and the baked-in discs come out of Phoenix's PNGs then. Until 3.0 the
       icons stay as they are. ([spec/GAPS.md](spec/GAPS.md) L10)
 
+## 4.0 (idea)
+
+Wanted, not designed or scheduled yet.
+
+- [ ] Swift as an app language (the owner, 30 November 2026). Developers
+      write Phoenix apps in Swift: the open-source Swift toolchain and
+      swift-corelibs-foundation for ARM Linux in the image, and a
+      SwiftUI-style UI layer that draws through Phoenix's own stack (QML or
+      the web runtime), with bindings to the Luna services. Apps are built
+      from source for Phoenix. This is **not** running App Store iPhone or
+      iPad apps: those need Apple's closed frameworks (UIKit, SwiftUI,
+      Metal) and FairPlay-encrypted binaries, which Phoenix can neither
+      ship nor decrypt (docs/LEGAL.md). Any borrowed UI layer must be
+      Apache-2.0 or permissive (Tokamak and SwiftCrossUI are candidates to
+      check); Darling (GPLv3) is out.
+
 ## Later product lines (ideas)
 
 From [BRANDING.md](BRANDING.md); not planned in detail yet.
