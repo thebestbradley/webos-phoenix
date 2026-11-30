@@ -63,9 +63,10 @@
 //   cancelEnroll {}                                           biometric.manage
 //   rename {id, name}, remove {id}, setUnlockEnabled {enabled} biometric.manage
 //   authenticate {reason} -> {approved}: the shell's sheet, "Use fingerprint
-//       for <app>: <reason>", with the passcode as its fallback; the app hears
-//       only yes or no. NOT_AVAILABLE only when the device has no passcode
-//       (confirmed); LOCK_STATE_UNKNOWN when its lock could not be read
+//       for <app>: <reason>" (text; past 200 characters cut to fit),
+//       with the passcode as its fallback; the app hears only yes or no.
+//       NOT_AVAILABLE only when the device has no passcode (confirmed);
+//       LOCK_STATE_UNKNOWN when its lock could not be read
 //                                                              biometric.authenticate
 //   cancelAuthenticate {}: the caller no longer wants its approval (its
 //       view went, the app locked): the sheet stops asking and the
@@ -96,6 +97,31 @@ var PROMPT_MS = 2 * 60 * 1000;
 var NAME_MAX = 32;
 var REASON_MAX = 200;
 var MAX_PROMPTS = 5;
+// An approval's reason as the sheet shows it: control characters are
+// spaces, the ends trimmed, and past REASON_MAX characters (code points) it
+// is cut to fit with an ellipsis, between graphemes where the engine can
+// tell them (Intl.Segmenter), never inside a surrogate pair. Cut, not
+// refused (Codex on #162, 4733824035): the limit is the sheet's, and a
+// refusal made an app's approval a no it could not get past, a device
+// without a passcode included. The apps' client cuts the same way from
+// the same limit (apps/shared/luna/src/biometric.ts clampReason; the
+// services' test checks they agree).
+function clampReason(text) {
+    var s = String(text).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+    var chars = s.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S]/g) || [];
+    if (chars.length <= REASON_MAX) return s;
+    var Seg = typeof Intl !== "undefined" ? Intl.Segmenter : undefined;
+    var parts = Seg ? Array.from(new Seg(undefined, { granularity: "grapheme" }).segment(s), function (g) { return g.segment; }) : chars;
+    var out = "", used = 0;
+    for (var i = 0; i < parts.length; ++i) {
+        var n = (parts[i].match(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S]/g) || []).length;
+        if (used + n > REASON_MAX - 1) break;
+        out += parts[i];
+        used += n;
+    }
+    return out.trim() + "\u2026";
+}
+
 // The latched reasons, weakest first: the strongest one is kept.
 var LATCHED = ["failures", "changed", "lockdown"];
 
@@ -530,9 +556,11 @@ function createBiometric(deps) {
         },
         // An app's approval: the shell's sheet answers it.
         authenticate: function (p, sender) {
-            var why = typeof p.reason === "string" ? p.reason.replace(/[\u0000-\u001f\u007f]/g, " ").trim() : "";
-            if (!why || why.length > REASON_MAX)
-                return Promise.resolve(fail("BAD_PARAMS", "reason: what the approval is for, up to " + REASON_MAX + " characters"));
+            // Not text, or nothing but spaces: BAD_PARAMS. Too long: cut to
+            // fit (clampReason), never refused.
+            var why = typeof p.reason === "string" ? clampReason(p.reason) : "";
+            if (!why)
+                return Promise.resolve(fail("BAD_PARAMS", "reason: what the approval is for, as text (past " + REASON_MAX + " characters it is cut)"));
             var appId = String(deps.appOf(sender) || "");
             // One per app, registered before anything waits: a cancel during
             // the set-up (status, the lock mode) queues no sheet and answers
@@ -829,7 +857,7 @@ function createPromptBroker(o) {
 
 var api = {
     SERVICE: SERVICE, METHODS: METHODS, STREAMS: STREAMS, MAX_FINGERS: MAX_FINGERS, MAX_FAILURES: MAX_FAILURES,
-    PASSCODE_INTERVAL_MS: PASSCODE_INTERVAL_MS, TOKEN_MS: TOKEN_MS,
+    PASSCODE_INTERVAL_MS: PASSCODE_INTERVAL_MS, TOKEN_MS: TOKEN_MS, REASON_MAX: REASON_MAX, clampReason: clampReason,
     createBiometric: createBiometric, createPromptBroker: createPromptBroker, fallbackReason: fallbackReason, emptyState: emptyState
 };
 if (typeof module !== "undefined" && module.exports) module.exports = api;

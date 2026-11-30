@@ -878,3 +878,68 @@ describe("phoenix/prompts cancelled or replaced", () => {
         expect(heard.length).toBe(1);
     });
 });
+
+// Codex on #162 (4733824035): a 200-character entry title made Passwords'
+// reason 222 characters, which the service refused (BAD_PARAMS), so the
+// approval was always "Not approved." with no sheet, even on a device with
+// no passcode (the check ran first). A reason past the limit is cut to it,
+// with an ellipsis, on a character's boundary; only a reason that is not
+// text, or is empty, is BAD_PARAMS. The apps' client cuts it the same way
+// (apps/shared/luna/src/biometric.ts), from the same limit.
+// A surrogate without its pair.
+const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+describe("an approval's reason past the limit", () => {
+    function core(lockMode: () => Promise<string>) {
+        const saved: Any = { v: JSON.stringify({ ...bio.emptyState(), passcodeBoot: "boot-1", lastPasscodeAt: 1 }) };
+        return bio.createBiometric({
+            state: { load: () => JSON.parse(saved.v), save: (o: Any) => { saved.v = JSON.stringify(o); } },
+            reader: backends.createNoReader(),
+            passcode: { verify: async () => true, lockMode },
+            now: () => 1_000, bootId: () => "boot-1", random: (() => { let n = 0; return () => "t" + ++n; })(),
+            isShell: (s: string) => s === "shell", isSystemManager: () => false, appOf: (s: string) => s,
+        });
+    }
+    const long = "Copy the password for " + "x".repeat(200);
+    it("is cut to the limit and asked, not refused", async () => {
+        const c = core(async () => "pin");
+        const asked = c.methods.authenticate({ reason: long }, "passwords");
+        await settle();
+        const prompt = (await c.methods["phoenix/prompts"]({}, "shell")).prompt;
+        expect(prompt).not.toBeNull();
+        expect(Array.from(prompt.reason as string).length).toBe(bio.REASON_MAX);
+        expect(prompt.reason.startsWith("Copy the password for xxx")).toBe(true);
+        expect(prompt.reason.endsWith("…")).toBe(true);
+        await c.methods["phoenix/answer"]({ token: prompt.token, approved: true }, "shell");
+        expect(await asked).toEqual({ returnValue: true, approved: true });
+    });
+    it("is not refused on a device without a passcode", async () => {
+        expect(await core(async () => "none").methods.authenticate({ reason: long }, "passwords")).toMatchObject({ errorCode: "NOT_AVAILABLE" });
+    });
+    it("is BAD_PARAMS only when it is not text, or is empty", async () => {
+        const c = core(async () => "pin");
+        for (const reason of [undefined, 42, { a: 1 }, "", "  \u0007 "])
+            expect(await c.methods.authenticate({ reason }, "passwords")).toMatchObject({ returnValue: false, errorCode: "BAD_PARAMS" });
+    });
+    it("is cut on a character's boundary, never inside a surrogate pair or an emoji", () => {
+        expect(bio.REASON_MAX).toBe(200);
+        expect(bio.clampReason("Copy")).toBe("Copy");
+        expect(bio.clampReason("x".repeat(200))).toBe("x".repeat(200));
+        const emoji = bio.clampReason("a" + "\u{1F600}".repeat(250));
+        expect(Array.from(emoji).length).toBe(200);
+        expect(emoji).toBe("a" + "\u{1F600}".repeat(198) + "…");
+        expect(lone.test(emoji)).toBe(false);
+        // A family (code points joined by ZWJ) is kept whole or left out.
+        const family = "\u{1F468}‍\u{1F469}‍\u{1F467}";
+        const cut = bio.clampReason("y".repeat(196) + family);
+        expect(cut).toBe("y".repeat(196) + "…");
+        // Control characters are spaces; the cut text is trimmed.
+        expect(bio.clampReason(" a\nb ")).toBe("a b");
+        expect(bio.clampReason("z".repeat(198) + "     tail")).toBe("z".repeat(198) + "…");
+    });
+    it("agrees with the apps' client", async () => {
+        const shared = await import("../../apps/shared/luna/src/biometric");
+        expect(shared.BIOMETRIC_REASON_MAX).toBe(bio.REASON_MAX);
+        for (const s of ["Copy", long, "a" + "\u{1F600}".repeat(250), "y".repeat(196) + "\u{1F468}‍\u{1F469}‍\u{1F467}", " a\nb "])
+            expect(shared.clampReason(s)).toBe(bio.clampReason(s));
+    });
+});

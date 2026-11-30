@@ -6,7 +6,7 @@
 // any other error or no service at all is not (Codex on #162).
 
 import { afterEach, describe, expect, it } from "vitest";
-import { approved, setBridgeFactory } from "./index";
+import { approved, BIOMETRIC_REASON_MAX, clampReason, setBridgeFactory } from "./index";
 
 function answer(reply: object | null) {
     setBridgeFactory(() => {
@@ -63,5 +63,39 @@ describe("approved()", () => {
         pending!(JSON.stringify({ returnValue: true, approved: true }));
         expect(await answerP).toBe(false);
         expect(calls.some((u) => u.endsWith("/cancelAuthenticate"))).toBe(true);
+    });
+});
+
+// Codex on #162 (4733824035): a reason past the service's limit (an entry's
+// 200-character title in Passwords) was refused with BAD_PARAMS, so the app
+// was never approved. The client cuts it to the limit, on a character's
+// boundary, with an ellipsis, as the service does (services/biometric).
+// A surrogate without its pair.
+const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+describe("an approval's reason", () => {
+    it("is sent cut to the service's limit", async () => {
+        const sent: string[] = [];
+        setBridgeFactory(() => {
+            const bridge = {
+                onservicecallback: null as ((json: string) => void) | null,
+                call(_uri: string, params: string) {
+                    sent.push(JSON.parse(params).reason);
+                    setTimeout(() => bridge.onservicecallback?.(JSON.stringify({ returnValue: true, approved: true })), 0);
+                },
+                cancel() {},
+            };
+            return bridge;
+        });
+        expect(await approved("Copy the password for " + "x".repeat(200))).toBe(true);
+        expect(BIOMETRIC_REASON_MAX).toBe(200);
+        expect(Array.from(sent[0]).length).toBe(200);
+        expect(sent[0].endsWith("\u2026")).toBe(true);
+        expect(await approved("Copy")).toBe(true);
+        expect(sent[1]).toBe("Copy");
+    });
+    it("is never cut inside a surrogate pair", () => {
+        const cut = clampReason("\u{1F511}".repeat(300));
+        expect(lone.test(cut)).toBe(false);
+        expect(cut).toBe("\u{1F511}".repeat(199) + "\u2026");
     });
 });
