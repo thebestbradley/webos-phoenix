@@ -3362,13 +3362,17 @@ Accounts' Erase Device for `erase/EraseAll`, asked twice
 
 | Level (method) | Clears | Keeps | How |
 | --- | --- | --- | --- |
-| Reset All Settings (`resetSettings`) | every preference back to its default (the system service's, `services/reset/default-preferences.json`, the simulator's own defaults), brightness, and everything the four below clear | data, media, files, apps, accounts, the passcode, the language, region and time zone, the wallpapers | live |
+| Reset All Settings (`resetSettings`) | every preference back to its default (accessibility, sounds, screen and lock, gestures, Text Assist's options, the keyboards' settings, ...), brightness, and everything the four below clear | data, media, files, apps, accounts, the passcode, Emergency Info, the language, region, units and time zone, the wallpapers | live |
 | Reset Network Settings (`resetNetworkSettings`) | Wi-Fi networks and their passwords (connman's profiles: `com.webos.service.wifi/deleteprofile`), VPN profiles (`com.webos.service.vpn/deleteProfile`), cellular settings (`com.palm.wan`: data on, data roaming off; the telephony service's roaming and network type automatic), the proxy | the rest | live |
-| Reset Keyboard Dictionary (`resetKeyboardDictionary`) | the words the keyboard learned and the words added to the dictionary (`x_palm_textinput`: `ForgetWords` now, `userWords` and `removedWords` empty) | Text Assist's shortcuts and options | live |
+| Reset Keyboard Dictionary (`resetKeyboardDictionary`) | the words the keyboard learned (`x_palm_virtualkeyboard_prefs` `ForgetWords` now, as Settings' Forget Learned Words) and the words added to the dictionary (`x_palm_textinput` `userWords` and `removedWords` empty) | Text Assist's shortcuts and options | live |
 | Reset Home Screen Layout (`resetHomeScreen`) | the launcher's pages, tabs, groups and dock, and the apps taken off it: the shell builds the layout afresh (`org.webosphoenix.shellhost/post {type: "resetLauncherLayout"}` on a device, from the reset service only; the "launcherLayout" host message `"null"` in phoenix-sim; `Shell.restoreLauncherLayout`) | the apps | live |
 | Reset Location & Privacy (`resetLocationPrivacy`) | every app's answer to the location question (`org.webosphoenix.service.location/removePermission`): each asks again | the rest | live |
 | Erase Apps & Data (`eraseUserData`) | apps, their data (db8, WebAppMgr's storage and cookies), accounts and their tokens, settings, the passcode, the language | the files on the USB drive (`/media/internal`), the system | at the next boot |
 | Erase All Content and Settings = Full Erase (`fullErase`) | all of that, and the files on the USB drive | the system | at the next boot |
+
+The preferences' defaults are one table, the simulator's runtime's (`defaultPrefs`, `runtime.defaultPreferences()`); the device's `services/reset/default-preferences.json` is generated from it (`node tools/gen-reset-defaults.cjs`). `apps/shared/luna/src/preferences-reset.test.ts` fails when the two differ, and when any app, the shell or a service writes a preference (or a settings service key) that is neither in that table nor kept on purpose (`KEPT_PREFERENCES`, `SYSTEM_SETTINGS` in `reset.js`).
+
+The Full Erase key chord (`SystemScreens._eraseDevice`) and a security policy's last wrong passcode (`services/systemmanager` `eraseDevice`; the runtime's `matchDevicePasscode`) ask `fullErase` too, as the shell and as com.palm.systemmanager, and pass its token straight back: the chord held and the policy are the confirmation, as the original's `com.palm.storage` `erase/EraseAll` and `erase/Wipe` asked nothing more (`WindowServerLuna.cpp:847-879`, `Security.cpp:420-432`). The runtime still answers `com.palm.storage`'s erase for the original apps that call it (Accounts' Erase Device).
 
 `levels {}` (or `describe`) answers each level's `{id, method, title,
 summary, clears, keeps, erases, restarts}`, and the stores' names; Settings
@@ -3435,7 +3439,7 @@ next try off for 15 s (`lockedOut`).
 
 | Method | Phoenix |
 | --- | --- |
-| `erase/EraseAll {}`, `erase/Wipe {}` | Full Erase (the Full Erase key chord; a policy's last try): as Settings' Erase All Content and Settings (`org.webosphoenix.service.reset/fullErase`, [Reset and erase](#reset-and-erase)), then an `erase` host message: phoenix-sim restarts with no data (`simProcess.eraseAndRestart`: its data and cache folders and settings file go) into First Use |
+| `erase/EraseAll {}`, `erase/Wipe {}` | Full Erase, for the original apps that ask it (Accounts' Erase Device; Phoenix's chord and policy wipe ask the reset service now): as Settings' Erase All Content and Settings (`org.webosphoenix.service.reset/fullErase`, [Reset and erase](#reset-and-erase)), then an `erase` host message: phoenix-sim restarts with no data (`simProcess.eraseAndRestart`: its data and cache folders and settings file go) into First Use |
 | `diskmode/hostIsConnected {}` | `{result: true, hostIsConnected}`: a USB cable from a computer is in (the shell says so with the `usbHost` host status; a page waits for it, 3 s at most) |
 | `diskmode/enterMSM {"user-confirmed", enterIMasq}` | an `enterMSM` host message to phoenix-sim's storaged (`SimStorage.qml`) |
 

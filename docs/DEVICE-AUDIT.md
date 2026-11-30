@@ -97,7 +97,7 @@ Files: `services/shellhost/shellhost.js`, `service.js`, `sysbus/`,
 | `webView`, `browserData` | the browser's page views; Clear Cookies/Cache | `phoenix-sim`'s page views (`simBrowser`) | none: WAM has no `<webview>` (Q38) | ⬜ | runtime `com.palm.browserServer` |
 | `popupalert` | `window.open` dashboards and popup alerts | `SimWindowSource` child windows | none: WAM makes no child windows (Q37) | ⬜ | `SimWindowSource.qml` |
 | `restartUi` | Restart the UI from the power menu | `SimWindowSource` reloads | `org.webosphoenix.system/restartUi` answers "not available" (Q39); its group `phoenix.system.restart` is oem only, held by luna-systemui (`compat/app-permissions.json`), not by the media apps | ⬜ | `services/shellhost` |
-| `erase`, `enterMSM` | the Full Erase key chord and a security policy's wipe; USB mass storage | `SimStorage.qml` | no `com.palm.storage` on OSE (storaged is LuneOS's); Settings' erases are `services/reset`'s now | ⬜ | runtime `com.palm.storage`; Q61 |
+| `erase`, `enterMSM` | the erase; USB mass storage | `SimStorage.qml` | the erase: `services/reset` (Settings, the Full Erase chord, a policy's wipe); USB mass storage: no `com.palm.storage` on OSE (storaged is LuneOS's) | ⬜ | runtime `com.palm.storage`; Q61 |
 | `inputFocus` | the keyboard follows the focused field | `Shell` keyboard | V5 (Maliit), owned by the keyboard work | 🚫 | HARDWARE.md, keyboard section |
 | `touchToShare` | Touch to Share | `SimWindowSource` | needs an NFC/BT pairing radio | 🚫 | GAPS |
 | `simulator`, `lunaReply` | the simulator's own controls and replies | `SimWindowSource` | nothing on a device | ✅ | — |
