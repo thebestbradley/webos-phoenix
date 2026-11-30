@@ -13,8 +13,13 @@
 // coordinates; items [{name, text, available?}]. A row emits
 // triggered(name) and the menu closes; a tap outside, Back or Esc
 // closes it (closeRequested).
+//
+// Its first line names the app's kind ("Android app", "Web app";
+// AppKind.js), beside a dot in the kind's tint, the tint of the icon's
+// highlight in the launcher (the owner, 30 November 2026).
 
 import QtQuick
+import "AppKind.js" as AppKind
 
 Item {
     id: menu
@@ -32,6 +37,10 @@ Item {
     property string glyph: ""
     property url iconSource: ""
     property url largeSource: ""
+    // The app's kind (AppKind.kindOf) and what the header says of it ("" for
+    // none: no header).
+    property string kind: ""
+    readonly property string kindText: AppKind.label(kind)
     // The menu's row with the keyboard's ring, -1 for none.
     property int keyIndex: -1
 
@@ -52,6 +61,7 @@ Item {
         glyph = look.glyph || "";
         iconSource = look.icon || "";
         largeSource = look.largeIcon || "";
+        kind = AppKind.kindOf(look);
         keyIndex = -1;
         open = true;
     }
@@ -187,7 +197,7 @@ Item {
         }
         // The widest row's text, with its indent on both sides.
         readonly property real rowsWidth: {
-            var w = 0;
+            var w = kindHeader.visible ? kindHeader.labelWidth + 2 * Theme.systemMenuIndent : 0;
             for (var i = 0; i < rows.count; ++i) {
                 var r = rows.itemAt(i);
                 if (r)
@@ -211,6 +221,40 @@ Item {
             x: menu._edge
             y: menu._edge + Theme.px(4)
             width: panel.width - 2 * menu._edge
+            // The app's kind: a dot in its tint and "Android app", dim and
+            // small as the system menu's state lines (systemMenuTextDim).
+            Item {
+                id: kindHeader
+                objectName: "iconMenuKind"
+                readonly property string text: kindLabel.text
+                readonly property real labelWidth: kindLabel.x - Theme.systemMenuIndent + kindLabel.implicitWidth
+                visible: menu.kindText !== ""
+                width: column.width
+                height: visible ? Theme.textBox(30, 13) : 0
+                Accessible.role: Accessible.StaticText
+                Accessible.name: kindLabel.text
+                Rectangle {
+                    objectName: "iconMenuKindDot"
+                    x: Theme.systemMenuIndent
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Theme.px(8)
+                    height: width
+                    radius: width / 2
+                    color: AppKind.tint(menu.kind, Theme.focusRing)
+                }
+                Text {
+                    id: kindLabel
+                    x: Theme.systemMenuIndent + Theme.px(14)
+                    width: parent.width - x - Theme.systemMenuIndent
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    text: menu.kindText
+                    color: Theme.systemMenuTextDim
+                    font.family: Theme.fontFamily
+                    font.weight: Theme.textWeight
+                    font.pixelSize: Theme.systemMenuStateFontSize
+                }
+            }
             Repeater {
                 id: rows
                 model: menu.items
@@ -230,7 +274,7 @@ Item {
                     width: column.width
                     height: Theme.systemMenuRowHeight
                     Image {
-                        visible: row.index > 0
+                        visible: row.index > 0 || kindHeader.visible
                         x: Theme.systemMenuDividerInset / 2
                         width: parent.width - Theme.systemMenuDividerInset
                         height: Theme.px(2)

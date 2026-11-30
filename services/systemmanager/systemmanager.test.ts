@@ -250,3 +250,34 @@ describe("the shell's start-up preferences", () => {
         expect(lsm).toContain('var startupFile = "/var/lib/phoenix/systemmanager/startup.json";');
     });
 });
+
+// A security policy's last try (Security::eraseDevice, Security.cpp:420-432,
+// which asked the storage daemon's erase/Wipe at once, no question asked):
+// Phoenix's reset service's fullErase, its token taken in the same path.
+describe("the wipe on a policy's last try", () => {
+    it("asks org.webosphoenix.service.reset/fullErase, then confirms it with the token, and never com.palm.storage", async () => {
+        const calls: { uri: string; params: Any }[] = [];
+        const call = (uri: string, params: Any) => {
+            calls.push({ uri, params });
+            return Promise.resolve(params.token
+                ? { returnValue: true, level: "fullErase", restarting: true }
+                : { returnValue: false, errorCode: 1, errorText: "Confirm", token: "t-1", expiresIn: 60000 });
+        };
+        const r = await sm.eraseDevice(call);
+        expect(r).toMatchObject({ returnValue: true, restarting: true });
+        expect(calls).toEqual([
+            { uri: "luna://org.webosphoenix.service.reset/fullErase", params: {} },
+            { uri: "luna://org.webosphoenix.service.reset/fullErase", params: { token: "t-1" } },
+        ]);
+        const src = fs.readFileSync(path.join(HERE, "service.js"), "utf8");
+        expect(src).not.toMatch(/com\.palm\.storage/);
+        expect(src).toMatch(/sm\.eraseDevice\(/);
+    });
+
+    it("says so when the reset service refuses, without a second call", async () => {
+        const calls: string[] = [];
+        const r = await sm.eraseDevice((uri: string) => { calls.push(uri); return Promise.resolve({ returnValue: false, errorCode: 3, errorText: "Not permitted" }); });
+        expect(r).toMatchObject({ returnValue: false, errorCode: 3 });
+        expect(calls.length).toBe(1);
+    });
+});

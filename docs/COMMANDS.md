@@ -981,6 +981,12 @@ The PACKAGECONFIG options meta-phoenix asks for:
 python3 tools/test-packageconfig-check.py
 ```
 
+The -mcpu webOS's clang-built recipes get:
+
+```sh
+python3 tools/test-clang-tune-check.py
+```
+
 ```sh
 python3 tools/test-sounds-pcm.py
 ```
@@ -1489,6 +1495,12 @@ The runtime in a WebAppMgr stand-in:
 NODE_PATH="$(npm root -g)" node tools/test-runtime-device.cjs
 ```
 
+Settings > Device Info > Reset: each level, the PIN, the bus refusing another app:
+
+```sh
+NODE_PATH="$(npm root -g)" node tools/test-reset.cjs
+```
+
 QR Scanner with the fake camera:
 
 ```sh
@@ -1559,6 +1571,12 @@ Terminal: the simulated shell, then /bin/sh:
 
 ```sh
 NODE_PATH="$(npm root -g)" node tools/test-terminal.cjs
+```
+
+Every character typed in phoenix-sim: the virtual keyboard into web pages, a US, German and French hardware keyboard into Just Type, Enyo 1.0, the Browser, React and the lock screen (xvfb):
+
+```sh
+NODE_PATH="$(npm root -g)" node tools/test-typing-sim.cjs
 ```
 
 Settings > Updates against the update feed (PHP):

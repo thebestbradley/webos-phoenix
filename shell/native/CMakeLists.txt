@@ -19,6 +19,7 @@ qt_add_qml_module(phoenix-native
             localmodels.h localmodels.cpp speech.h speech.cpp
             renderinfo.h renderinfo.cpp
             shelltranslator.h shelltranslator.cpp
+            appframework.h appframework.cpp
 )
 # Network: the Assistant's model downloads and llama-server's health check.
 find_package(Qt6 REQUIRED COMPONENTS Network)

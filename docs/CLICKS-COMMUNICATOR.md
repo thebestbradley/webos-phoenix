@@ -143,7 +143,8 @@ tested; the device side is written and waits for units (GAPS V11).
 - **The touch surface** (`KeySurface.qml`, one component for both kinds):
   past 3 mm (half a key's pitch) a swipe locks to an axis; up or down it
   scrolls what has the focus, with momentum after a flick (0.998 a ms,
-  UIScrollView's normal deceleration); sideways in a text field it moves the
+  UIScrollView's normal deceleration; a finger held still 40 ms before it
+  lifts makes no flick, as Android's VelocityTracker assumes then); sideways in a text field it moves the
   cursor a character every 1.6 mm (a quarter key, as GAPS V4's cursor
   control), selecting with Shift held; in card view sideways it moves
   between the cards through `TrackpadSwipe`, and up or down does nothing. A
@@ -160,12 +161,22 @@ tested; the device side is written and waits for units (GAPS V11).
   make it a pointer. The name is empty until units ship; then it is one line
   in device.json. The scroll reaches an app as a wheel event on its window
   (the simulator's web view; on a device the app's Wayland surface,
-  `LsmWindowSource.scrollTarget`, not run).
+  `LsmWindowSource.scrollTarget`, not run). On a device the shell's own
+  keyboard is not the input method (maliit-server's is), so the shell
+  learns of an app's text field from luna-surfacemanager's input method
+  (`compositor.inputMethod.methods[displayId]`: `active` while an app's
+  `wl_text_model` is, `targetSurfaceItem` its surface;
+  `waylandtextmodel.cpp:140-212`), as `LsmWindowSource.inputFocusChanged`;
+  the cursor's arrows go to that surface with their evdev keycodes, a Shift
+  pressed around them to select (`LsmWindowSource.sendInputKey`; not run).
 - **webOS's keyboard:** Orange is the keyboard's Alt and Sym its Control, as
   the Pre's (`WindowServer.cpp:619-625`, `PreKeymap.h:42`); Clicks' 123 key
   is the Orange key (`orangeKey: "alt"`), and Sym has no known key yet
   (`symKey: ""`). Shift and Orange latch for one key and lock pressed twice
-  (the Pre's, and Clicks' own guide for the 123 key); Orange types each
+  (the Pre's, and Clicks' own guide for the 123 key); Shift latches on every
+  built-in keyboard, one with no Orange key known too (the Minimal Phone
+  2's), and a latched Shift shifts every key as a held one (Shift then `.`
+  is `>`); Orange types each
   key's alternate (`hardwareKeyboard.alternates`; the simulator's legends
   are Phoenix's own, after BlackBerry's, until Clicks' are known); Sym
   alone shows the virtual keyboard's symbols, where the Pre's opened
