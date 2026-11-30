@@ -304,6 +304,48 @@ describe("org.webosphoenix.service.reset: what each level clears and keeps", () 
         expect(d.state.wan).toEqual({ disablewan: "off", roamguard: "enable" });
     });
 
+    // The owner, 30 November 2026: "Reset does not clear keyboards; the full
+    // reset option does. Like iOS."
+    it("the keyboards the user added: every reset keeps them, in their order; Reset All Settings puts their settings back; the erases clear them", async () => {
+        const added = { keyboards: [{ layout: "qwertz", language: "de" }, { layout: "qwerty", language: "en" }], installed: ["phoenix", "classic"] };
+        const mine = () => {
+            const d = device();
+            d.state.prefs.x_palm_virtualkeyboard_prefs = JSON.stringify({ ...added, TapSounds: false, AutoCorrect: false, SwipeTyping: false });
+            d.state.prefs.x_palm_virtualkeyboard_settings = JSON.stringify({ keyboardId: "classic", layout: "qwerty", language: "en", "keyboard size": -2 });
+            return d;
+        };
+        const kb = (d: ReturnType<typeof device>) => JSON.parse(d.state.prefs.x_palm_virtualkeyboard_prefs);
+        for (const method of ["resetKeyboardDictionary", "resetHomeScreen", "resetLocationPrivacy", "resetNetworkSettings"]) {
+            const d = mine();
+            await d.run(method);
+            expect(kb(d), method).toMatchObject({ ...added, TapSounds: false, AutoCorrect: false, SwipeTyping: false });
+        }
+        // Reset All Settings: the two keyboards, as ordered; clicks,
+        // auto-correction, swipe typing and the size back to their defaults.
+        let d = mine();
+        await d.run("resetSettings");
+        expect(kb(d)).toEqual({ ...added, ForgetWords: 1_000_000 });
+        expect(JSON.parse(d.state.prefs.x_palm_virtualkeyboard_settings)).toEqual({});
+        // The erases: the preferences (where the list is) go at the next boot.
+        for (const method of ["eraseUserData", "fullErase"]) {
+            const root = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "reset-kb-")), "root");
+            try {
+                const db = path.join(root, PLAIN_FILES.preferences[0]);
+                d = mine();
+                fs.mkdirSync(path.dirname(db), { recursive: true });
+                fs.writeFileSync(db, JSON.stringify(d.state.prefs));
+                await d.run(method);
+                fs.mkdirSync(path.join(root, "var/lib/phoenix/reset"), { recursive: true });
+                fs.writeFileSync(path.join(root, "var/lib/phoenix/reset/pending"), d.flags[0] + "\n");
+                expect(JSON.parse(fs.readFileSync(db, "utf8")).x_palm_virtualkeyboard_prefs).toContain("qwertz");
+                bootErase(root);
+                expect(fs.existsSync(db), method).toBe(false);
+            } finally {
+                fs.rmSync(path.dirname(root), { recursive: true, force: true });
+            }
+        }
+    });
+
     it("Reset All Settings puts back every preference but what it keeps: textSize 160, reduceMotion, one value for each other key", async () => {
         const d = device();
         const kept = new Set(reset.KEPT_PREFERENCES);

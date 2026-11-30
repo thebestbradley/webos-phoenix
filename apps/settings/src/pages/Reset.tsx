@@ -31,7 +31,7 @@ const ERASES: ResetMethod[] = ["eraseUserData", "fullErase"];
 // What the list and the sheet say beyond the service's own title and line.
 const LABELS: Partial<Record<ResetMethod, string>> = { eraseUserData: "Erase Apps & Data (keep my files)" };
 const SHEETS: Partial<Record<ResetMethod, { message: string; action: string }>> = {
-    resetSettings: { message: "Every setting goes back to its default, network settings and the keyboard dictionary included. Your data, files, apps and accounts are kept.", action: "Reset All Settings" },
+    resetSettings: { message: "Every setting goes back to its default, network settings and the keyboard dictionary included. Your data, files, apps, accounts and added keyboards are kept.", action: "Reset All Settings" },
     resetNetworkSettings: { message: "Wi-Fi networks and passwords, VPN profiles and cellular settings are forgotten. Everything else is kept.", action: "Reset Network Settings" },
     resetKeyboardDictionary: { message: "The keyboard forgets the words it learned and the words you added to the dictionary. Your text shortcuts are kept.", action: "Reset Dictionary" },
     resetHomeScreen: { message: "The launcher's pages, tabs and dock go back to how they first were. No app is removed.", action: "Reset Home Screen" },

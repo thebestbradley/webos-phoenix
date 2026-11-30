@@ -61,7 +61,7 @@ describe("Settings > Device Info > Reset", () => {
         expect(rows.map((r) => r.dataset.testid)).toEqual(["reset-resetSettings", "reset-resetNetworkSettings",
             "reset-resetKeyboardDictionary", "reset-resetHomeScreen", "reset-resetLocationPrivacy", "erase-eraseUserData", "erase-fullErase"]);
         expect(screen.getByTestId("reset-resetSettings").textContent).toContain("Reset All Settings");
-        expect(screen.getByTestId("reset-resetSettings").textContent).toContain("Your data, files, apps and accounts are kept.");
+        expect(screen.getByTestId("reset-resetSettings").textContent).toContain("Your data, files, apps, accounts and added keyboards are kept.");
         expect(screen.getByTestId("erase-eraseUserData").textContent).toContain("Erase Apps & Data (keep my files)");
         expect(screen.getByTestId("erase-eraseUserData").textContent).toContain("The files on the USB drive are kept.");
         expect(screen.getByTestId("erase-fullErase").textContent).toContain("Erase All Content and Settings");

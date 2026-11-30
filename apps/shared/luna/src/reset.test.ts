@@ -138,6 +138,51 @@ describe("the simulator's org.webosphoenix.service.reset", () => {
             .toMatchObject({ spellChecking: "autoCorrect", shortcuts: [{ shortcut: "omw", text: "on my way" }], userWords: [] });
     });
 
+    // The owner, 30 November 2026: "Reset does not clear keyboards; the full
+    // reset option does. Like iOS."
+    it("the keyboards the user added: every reset keeps them, in their order; Reset All Settings puts their settings back; the erases clear them", async () => {
+        const rt = (window as unknown as { __phoenixRuntime: Any }).__phoenixRuntime;
+        const added = { keyboards: [{ layout: "qwertz", language: "de" }, { layout: "qwerty", language: "en" }], installed: ["phoenix", "classic"] };
+        const mine = async () => {
+            localStorage.clear();
+            hostMessages.length = 0;
+            await luna(SYS + "setPreferences", {
+                x_palm_virtualkeyboard_prefs: JSON.stringify({ ...added, TapSounds: false, AutoCorrect: false, SwipeTyping: false }),
+                x_palm_virtualkeyboard_settings: JSON.stringify({ keyboardId: "classic", layout: "qwerty", language: "en", "keyboard size": -2 }),
+            });
+        };
+        const kb = async () => {
+            const p = await luna(SYS + "getPreferences", { keys: ["x_palm_virtualkeyboard_prefs", "x_palm_virtualkeyboard_settings"] });
+            return { prefs: JSON.parse(p.x_palm_virtualkeyboard_prefs ?? "{}"), settings: JSON.parse(p.x_palm_virtualkeyboard_settings ?? "{}") };
+        };
+        for (const method of ["resetKeyboardDictionary", "resetHomeScreen", "resetLocationPrivacy", "resetNetworkSettings"] as ResetMethod[]) {
+            await mine();
+            await deviceReset.run(method, await deviceReset.confirmation(method));
+            expect((await kb()).prefs, method).toMatchObject({ ...added, TapSounds: false, AutoCorrect: false, SwipeTyping: false });
+        }
+        // Reset All Settings: the two keyboards, as ordered; clicks,
+        // auto-correction, swipe typing and the size back to their defaults.
+        await mine();
+        await deviceReset.run("resetSettings", await deviceReset.confirmation("resetSettings"));
+        const after = await kb();
+        expect(after.prefs).toEqual({ ...added, ForgetWords: expect.any(Number) });
+        expect(after.settings).toEqual({});
+        // The shell hears them: the keyboards, the first in use, the size M.
+        const status = [...hostMessages].reverse().find((m) => m.type === "systemStatus")?.payload as Any;
+        expect(status).toMatchObject({ keyboards: added.keyboards, installedKeyboards: added.installed, keyboardId: "phoenix",
+                                       keyboard: added.keyboards[0], keyboardSize: 0, tapSounds: true });
+        // The erases: the list goes, the one keyboard a new device has.
+        for (const method of ["eraseUserData", "fullErase"] as ResetMethod[]) {
+            await mine();
+            await deviceReset.run(method, await deviceReset.confirmation(method));
+            const gone = await kb();
+            expect(gone.prefs.keyboards, method).toBeUndefined();
+            expect(gone.prefs.installed, method).toBeUndefined();
+        }
+        // What is kept is the device service's list (services/reset/reset.js KEPT_KEYBOARD_PREFS).
+        expect(rt.keptKeyboardPrefs).toEqual(JSON.parse(JSON.stringify((device as unknown as { KEPT_KEYBOARD_PREFS: string[] }).KEPT_KEYBOARD_PREFS)));
+    });
+
     it("Erase Apps & Data: First Use at the next start", async () => {
         await plant();
         await deviceReset.run("eraseUserData", await deviceReset.confirmation("eraseUserData"));

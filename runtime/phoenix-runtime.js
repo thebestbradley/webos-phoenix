@@ -8540,7 +8540,8 @@
         //                            and network type, the proxy
         //   resetSettings            all of those, and the preferences (but the
         //                            language, region, time zone, wallpapers,
-        //                            First Use's), brightness and volumes
+        //                            First Use's, the keyboards added),
+        //                            brightness and volumes
         //   eraseUserData            "Erase Apps & Data": the apps' data,
         //                            accounts and settings; the user's files
         //                            (the USB drive: /media/internal, its
@@ -8606,7 +8607,7 @@
             { id: "network", method: "resetNetworkSettings", title: "Reset Network Settings",
               summary: "Forgets Wi-Fi networks and passwords, VPN profiles and cellular settings.", clears: ["wifi", "vpn", "cellular"] },
             { id: "settings", method: "resetSettings", title: "Reset All Settings",
-              summary: "Puts every setting back to its default, network and keyboard included. Your data, files, apps and accounts are kept.",
+              summary: "Puts every setting back to its default, network and keyboard settings included. Your data, files, apps, accounts and added keyboards are kept.",
               clears: ALL_RESETS },
             { id: "eraseUserData", method: "eraseUserData", title: "Erase Apps & Data",
               summary: "Erases your apps, accounts, data and settings, then restarts. The files on the USB drive are kept.",
@@ -8623,6 +8624,25 @@
         // services/reset/reset.js KEPT_PREFERENCES: what iOS keeps, and data.
         var KEPT_PREFS = ["locale", "region", "timeZone", "useNetworkTimeZone", "wallpaper", "dockwallpaper",
                           "firstUse", "firstUseComplete", "emergencyInfo"];
+        // services/reset/reset.js KEPT_KEYBOARD_PREFS: the keyboards the user
+        // added, in their order (x_palm_virtualkeyboard_prefs keyboards and
+        // installed), kept by Reset All Settings as iOS keeps them; only an
+        // erase clears them (the owner, 30 November 2026: "Reset does not
+        // clear keyboards; the full reset option does. Like iOS."). The
+        // keyboards' other settings go back to their defaults.
+        var KEPT_KEYBOARD_PREFS = ["keyboards", "installed"];
+        runtime.keptKeyboardPrefs = KEPT_KEYBOARD_PREFS.slice();
+        // x_palm_virtualkeyboard_prefs' default with the user's keyboards, or
+        // null when there are none to keep (services/reset/reset.js
+        // withKeptKeyboards).
+        function keptKeyboards(saved) {
+            if (saved === undefined) return null;
+            var cur = keyboardPrefs({ x_palm_virtualkeyboard_prefs: saved }), out = keyboardPrefs(defaultPrefs), any = false;
+            KEPT_KEYBOARD_PREFS.forEach(function (k) {
+                if (Array.isArray(cur[k]) && cur[k].length) { out[k] = cur[k]; any = true; }
+            });
+            return any ? JSON.stringify(out) : null;
+        }
         var RESET_TOKEN_MS = 60000, resetTokens = {};
         // What Settings writes to other services than the preferences, put
         // back by each level through the same service, with a new device's
@@ -8703,6 +8723,12 @@
                 if (KEPT_PREFS.indexOf(k) >= 0) kept[k] = saved[k];
                 else changed[k] = k in defaultPrefs ? clone(defaultPrefs[k]) : null;
             });
+            // The keyboards the user added are kept; their settings go back.
+            var keyboards = keptKeyboards(saved.x_palm_virtualkeyboard_prefs);
+            if (keyboards) {
+                kept.x_palm_virtualkeyboard_prefs = keyboards;
+                changed.x_palm_virtualkeyboard_prefs = keyboards;
+            }
             var shortcuts = saved.x_palm_textinput && saved.x_palm_textinput.shortcuts;
             if (shortcuts) {
                 kept.x_palm_textinput = clone(defaultPrefs.x_palm_textinput);

@@ -26,7 +26,8 @@
 //                            network type), the proxy
 //   resetSettings            Reset All Settings: everything above, and every
 //                            preference and system setting back to its
-//                            default; data, media, accounts and apps kept
+//                            default; data, media, accounts, apps and the
+//                            keyboards the user added kept
 //   eraseUserData            Erase Apps & Data (webOS): apps, their data,
 //                            accounts and settings; the files on the USB
 //                            drive (/media/internal) kept
@@ -111,7 +112,7 @@ var LEVELS = [
       summary: "Forgets Wi-Fi networks and passwords, VPN profiles and cellular settings.",
       clears: ["wifi", "vpn", "cellular"] },
     { id: "settings", method: "resetSettings", title: "Reset All Settings",
-      summary: "Puts every setting back to its default, network and keyboard included. Your data, files, apps and accounts are kept.",
+      summary: "Puts every setting back to its default, network and keyboard settings included. Your data, files, apps, accounts and added keyboards are kept.",
       clears: ALL_RESETS },
     { id: "eraseUserData", method: "eraseUserData", title: "Erase Apps & Data",
       summary: "Erases your apps, accounts, data and settings, then restarts. The files on the USB drive are kept.",
@@ -138,6 +139,16 @@ var METHODS = ["levels", "describe"].concat(LEVELS.map(function (l) { return l.m
 var DEFAULT_PREFERENCES = require("./default-preferences.json");
 var KEPT_PREFERENCES = ["locale", "region", "timeZone", "useNetworkTimeZone", "wallpaper", "dockwallpaper",
                         "firstUse", "firstUseComplete", "emergencyInfo"];
+// The keyboards the user added, in their order, are kept too, as iOS's
+// Reset All Settings keeps Settings > General > Keyboard > Keyboards; only
+// an erase clears them (the owner, 30 November 2026: "Reset does not clear
+// keyboards; the full reset option does. Like iOS."). They are these keys of
+// x_palm_virtualkeyboard_prefs: the layouts and languages (keyboards,
+// VirtualKeyboardPreferences.cpp) and the whole keyboards (installed, GAPS
+// V7); its other keys (clicks, suggestions, auto-correction, ...) and
+// x_palm_virtualkeyboard_settings (the one in use, the size) go back to their
+// defaults, the first keyboard of the list then in use.
+var KEPT_KEYBOARD_PREFS = ["keyboards", "installed"];
 // The settings service's keys Phoenix writes: brightness is reset (its
 // description is Phoenix's, meta-phoenix phoenix-settingsservice-conf); the
 // language (localeInfo) and the units (Language & Region) are kept.
@@ -305,6 +316,16 @@ var LIVE_URIS = {
 };
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
+// x_palm_virtualkeyboard_prefs' default (a JSON string) with the user's
+// keyboards (KEPT_KEYBOARD_PREFS) from what it is now.
+function withKeptKeyboards(now, d) {
+    var cur = now, out;
+    if (typeof cur === "string") { try { cur = JSON.parse(cur); } catch (e) { cur = null; } }
+    try { out = JSON.parse(d); } catch (e) { out = {}; }
+    if (!cur || typeof cur !== "object" || !out || typeof out !== "object") return d;
+    KEPT_KEYBOARD_PREFS.forEach(function (k) { if (Array.isArray(cur[k]) && cur[k].length) out[k] = cur[k]; });
+    return JSON.stringify(out);
+}
 function describe(l) {
     return { id: l.id, method: l.method, title: l.title, summary: l.summary, clears: l.clears.slice(),
              keeps: l.keeps.slice(), erases: l.erases, restarts: l.restarts };
@@ -433,6 +454,8 @@ function createReset(deps) {
                 var d = clone(DEFAULT_PREFERENCES[k]);
                 // Text Assist's options go back; its shortcuts are kept.
                 if (k === "x_palm_textinput" && r[k] && Array.isArray(r[k].shortcuts)) d.shortcuts = r[k].shortcuts;
+                // The keyboards the user added are kept; their settings go back.
+                if (k === "x_palm_virtualkeyboard_prefs") d = withKeptKeyboards(r[k], d);
                 if (JSON.stringify(r[k]) !== JSON.stringify(d)) set[k] = d;
             });
             if (!Object.keys(set).length) return;
@@ -518,7 +541,8 @@ function createReset(deps) {
 module.exports = {
     SERVICE: SERVICE, GROUP: GROUP, METHODS: METHODS, LEVELS: LEVELS, STORES: STORES, TOKEN_MS: TOKEN_MS,
     SERVICE_WRITES: SERVICE_WRITES, SERVICE_RESETS: SERVICE_RESETS, LIVE_URIS: LIVE_URIS,
-    DEFAULT_PREFERENCES: DEFAULT_PREFERENCES, KEPT_PREFERENCES: KEPT_PREFERENCES, SYSTEM_SETTINGS: SYSTEM_SETTINGS,
+    DEFAULT_PREFERENCES: DEFAULT_PREFERENCES, KEPT_PREFERENCES: KEPT_PREFERENCES, KEPT_KEYBOARD_PREFS: KEPT_KEYBOARD_PREFS,
+    SYSTEM_SETTINGS: SYSTEM_SETTINGS,
     CONFIRM_REQUIRED: CONFIRM_REQUIRED, BAD_TOKEN: BAD_TOKEN, DENIED: DENIED, FAILED: FAILED,
     createReset: createReset
 };
