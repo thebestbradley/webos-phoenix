@@ -176,6 +176,10 @@ async function main() {
         // the sensor's own storage) and the fingerprint service keep.
         await plantFinger();
         check((await fingers()).length === 1, "a fingerprint enrolled");
+        // Do Not Disturb on, then the Communicator's kill switch on, holding
+        // it (the shell's keysAndSwitch.held; its prior "on").
+        await luna(page, "luna://com.webos.service.audio/master/muteVolume", { soundOutput: "alsa", mute: true });
+        await page.evaluate(() => window.__phoenixRuntime.applyHostStatus({ keysAndSwitch: { killSwitch: true, held: "dnd" } }));
         await open();
         await run("resetSettings", "1111");
         await page.waitForSelector("text=That PIN is not correct.");
@@ -192,6 +196,15 @@ async function main() {
         check(lock.lockMode === "pin", "... and the PIN kept, as iOS keeps the passcode");
         check((await fingers()).length === 1 && (await readerPrints()).length === 1,
               "... and the fingerprint kept, as iOS keeps Touch ID's");
+        // The switch holding Do Not Disturb: the reset gives the shell Do Not
+        // Disturb's default, off, as what the switch puts back when it goes
+        // off (killSwitchPrior; services/reset/reset.js the same), and Do
+        // Not Disturb stays on while the switch is on.
+        const priors = host.filter((m) => m.type === "preferences" && "killSwitchPrior" in m.payload).map((m) => m.payload.killSwitchPrior);
+        check(priors.join() === "off", "... the kill switch on: Do Not Disturb's default (off) is what it puts back (" + priors.join() + ")");
+        const vol = await luna(page, "luna://com.webos.service.audio/master/getVolume", {});
+        check(vol.volumeStatus && vol.volumeStatus.muted === true, "... and Do Not Disturb held while it is on (" + JSON.stringify(vol.volumeStatus) + ")");
+        await page.evaluate(() => window.__phoenixRuntime.applyHostStatus({ keysAndSwitch: { killSwitch: true, held: "" } }));
         await shot("4-settings-done");
 
         // An erase asks twice; Cancel at the second leaves everything.

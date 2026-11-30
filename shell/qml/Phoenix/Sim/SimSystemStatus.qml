@@ -262,6 +262,21 @@ QtObject {
     property string killSwitch: "off"
     property string killSwitchApplied: ""
     property string killSwitchPrior: ""
+    // Reset All Settings while the kill switch holds its job: the reset
+    // makes that setting's default (Do Not Disturb off, airplane mode off)
+    // the state from before the switch, so the switch off gives the
+    // reset's state (services/reset/reset.js on a device, the runtime's
+    // reset in the simulator, the same rule). Taken only while the switch
+    // holds Do Not Disturb or airplane mode (killSwitchApplied) and only
+    // "on" or "off": otherwise the record is the shell's own (DeviceKeys),
+    // and an echo of its own earlier write must not bring one back. What
+    // it holds stays held (DeviceKeys._hold); killSwitchApplied is not
+    // touched.
+    function killSwitchPriorReported(prior) {
+        if ((killSwitchApplied === "dnd" || killSwitchApplied === "airplane") && (prior === "on" || prior === "off")
+                && killSwitchPrior !== prior)
+            killSwitchPrior = prior;
+    }
     property var deviceKeys: ({})
     property bool deviceKeysReady: false
     property string headset: "none"

@@ -2082,6 +2082,10 @@ Item {
     Connections {
         target: windows
         function onPreferencesReported(p) {
+            // Reset All Settings while the kill switch is on: the runtime's
+            // reset gives the switch's prior (SimSystemStatus).
+            if (typeof p.killSwitchPrior === "string")
+                status.killSwitchPriorReported(p.killSwitchPrior);
             if (typeof simSettings === "undefined" || p.firstUseComplete === undefined)
                 return;
             simSettings.setValue("firstuse/done", p.firstUseComplete ? "1" : "");

@@ -409,6 +409,52 @@ Item {
             compare(d.status.airplaneMode, false);
             compare(d.status.muted, true);
         }
+        // Reset All Settings while the switch is on: the reset makes its
+        // own default (Do Not Disturb off, airplane mode off) the state
+        // from before the switch (killSwitchPrior; the runtime's reset and
+        // the device's reset service, services/reset/reset.js), so the
+        // switch off gives the reset's state, not the one from before the
+        // reset. While it is on, what it holds stays held.
+        function test_resetAllSettingsWhileOn() {
+            var rows = [{ job: "dnd", setting: "muted" }, { job: "airplane", setting: "airplaneMode" }];
+            for (var i = 0; i < rows.length; i++) {
+                var r = rows[i];
+                var d = device({ killSwitch: "off", muted: r.job === "dnd", airplaneMode: r.job === "airplane",
+                                 deviceKeys: { killSwitch: r.job } });
+                d.status.deviceKeysReady = true;
+                wait(0);
+                d.status.killSwitch = "on";
+                compare(d.status.killSwitchPrior, "on", r.job + ": on before the switch");
+                // The reset, as the runtime reports it (the "preferences"
+                // host message; on a device the preference itself).
+                d.status.killSwitchPriorReported("off");
+                compare(d.status[r.setting], true, r.job + ": still held while the switch is on");
+                compare(d.status.killSwitchApplied, r.job, r.job + ": its record kept");
+                compare(d.status.killSwitchPrior, "off", r.job + ": the reset's default");
+                d.status.killSwitch = "off";
+                compare(d.status[r.setting], false, r.job + ": off, the reset's state, not the one before it");
+            }
+        }
+        // Not holding anything (off, or the light): a reported prior is not
+        // taken, the shell's own record stays.
+        function test_reportedPriorOnlyWhileHeld() {
+            var d = device({ killSwitch: "off", muted: true, deviceKeys: { killSwitch: "dnd" } });
+            d.status.deviceKeysReady = true;
+            wait(0);
+            d.status.killSwitchPriorReported("on");
+            compare(d.status.killSwitchPrior, "", "off: nothing to put back");
+            d.status.deviceKeys = { killSwitch: "light" };
+            d.status.killSwitch = "on";
+            compare(d.keys.applied, "light");
+            d.status.killSwitchPriorReported("off");
+            compare(d.status.killSwitchPrior, "", "the light changes no setting");
+            d.status.deviceKeys = { killSwitch: "dnd" };
+            tryCompare(d.keys, "applied", "dnd");
+            d.status.killSwitchPriorReported("maybe");
+            compare(d.status.killSwitchPrior, "on", "only on or off");
+            d.status.killSwitch = "off";
+            compare(d.status.muted, true, "Do Not Disturb was on before the switch");
+        }
 
         // ---- The Prompt Key ---------------------------------------------------------------
 

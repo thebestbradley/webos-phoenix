@@ -512,7 +512,13 @@ In the simulator, tested; the device side is written and waits for units
   setting before it are kept (`killSwitchApplied`, `killSwitchPrior`: the
   device's system preferences, the simulator's settings), so a restart
   while it is on still puts back the state from before it, and one turned
-  off while the device was off puts it back at boot. The effects of a job that arrives with the system service's
+  off while the device was off puts it back at boot. Reset All Settings
+  while it is on makes the reset's default for the job's setting (Do Not
+  Disturb off, airplane mode off) the state from before it, so the switch
+  off then gives the reset's state; the job stays held while the switch is
+  on (the device's reset service writes `killSwitchPrior`, the runtime's
+  reset reports it; the shell takes it only while the switch holds
+  `dnd` or `airplane`: `killSwitchPriorReported`). The effects of a job that arrives with the system service's
   report wait until that report is applied, or they would not be saved
   (found in the simulator: muted came back after the switch went off).
   `shell.fingerprintLockdown()` (lane 3) is not one of the jobs: Clicks

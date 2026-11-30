@@ -455,6 +455,47 @@ describe("org.webosphoenix.service.reset: what each level clears and keeps", () 
     });
 });
 
+describe("org.webosphoenix.service.reset: the kill switch", () => {
+    // The shell's record (DeviceKeys): what the switch holds
+    // (killSwitchApplied) and the setting as it was before it
+    // (killSwitchPrior), put back when the switch goes off.
+    it("Reset All Settings while the switch holds Do Not Disturb: the reset's state comes back when it goes off", async () => {
+        const d = device();
+        // Do Not Disturb on, then the switch on: it recorded "on".
+        Object.assign(d.state.prefs, { muteSound: true, killSwitchApplied: "dnd", killSwitchPrior: "on" });
+        await d.run("resetSettings");
+        expect(d.state.prefs.killSwitchPrior).toBe("off");
+        // Its own record of what it holds is kept, as it is.
+        expect(d.state.prefs.killSwitchApplied).toBe("dnd");
+    });
+
+    it("... and airplane mode", async () => {
+        const d = device();
+        Object.assign(d.state.prefs, { airplaneMode: true, killSwitchApplied: "airplane", killSwitchPrior: "on" });
+        await d.run("resetSettings");
+        expect(d.state.prefs.killSwitchPrior).toBe("off");
+        expect(d.state.prefs.killSwitchApplied).toBe("airplane");
+    });
+
+    it("the switch off, or on the light (no setting), the record is left as it is", async () => {
+        for (const [applied, prior] of [["", "on"], ["", ""], ["light", ""]]) {
+            const d = device();
+            Object.assign(d.state.prefs, { killSwitchApplied: applied, killSwitchPrior: prior });
+            await d.run("resetSettings");
+            expect([d.state.prefs.killSwitchApplied, d.state.prefs.killSwitchPrior], applied || "off").toEqual([applied, prior]);
+        }
+    });
+
+    it("the other resets leave it", async () => {
+        for (const method of ["resetNetworkSettings", "resetKeyboardDictionary", "resetHomeScreen", "resetLocationPrivacy"]) {
+            const d = device();
+            Object.assign(d.state.prefs, { muteSound: true, killSwitchApplied: "dnd", killSwitchPrior: "on" });
+            await d.run(method);
+            expect(d.state.prefs.killSwitchPrior, method).toBe("on");
+        }
+    });
+});
+
 describe("org.webosphoenix.service.reset: confirmation and the caller", () => {
     for (const method of Object.keys(MATRIX)) {
         it(`${method} does nothing without its confirmation`, async () => {

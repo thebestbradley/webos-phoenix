@@ -9246,6 +9246,16 @@
                 changed.x_palm_textinput = kept.x_palm_textinput;
             }
             store.set("prefs", kept);
+            // The kill switch on, holding Do Not Disturb or airplane mode
+            // (keysAndSwitch.held): what it puts back when it goes off
+            // becomes the reset's default for that setting, not the state
+            // from before the reset (the shell's killSwitchPrior: sim.qml,
+            // SimSystemStatus.killSwitchPriorReported; the device's reset
+            // service writes the preference, services/reset/reset.js). Its
+            // held effect stays: the services refuse to undo it.
+            var held = killSwitchHeld();
+            if (held)
+                changed.killSwitchPrior = defaultPrefs[held === "dnd" ? "muteSound" : "airplaneMode"] ? "on" : "off";
             if (Object.keys(changed).length) {
                 applyMotion();
                 prefWatchers.forEach(function (w) { w(changed); });

@@ -253,6 +253,21 @@ QtObject {
     onKillSwitchAppliedChanged: _savePref("killSwitchApplied", killSwitchApplied)
     property string killSwitchPrior: ""
     onKillSwitchPriorChanged: _savePref("killSwitchPrior", killSwitchPrior)
+    // Reset All Settings while the kill switch holds its job: the reset
+    // makes that setting's default (Do Not Disturb off, airplane mode off)
+    // the state from before the switch, so the switch off gives the
+    // reset's state (services/reset/reset.js on a device, the runtime's
+    // reset in the simulator, the same rule). Taken only while the switch
+    // holds Do Not Disturb or airplane mode (killSwitchApplied) and only
+    // "on" or "off": otherwise the record is the shell's own (DeviceKeys),
+    // and an echo of its own earlier write must not bring one back. What
+    // it holds stays held (DeviceKeys._hold); killSwitchApplied is not
+    // touched.
+    function killSwitchPriorReported(prior) {
+        if ((killSwitchApplied === "dnd" || killSwitchApplied === "airplane") && (prior === "on" || prior === "off")
+                && killSwitchPrior !== prior)
+            killSwitchPrior = prior;
+    }
     property string headset: "none"
     property int lightLevel: -1
     property int lightRegion: 0
@@ -620,8 +635,14 @@ QtObject {
                 status.deviceKeys = r.deviceKeys;
             if (typeof r.killSwitchApplied === "string" && !status.deviceKeysReady)
                 status.killSwitchApplied = r.killSwitchApplied;
-            if (typeof r.killSwitchPrior === "string" && !status.deviceKeysReady)
-                status.killSwitchPrior = r.killSwitchPrior;
+            // At start, the shell's record; later, what Reset All Settings
+            // wrote (killSwitchPriorReported).
+            if (typeof r.killSwitchPrior === "string") {
+                if (!status.deviceKeysReady)
+                    status.killSwitchPrior = r.killSwitchPrior;
+                else
+                    status.killSwitchPriorReported(r.killSwitchPrior);
+            }
             // After this reply is applied, so that what DeviceKeys then
             // does (killSwitchApplied, killSwitchPrior, muted, airplaneMode) is saved.
             if (!status.deviceKeysReady)
