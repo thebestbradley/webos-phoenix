@@ -64,6 +64,8 @@ export interface DriveEntry {
     etag?: string;
     /** The provider's own id (Google Drive, Box, OneDrive). */
     id?: string;
+    /** A shortcut (Google Drive): the provider's id of what it points to. */
+    linkTo?: string;
 }
 
 export interface DriveQuota { used: number; total?: number }

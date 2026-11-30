@@ -200,11 +200,12 @@ function createGdrive(ctx, opts) {
         }
         return page(null);
     }
-    // Files as real() has them, a shortcut's to a file with its target's
-    // metadata (one request each). A target gone, or not the person's to
-    // see (Drive answers 404 for both): the shortcut as it is, no size.
+    // Files as real() has them, a shortcut with its target's metadata (one
+    // request each; for a folder, whether a file may be made in it: readOnly).
+    // A target gone, or not the person's to see (Drive answers 404 for
+    // both): the shortcut as it is, no size.
     function targetOf(m) {
-        if (!isShortcut(m) || m.shortcutDetails.targetMimeType === FOLDER) return Promise.resolve(real(m));
+        if (!isShortcut(m)) return Promise.resolve(m);
         return json("GET", api + "/files/" + encodeURIComponent(m.shortcutDetails.targetId) + "?fields=" + encodeURIComponent(TARGET_FIELDS))
             .then(function (t) { return real(m, t); }, function (e) { if (e.code === E.NOT_FOUND) return real(m); throw e; });
     }
@@ -244,6 +245,9 @@ function createGdrive(ctx, opts) {
         if (isGoogleKind(m.mimeType) || m.virtual || (m.capabilities && m.capabilities.canEdit === false)) e.readOnly = true;
         // Google's kinds with nothing to download: the page to open in the browser.
         if (webOnly(m) && m.webViewLink) e.webUrl = m.webViewLink;
+        // A shortcut: the id of what it points to (a folder that leads back to one being
+        // walked is known by it: drives.ts copyTree).
+        if (m.target) e.linkTo = m.target;
         meta[path] = m;
         return e;
     }
@@ -274,6 +278,19 @@ function createGdrive(ctx, opts) {
     }
     // What changes a file's place or name forgets what was listed.
     function forget() { meta = {}; listed = {}; }
+
+    // One file at two paths: by its own folder and through a folder shortcut
+    // (or a file shortcut and the file it points to).
+    function sameFile(a, b) { return a.id === b.id || contentId(a) === contentId(b); }
+    // Whether folder id is folderId or one of the folders it is in (Drive's
+    // parents: a tree, the walk ends at the top; 64 levels at most).
+    function holds(id, folderId, depth) {
+        if (folderId === id) return Promise.resolve(true);
+        if (folderId === "root" || folderId === SHARED_ID || (depth || 0) > 64) return Promise.resolve(false);
+        return json("GET", api + "/files/" + encodeURIComponent(folderId) + "?fields=" + encodeURIComponent("id,parents")).then(function (f) {
+            return f.parents && f.parents.length ? holds(id, f.parents[0], (depth || 0) + 1) : false;
+        }, function (e) { if (e.code === E.NOT_FOUND) return false; throw e; });
+    }
 
     function multipartBody(metadata, bytes, type) {
         var boundary = "phoenix" + N.randomId();
@@ -415,8 +432,13 @@ function createGdrive(ctx, opts) {
                 var m = r[0], rename = fromParent === parent;
                 if (m.virtual) throw kit.fileError(E.PERMISSION, SHARED_NAME + " cannot move");
                 var folderId = rename ? null : into(r[1], parent);
-                var clear = r[2] ? (o.overwrite ? trash(meta[to].id) : Promise.reject(kit.fileError(E.EXISTS, "Already exists: " + to))) : Promise.resolve();
-                return clear.then(function () {
+                if (r[2] && sameFile(meta[to], m)) throw kit.fileError(E.INVALID, to + " is " + from + " (through a shortcut)");
+                // A folder (not a shortcut to one) into itself or a folder in it, through a shortcut.
+                var loop = !rename && m.mimeType === FOLDER && !m.target ? holds(m.id, folderId) : Promise.resolve(false);
+                return loop.then(function (inside) {
+                    if (inside) throw kit.fileError(E.INVALID, "Cannot move a folder into itself: " + to + " is in " + from);
+                    return r[2] ? (o.overwrite ? trash(meta[to].id) : Promise.reject(kit.fileError(E.EXISTS, "Already exists: " + to))) : null;
+                }).then(function () {
                     var url = api + "/files/" + encodeURIComponent(m.id) + "?fields=" + encodeURIComponent(FIELDS);
                     if (!rename) {
                         url += "&addParents=" + encodeURIComponent(folderId);
@@ -432,6 +454,7 @@ function createGdrive(ctx, opts) {
             return Promise.all([resolve(from), resolve(parent), exists(to)]).then(function (r) {
                 if (r[0].mimeType === FOLDER) throw kit.fileError(E.UNSUPPORTED, "Google Drive copies files, not folders");
                 var folderId = into(r[1], parent);
+                if (r[2] && sameFile(meta[to], r[0])) throw kit.fileError(E.INVALID, to + " is " + from + " (through a shortcut)");
                 var clear = r[2] ? (o.overwrite ? trash(meta[to].id) : Promise.reject(kit.fileError(E.EXISTS, "Already exists: " + to))) : Promise.resolve();
                 return clear.then(function () {
                     return json("POST", api + "/files/" + encodeURIComponent(contentId(r[0])) + "/copy?fields=" + encodeURIComponent(FIELDS), { name: name, parents: [folderId] });
@@ -489,6 +512,43 @@ function createGdrive(ctx, opts) {
                         return at.path + "/" + (x ? x.name : shownName(m));
                     });
                 }
+                // Search in a folder (so.path; through folder shortcuts too): each
+                // result's place in that folder, its parents walked up to it (Drive's
+                // parents are a tree: the walk ends), then under so.path as listed.
+                if (so.path !== "/") {
+                    var parentsOf = {};
+                    var under = function (m, scope, depth) {
+                        var parent = m.parents && m.parents[0];
+                        var here = function (id) {
+                            return namesIn(id).then(function (list) {
+                                var x = list.filter(function (y) { return y.m.id === m.id; })[0];
+                                return "/" + (x ? x.name : shownName(m));
+                            });
+                        };
+                        if (!parent) return scope === SHARED_ID && !perFile && m.sharedWithMeTime ? here(SHARED_ID) : Promise.resolve(null);
+                        if (parent === scope) return here(parent);
+                        if (depth > 64) return Promise.resolve(null);
+                        if (!parentsOf[parent]) {
+                            parentsOf[parent] = json("GET", api + "/files/" + encodeURIComponent(parent) + "?fields=" + encodeURIComponent(FIELDS))
+                                .catch(function (e) { if (e.code === E.NOT_FOUND) return null; throw e; });
+                        }
+                        return parentsOf[parent].then(function (pm) {
+                            if (!pm) return null;
+                            return under(pm, scope, depth + 1).then(function (rel) {
+                                return rel === null ? null : here(parent).then(function (n) { return rel + n; });
+                            });
+                        });
+                    };
+                    return resolve(so.path).then(function (sm) {
+                        if (sm.mimeType !== FOLDER) return [];
+                        var scope = contentId(sm);
+                        return reals(r.files || []).then(function (files) {
+                            return Promise.all(files.map(function (m) {
+                                return under(m, scope, 0).then(function (rel) { return rel === null ? null : entryOf(m, so.path + rel); });
+                            }));
+                        }).then(function (list) { return list.filter(Boolean); });
+                    }, function (e) { if (e.code === E.NOT_FOUND) return []; throw e; });
+                }
                 var rootId = "root";
                 var top = perFile ? Promise.resolve({ id: "root" }) : json("GET", api + "/files/root?fields=id");
                 return top.then(function (root) {
@@ -499,10 +559,7 @@ function createGdrive(ctx, opts) {
                     return Promise.all(files.map(function (m) {
                         return placeOf(m).then(function (at) {
                             if (at === null) return null;
-                            return nameIn(at, m).then(function (path) {
-                                if (so.path !== "/" && path.indexOf(so.path + "/") !== 0) return null;
-                                return entryOf(m, path);
-                            });
+                            return nameIn(at, m).then(function (path) { return entryOf(m, path); });
                         });
                     }));
                 }).then(function (list) { return list.filter(Boolean); });

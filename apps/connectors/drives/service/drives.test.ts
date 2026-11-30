@@ -858,7 +858,7 @@ describe("OAuth drives", () => {
         // (the stand-in has them): canEdit false refuses a change to the file or a file
         // made in the folder; only the owner puts a file in the trash (canTrash); a file
         // shared from another's folder has one parent, the owner's (single-parent model).
-        it("all your Drive: each change to each kind of item under Shared with me, and one's own, as the listing's readOnly says", async () => {
+        it("all your Drive: each change to each kind of item under Shared with me, one's own, and folder shortcuts, as the listing's readOnly says", async () => {
             const t = gt();
             const mineDir = t.mkdirp("/Matrix");
             t.mkdirp("/Matrix/dest"); t.mkdirp("/Matrix/copies");
@@ -872,10 +872,17 @@ describe("OAuth drives", () => {
             Object.assign(t.add(team.id, "team-notes.txt", "file", Buffer.from("notes\n")), { owner: "eve" });
             const look = shared("M Look", "folder", { viewOnly: true });
             Object.assign(t.add(look.id, "look.txt", "file", Buffer.from("look\n")), { owner: "eve", viewOnly: true });
+            // Folder shortcuts of the person's: to a folder of theirs, and to the view-only shared one.
+            const target = t.mkdirp("/Matrix/target");
+            t.add(target.id, "in-link.txt", "file", Buffer.from("in link\n"));
+            const shortcut = (name: string, to: any) => Object.assign(t.add(mineDir.id, name, "file", Buffer.alloc(0)), { mime: "application/vnd.google-apps.shortcut", shortcutTo: to.id });
+            shortcut("link", target);
+            shortcut("look link", look);
             const S = "/Shared with me";
             const items: Record<string, string> = {
                 own: "/Matrix/own.txt", edit: S + "/m-edit.txt", view: S + "/m-view.txt", virtual: S,
-                teamDir: S + "/M Team", lookDir: S + "/M Look", teamFile: S + "/M Team/team-notes.txt", lookFile: S + "/M Look/look.txt"
+                teamDir: S + "/M Team", lookDir: S + "/M Look", teamFile: S + "/M Team/team-notes.txt", lookFile: S + "/M Look/look.txt",
+                scFile: "/Matrix/link/in-link.txt", scDir: "/Matrix/link", scLookDir: "/Matrix/look link"
             };
             try {
                 const w = await world({ clients: allClients() });
@@ -892,7 +899,7 @@ describe("OAuth drives", () => {
                     },
                     list: async (p) => {
                         const r = await w.methods.listFiles({ accountId: id, path: p });
-                        return r.returnValue ? "ok " + r.entries.map((e: any) => e.name).filter((n: string) => /^(m-|M |team-|look)/.test(n)).sort().join(",") : codeName(r.errorCode);
+                        return r.returnValue ? "ok " + r.entries.map((e: any) => e.name).filter((n: string) => /^(m-|M |team-|look|in-link)/.test(n)).sort().join(",") : codeName(r.errorCode);
                     },
                     overwrite: (p) => res(w.methods.uploadFile({ accountId: id, from: "/media/internal/m.txt", to: p, overwrite: true })),
                     createIn: (p) => res(w.methods.uploadFile({ accountId: id, from: "/media/internal/m.txt", to: p + "/made-here.txt" })),
@@ -924,22 +931,101 @@ describe("OAuth drives", () => {
                         got[op][k] = await ops[op](items[k]);
                     }
                 }
+                // The shortcuts' cells: what is in one is its target's (readOnly, a file made in it);
+                // renaming, moving or removing one is the shortcut's own (its target stays).
+                const sc = (f: string, d: string, l: string) => ({ scFile: f, scDir: d, scLookDir: l });
                 expect(got).toEqual({
-                    stat:      { own: "ok rw", edit: "ok rw", view: "ok ro", virtual: "ok ro", teamDir: "ok rw", lookDir: "ok ro", teamFile: "ok rw", lookFile: "ok ro" },
-                    list:      { virtual: "ok M Look,M Team,m-edit.txt,m-view.txt", teamDir: "ok team-notes.txt", lookDir: "ok look.txt" },
-                    overwrite: { own: "ok", edit: "ok", view: "PERMISSION", virtual: "IS_DIR", teamDir: "IS_DIR", lookDir: "IS_DIR", teamFile: "ok", lookFile: "PERMISSION" },
-                    createIn:  { own: "NOT_DIR", edit: "NOT_DIR", view: "NOT_DIR", virtual: "PERMISSION", teamDir: "ok", lookDir: "PERMISSION", teamFile: "NOT_DIR", lookFile: "NOT_DIR" },
-                    mkdirIn:   { own: "NOT_DIR", edit: "NOT_DIR", view: "NOT_DIR", virtual: "PERMISSION", teamDir: "ok", lookDir: "PERMISSION", teamFile: "NOT_DIR", lookFile: "NOT_DIR" },
-                    rename:    { own: "ok", edit: "ok", view: "PERMISSION", virtual: "PERMISSION", teamDir: "ok", lookDir: "PERMISSION" },
-                    move:      { own: "ok", edit: "PERMISSION", view: "PERMISSION", virtual: "PERMISSION", teamDir: "PERMISSION", lookDir: "PERMISSION" },
-                    copy:      { own: "ok", edit: "ok", view: "ok", virtual: "UNSUPPORTED", teamDir: "UNSUPPORTED", lookDir: "UNSUPPORTED" },
-                    remove:    { own: "ok", edit: "PERMISSION", view: "PERMISSION", virtual: "PERMISSION", teamDir: "PERMISSION", lookDir: "PERMISSION", teamFile: "PERMISSION", lookFile: "PERMISSION" }
+                    stat:      { own: "ok rw", edit: "ok rw", view: "ok ro", virtual: "ok ro", teamDir: "ok rw", lookDir: "ok ro", teamFile: "ok rw", lookFile: "ok ro", ...sc("ok rw", "ok rw", "ok ro") },
+                    list:      { virtual: "ok M Look,M Team,m-edit.txt,m-view.txt", teamDir: "ok team-notes.txt", lookDir: "ok look.txt", scDir: "ok in-link.txt", scLookDir: "ok look.txt" },
+                    overwrite: { own: "ok", edit: "ok", view: "PERMISSION", virtual: "IS_DIR", teamDir: "IS_DIR", lookDir: "IS_DIR", teamFile: "ok", lookFile: "PERMISSION", ...sc("ok", "IS_DIR", "IS_DIR") },
+                    createIn:  { own: "NOT_DIR", edit: "NOT_DIR", view: "NOT_DIR", virtual: "PERMISSION", teamDir: "ok", lookDir: "PERMISSION", teamFile: "NOT_DIR", lookFile: "NOT_DIR", ...sc("NOT_DIR", "ok", "PERMISSION") },
+                    mkdirIn:   { own: "NOT_DIR", edit: "NOT_DIR", view: "NOT_DIR", virtual: "PERMISSION", teamDir: "ok", lookDir: "PERMISSION", teamFile: "NOT_DIR", lookFile: "NOT_DIR", ...sc("NOT_DIR", "ok", "PERMISSION") },
+                    rename:    { own: "ok", edit: "ok", view: "PERMISSION", virtual: "PERMISSION", teamDir: "ok", lookDir: "PERMISSION", ...sc("ok", "ok", "ok") },
+                    move:      { own: "ok", edit: "PERMISSION", view: "PERMISSION", virtual: "PERMISSION", teamDir: "PERMISSION", lookDir: "PERMISSION", ...sc("ok", "ok", "ok") },
+                    copy:      { own: "ok", edit: "ok", view: "ok", virtual: "UNSUPPORTED", teamDir: "UNSUPPORTED", lookDir: "UNSUPPORTED", ...sc("ok", "UNSUPPORTED", "UNSUPPORTED") },
+                    remove:    { own: "ok", edit: "PERMISSION", view: "PERMISSION", virtual: "PERMISSION", teamDir: "PERMISSION", lookDir: "PERMISSION", teamFile: "PERMISSION", lookFile: "PERMISSION", ...sc("ok", "ok", "ok") }
                 });
+                // The shortcuts went; what they pointed to stays, with what was made in it.
+                expect(target.trashed).toBeFalsy();
+                expect(look.trashed).toBeFalsy();
+                expect(t.children(target.id).map((n: any) => n.name).sort()).toEqual(["Made here", "made-here.txt"]);
                 // What was made in the team's folder is the person's: it goes to the trash.
                 expect(await res(w.methods.removeFile({ accountId: id, path: S + "/M Team/made-here.txt" }))).toBe("ok");
             } finally {
                 t.remove(t.byPath("/Matrix"));
                 t.remove(eves);
+            }
+        });
+
+        // A folder shortcut and what is in it, and one back: /SC/Target link -> /SC target,
+        // whose sub folder has Back link -> /SC (a loop, as Drive allows).
+        function shortcutLoop() {
+            const t = gt();
+            const sc = t.mkdirp("/SC"), target = t.mkdirp("/SC target"), sub = t.mkdirp("/SC target/sub");
+            const pic = t.add(target.id, "sc-pic.txt", "file", Buffer.from("pic\n"));
+            t.add(sub.id, "sc-deep.txt", "file", Buffer.from("deep\n"));
+            const link = (dir: any, name: string, to: any) => Object.assign(t.add(dir.id, name, "file", Buffer.alloc(0)), { mime: "application/vnd.google-apps.shortcut", shortcutTo: to.id });
+            link(sc, "Target link", target);
+            link(sub, "Back link", sc);
+            return { t, sc, target, sub, pic, done: () => { t.remove(sc); t.remove(target); } };
+        }
+
+        it("search in a folder shortcut: its files under the shortcut's path, as listing it gives them (and in a sub folder, and through a loop)", async () => {
+            const f = shortcutLoop();
+            try {
+                const w = await world({ clients: allClients() });
+                const { id } = await signedIn(w, "drive", "gd-sc-search");
+                const find = async (query: string, path: string) => (await w.methods.searchFiles({ accountId: id, query, path })).entries.map((e: any) => e.path);
+                expect(names(await w.methods.listFiles({ accountId: id, path: "/SC/Target link" }))).toContain("sc-pic.txt");
+                expect(await find("sc-pic", "/SC/Target link")).toEqual(["/SC/Target link/sc-pic.txt"]);
+                expect(await find("sc-deep", "/SC/Target link/sub")).toEqual(["/SC/Target link/sub/sc-deep.txt"]);
+                expect(await find("sc-pic", "/SC/Target link/sub/Back link/Target link")).toEqual(["/SC/Target link/sub/Back link/Target link/sc-pic.txt"]);
+                // Its own folder, and the whole drive: where the file is.
+                expect(await find("sc-pic", "/SC target")).toEqual(["/SC target/sc-pic.txt"]);
+                expect(await find("sc-pic", "/")).toEqual(["/SC target/sc-pic.txt"]);
+                const st = await w.methods.statFile({ accountId: id, path: "/SC/Target link/sub/sc-deep.txt" });
+                expect(st.returnValue, JSON.stringify(st)).toBe(true);
+            } finally {
+                f.done();
+            }
+        });
+
+        it("folder shortcuts: deep through a loop; one file at two paths is not removed to make room for itself; a copy stops at the loop", async () => {
+            const f = shortcutLoop();
+            try {
+                const w = await world({ clients: allClients() });
+                const { id } = await signedIn(w, "drive", "gd-sc-loop");
+                const router = deviceRouter(w);
+                const D = "/media/drives/" + id;
+                const deep = "/SC/Target link/sub/Back link/Target link/sub";
+                expect(names(await w.methods.listFiles({ accountId: id, path: deep + "/Back link" }))).toEqual(["Target link"]);
+                expect((await w.methods.statFile({ accountId: id, path: deep + "/sc-deep.txt" })).entry).toMatchObject({ type: "file", size: 5 });
+                const o = await router.open({ path: D + deep + "/sc-deep.txt" });
+                expect(o.returnValue, JSON.stringify(o)).toBe(true);
+                expect(Buffer.from(w.files.data[o.path]).toString()).toBe("deep\n");
+                // The same file by its own path and through the shortcut: moving or copying it onto
+                // itself is refused, and it is not put in the trash first.
+                const alias = { from: "/SC target/sc-pic.txt", to: "/SC/Target link/sc-pic.txt", overwrite: true };
+                expect(await w.methods.moveFile({ accountId: id, ...alias })).toMatchObject({ returnValue: false, errorCode: E.INVALID });
+                expect(await w.methods.copyFile({ accountId: id, ...alias })).toMatchObject({ returnValue: false, errorCode: E.INVALID });
+                expect(await router.copy({ from: D + alias.from, to: D + alias.to, overwrite: true })).toMatchObject({ returnValue: false, errorCode: E.INVALID });
+                expect(f.pic.trashed).toBeFalsy();
+                expect(f.pic.bytes.toString()).toBe("pic\n");
+                // A folder into itself through a shortcut.
+                expect(await w.methods.moveFile({ accountId: id, from: "/SC target", to: "/SC/Target link/sub/moved" })).toMatchObject({ returnValue: false, errorCode: E.INVALID });
+                expect(f.target.parent).toBe(f.t.root.id);
+                // To the device: the loop's folder is not followed again.
+                const c = await router.copy({ from: D + "/SC", to: "/media/internal/SC copy" });
+                expect(c.returnValue, JSON.stringify(c)).toBe(true);
+                const copied = Object.keys(w.files.data).filter((k) => k.indexOf("/media/internal/SC copy/") === 0).sort();
+                expect(copied).toEqual(["/media/internal/SC copy/Target link/sc-pic.txt", "/media/internal/SC copy/Target link/sub/sc-deep.txt"]);
+                // Into its own sub folder on the drive, through the shortcut: what is being made is not copied again.
+                const c2 = await router.copy({ from: D + "/SC target", to: D + "/SC/Target link/sub/copy" });
+                expect(c2.returnValue, JSON.stringify(c2)).toBe(true);
+                expect(f.t.byPath("/SC target/sub/copy/sub/sc-deep.txt")).toBeTruthy();
+                expect(f.t.byPath("/SC target/sub/copy/sub/copy")).toBeNull();
+            } finally {
+                f.done();
             }
         });
 

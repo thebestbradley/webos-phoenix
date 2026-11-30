@@ -250,14 +250,29 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
         return (await localOk(opts.local.list({ path }))).entries || [];
     }
 
-    async function mkdirAny(path: string): Promise<void> {
+    // A drive's file or folder as the provider knows it (its id; a shortcut's: what it
+    // points to), whatever path it is reached by; null: no id (the device, WebDAV, S3).
+    function keyOf(w: Where | null, e: Json | undefined): string | null {
+        const id = e && (e.linkTo || e.id);
+        return w && id ? w.drive.accountId + ":" + id : null;
+    }
+    async function keyAt(path: string, known?: Json): Promise<string | null> {
+        if (!handles(path)) return null;
+        const w = await where(path);
+        if (!w) return null;
+        return keyOf(w, known || (await call(svc(w, "statFile"), { accountId: w.drive.accountId, path: w.path })).entry);
+    }
+
+    /** The folder made; its key (keyOf) when on a drive. */
+    async function mkdirAny(path: string): Promise<string | null> {
         if (handles(path)) {
             const w = await where(path);
             if (!w) throw fileError(FILE_ERRORS.PERMISSION, "Not inside a drive: " + path);
-            await call(svc(w, "makeFolder"), { accountId: w.drive.accountId, path: w.path });
-            return;
+            const r = await call(svc(w, "makeFolder"), { accountId: w.drive.accountId, path: w.path });
+            return keyOf(w, r && r.entry);
         }
         await localOk(opts.local.mkdir({ path }));
+        return null;
     }
 
     async function removeAny(path: string): Promise<void> {
@@ -270,11 +285,21 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
         await localOk(opts.local.remove({ path, recursive: true }));
     }
 
-    // One file from anywhere to anywhere (a folder: each of its files).
-    async function copyTree(from: string, to: string, transferId?: string): Promise<void> {
-        if (await isDir(from)) {
-            await mkdirAny(to);
-            for (const e of await listAny(from)) await copyTree(e.path, to + "/" + e.name);
+    // One file from anywhere to anywhere (a folder: each of its files). A drive's
+    // folder shortcut is followed (Google Drive), but not to a folder this copy is
+    // already in (a shortcut that leads back: its files are copied there), nor into
+    // a folder this copy made (a copy into its own folder through a shortcut), as
+    // cp -L does with a loop. seen: the folders it is in; made: those it made.
+    async function copyTree(from: string, to: string, transferId?: string,
+                            walk: { seen: Set<string>; made: Set<string> } = { seen: new Set(), made: new Set() }, known?: Json): Promise<void> {
+        if (known ? known.type === "directory" : await isDir(from)) {
+            const key = await keyAt(from, known);
+            if (key && (walk.seen.has(key) || walk.made.has(key))) return;
+            const made = await mkdirAny(to);
+            if (made) walk.made.add(made);
+            const inner = { seen: new Set(walk.seen), made: walk.made };
+            if (key) inner.seen.add(key);
+            for (const e of await listAny(from)) await copyTree(e.path, to + "/" + e.name, transferId, inner, e);
             return;
         }
         const src = handles(from) ? await where(from) : null;
@@ -318,6 +343,9 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
         if (!(await exists(from))) throw fileError(FILE_ERRORS.NOT_FOUND, "No such file or directory: " + from);
         if (await exists(to)) {
             if (!overwrite) throw fileError(FILE_ERRORS.EXISTS, "Already exists: " + to);
+            // One file at two paths (a drive's shortcut): removing the one would remove the other.
+            const a = await keyAt(from), b = await keyAt(to);
+            if (a && a === b) throw fileError(FILE_ERRORS.INVALID, to + " is " + from + " (through a shortcut)");
             await removeAny(to);
         }
     }
