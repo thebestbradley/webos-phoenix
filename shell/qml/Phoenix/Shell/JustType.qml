@@ -10,6 +10,7 @@
 // list stands in.
 
 import QtQuick
+import "AppKind.js" as AppKind
 
 Item {
     id: jt
@@ -224,7 +225,7 @@ Item {
         results.clear();
         if (easterStrings.indexOf(input.text) >= 0)
             results.append({ appId: "com.palm.app.devmodeswitcher", title: qsTr("Developer Mode Enabler"), color: "#2a2f36",
-                             glyph: "{}", icon: "", largeIcon: "" });
+                             glyph: "{}", icon: "", largeIcon: "", kind: "" });
         var q = input.text.toLowerCase();
         if (!apps || q === "")
             return;
@@ -234,7 +235,8 @@ Item {
                 continue;
             if (a.title.toLowerCase().indexOf(q) >= 0)
                 results.append({ appId: a.appId, title: a.title, color: a.color, glyph: a.glyph,
-                                 icon: String(a.icon || ""), largeIcon: String(a.largeIcon || "") });
+                                 icon: String(a.icon || ""), largeIcon: String(a.largeIcon || ""),
+                                 kind: AppKind.kindOf(a) });
         }
     }
     Connections {
@@ -258,13 +260,27 @@ Item {
                 required property var model
                 width: parent.width
                 height: Theme.textBox(44, 17)
-                color: resultMouse.pressed ? "#33ffffff" : "transparent"
+                color: "transparent"
                 border.width: Theme.highContrast ? Theme.px(1) : 0
                 border.color: Theme.drawerRule
                 Accessible.role: Accessible.Button
                 Accessible.name: result.model.title
                 Accessible.description: qsTr("Result %1 of %2").arg(result.model.index + 1).arg(results.count)
                 Accessible.onPressAction: jt.launchRequested(result.model.appId)
+                // Under the pointer or a finger, the row in the app's kind's
+                // tint (AppKindHighlight), as the launcher's icons.
+                AppKindHighlight {
+                    objectName: "justTypeResultHighlight"
+                    anchors.fill: parent
+                    radius: Theme.px(6)
+                    kind: result.model.kind || ""
+                    hovered: resultHover.hovered
+                    pressed: resultMouse.pressed
+                }
+                HoverHandler {
+                    id: resultHover
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                }
                 AppIcon {
                     id: rIcon
                     anchors.verticalCenter: parent.verticalCenter

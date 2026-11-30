@@ -255,6 +255,9 @@ Item {
                  tab: a.tab !== undefined ? a.tab : 0, quickLaunch: a.quickLaunch || webQuickLaunch[a.title] || 0,
                  icon: a.icon, largeIcon: a.largeIcon || "", splashIcon: a.splashIcon || "", splashBackground: a.splashBackground || "",
                  web: true, main: a.main, noWindow: !!a.noWindow,
+                 // appinfo.json "type" (Rootfs::apps: "web" when it names
+                 // none), for the app's kind (AppKind.js).
+                 type: a.type || "",
                  orientation: a.requestedWindowOrientation || "",
                  webAppId: a.appId || a.id, params: a.params || "", dir: a.dir || "",
                  // Apps the user installed can be deleted, launch points
@@ -287,7 +290,7 @@ Item {
     // and an install as it goes: installState "installing" | "failed" | "",
     // progress 0-100, pending (an app not installed yet: only its icon).
     function _launcherFields() {
-        return { page: "", dynamic: false, category: "", keywords: "", installed: false,
+        return { page: "", dynamic: false, category: "", keywords: "", installed: false, type: "",
                  installState: "", progress: -1, pending: false, installReason: "",
                  exhibition: false, exhibitionTitle: "", tapToShare: false,
                  multipleInstances: false, size: 0, scope: "", developer: "", builtinVersion: "" };

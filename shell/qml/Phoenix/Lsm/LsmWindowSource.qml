@@ -123,7 +123,10 @@ Item {
                     color: "#666666", glyph: lp.title.charAt(0),
                     tab: phoenix.hidden || info.visible === false ? -1 : 0,
                     quickLaunch: i < 4 ? i + 1 : 0,
-                    developer: source.developerRequirement(phoenix.developer)
+                    developer: source.developerRequirement(phoenix.developer),
+                    // appinfo.json "type" (SAM's listApps), for the app's
+                    // kind (AppKind.js: web, native, ...).
+                    type: String(info.type || "")
                 });
             }
         }
