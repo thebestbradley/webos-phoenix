@@ -146,6 +146,29 @@ Item {
             compare(field.text, "Q");
         }
 
+        // The tablet's Hide key: its long press's sizes, XS to L, each a
+        // size to a screen reader. ResizeTiny has the phone's MorePopup's
+        // value (TabletKeymap.h, PhoneKeymap.h), so the smallest is not
+        // "More symbols"; and the phone's "..." is not a size.
+        function test_tabletSizePopup() {
+            make(true);
+            var hide = named("Hide keyboard");
+            verify(hide !== null, "the Hide key");
+            kb._setExtendedKeys({ x: hide.modelData.col, y: hide.modelData.row }, false);
+            var popup = findChild(kb, "extendedKeys");
+            tryCompare(popup, "visible", true, 1000);
+            var said = [];
+            for (var i = 0; i < 4; ++i)
+                said.push(findChild(kb, "extendedKey" + i).Accessible.name);
+            compare(said, ["Keyboard size XS", "Keyboard size S", "Keyboard size M", "Keyboard size L"]);
+            compare(kb.accessibleKeyName(KM.Key.ResizeTiny, "XS"), "Keyboard size XS");
+            kb._setExtendedKeys(null, false);
+        }
+        function test_phoneMoreIsNotASize() {
+            make(false);
+            compare(kb.accessibleKeyName(KM.Key.MorePopup, "..."), "More symbols");
+        }
+
         // The phone's popups: "..." (the symbols the keyboard has nowhere
         // else) and the emoticons, a button each.
         function test_phonePopups() {

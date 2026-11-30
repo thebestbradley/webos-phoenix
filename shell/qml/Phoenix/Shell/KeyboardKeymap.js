@@ -114,7 +114,10 @@ function emoticonPicture(k) {
     }
 }
 function isLetter(k) { return k >= Key.A && k <= Key.Z; }
-function isSizeKey(k) { return k >= Key.ResizeTiny && k <= Key.ResizeLarge; }
+// The tablet's size keys (the Hide key's long press). Only on the tablet:
+// the phone's MorePopup has ResizeTiny's value (the two plugins' own keys
+// overlap: PhoneKeymap.h, TabletKeymap.h), so a phone's "..." is no size.
+function isSizeKey(k, tablet) { return !!tablet && k >= Key.ResizeTiny && k <= Key.ResizeLarge; }
 
 // QChar::toUpper / toLower: one character in, one out.
 function upper(c) {

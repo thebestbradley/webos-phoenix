@@ -1069,6 +1069,11 @@ Item {
     // The name a screen reader says for a key: its character (which the
     // reader speaks by name: "slash", "question mark"), else what it does.
     function accessibleKeyName(key, label) {
+        // First: the tablet's sizes share their values with the phone's
+        // keys (ResizeTiny is MorePopup's 0x01200212; TabletKeymap.h,
+        // PhoneKeymap.h), so the switch below would call XS "More symbols".
+        if (KM.isSizeKey(key, tablet))
+            return qsTr("Keyboard size %1").arg(_km.displayString(key, false));
         switch (key) {
         case KM.Key.Space: return qsTr("Space");
         case KM.Key.Backspace: return qsTr("Delete");
@@ -1078,7 +1083,7 @@ Item {
         case KM.Key.Hide: return qsTr("Hide keyboard");
         case KM.Key.Emoji: return qsTr("Emoji");
         case KM.Key.ToggleLanguage: return label ? qsTr("Next keyboard, %1").arg(label) : qsTr("Next keyboard");
-        case KM.Key.MorePopup: return qsTr("More symbols");
+        case KM.Key.MorePopup: return qsTr("More symbols");   // phone only (the tablet's sizes above)
         case KM.Key.EmoticonOptions: return qsTr("Emoticons");
         case KM.Key.Tab: return qsTr("Tab");
         case KM.Key.Left: return qsTr("Left");
@@ -1086,8 +1091,6 @@ Item {
         case KM.Key.Up: return qsTr("Up");
         case KM.Key.Down: return qsTr("Down");
         }
-        if (tablet && KM.isSizeKey(key))
-            return qsTr("Keyboard size %1").arg(_km.displayString(key, false));
         if (KM.isUnicodeKey(key))
             return label || String.fromCharCode(key);
         return label || "";
@@ -2022,7 +2025,7 @@ Item {
                 qtkey = KM.Key.Tab;      // tabAction(): Tab
                 break;
             default:
-                if (tablet && KM.isSizeKey(key))
+                if (KM.isSizeKey(key, tablet))
                     kb.keyboardSizeSelected(key - KM.Key.ResizeDefault);   // selectKeyboardSize
                 break;
             }
@@ -2328,7 +2331,7 @@ Item {
             if (strike)
                 text = text.slice(0, -1);
             // The keyboard in use, as the current size is (blue).
-            var current = (tablet && KM.isSizeKey(key) && _requestedHeight === _presetHeight(key - KM.Key.ResizeDefault))
+            var current = (KM.isSizeKey(key, tablet) && _requestedHeight === _presetHeight(key - KM.Key.ResizeDefault))
                 || (KM.isComboKey(key) && key - KM.Key.ComboFirst === keyboardIndex);
             cells.push({ x: cx, y: cy, highlighted: extendedKey === key && key !== 0, text: text,
                          size: text.length < 6 ? cPopupFontSize : cPopupFontSize - 8,
