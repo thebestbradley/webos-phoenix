@@ -55,9 +55,23 @@ Item {
     QtObject {
         id: fakeAssistant
         property var calls: []
+        // getSettings answers only when let go (releaseSettings), in order:
+        // a slow service.
+        property bool holdSettings: false
+        property var held: []
+        function releaseSettings() {
+            var h = held;
+            held = [];
+            h.forEach(function (f) { f(); });
+        }
         function lunaCall(uri, params, cb) {
             calls.push(uri.replace(/^.*\//, ""));
-            cb({ returnValue: true, settings: { enabled: true }, threads: [], thread: { messages: [] } });
+            var r = { returnValue: true, settings: { enabled: true }, threads: [], thread: { messages: [] } };
+            if (holdSettings && /getSettings$/.test(uri)) {
+                held.push(function () { cb(r); });
+                return;
+            }
+            cb(r);
         }
     }
     QtObject {
@@ -228,6 +242,9 @@ Item {
             try {
                 fn(ov);
             } finally {
+                fakeAssistant.holdSettings = false;
+                fakeAssistant.releaseSettings();
+                shell.promptKey(false);
                 ov.stopListening(true);
                 fakeDictation.cancel();
                 fakeDictation.owner = "";
@@ -431,6 +448,112 @@ Item {
                     sys.deviceKeys = {};
                 }
             });
+        }
+
+        // Codex on #163: a hold let go before the Assistant's settings came
+        // back opened it anyway, recording after the key was up, in
+        // auto-stop. Every press waits on its own answer; a later press, a
+        // hold's release, a lock, the approval sheet or the key's loss
+        // (the window losing the keyboard) withdraws it. A tap is what a
+        // hold starts, ending by itself (DeviceKeys: a tap listens until
+        // the speaker stops): it still opens once the answer comes.
+        function test_promptKeyWhileTheSettingsAreAsked() {
+            var hold = shell.deviceKeys.holdDelay + 100;
+            var rows = [
+                { name: "hold let go before the answer: nothing opens, nothing records",
+                  run: function (ov) { shell.promptKey(true); wait(hold); shell.promptKey(false); fakeAssistant.releaseSettings(); },
+                  open: false, listening: false },
+                { name: "tap let go before the answer: it opens and listens until the speaker stops",
+                  run: function (ov) { shell.promptKey(true); shell.promptKey(false); fakeAssistant.releaseSettings(); },
+                  open: true, listening: true, autoStop: true },
+                { name: "hold still down at the answer: push to talk until let go",
+                  run: function (ov) {
+                      shell.promptKey(true); wait(hold); fakeAssistant.releaseSettings();
+                      tryCompare(ov, "listening", true, 2000);
+                      compare(fakeDictation.autoStop, false);
+                      shell.promptKey(false);
+                      compare(fakeDictation.stops, 1, "let go: the recording ends");
+                  },
+                  open: true, listening: false },
+                { name: "pressed again while asked: only the second press counts",
+                  run: function (ov) {
+                      shell.promptKey(true); shell.promptKey(false);
+                      shell.promptKey(true); wait(hold);
+                      compare(fakeAssistant.held.length, 2);
+                      var first = fakeAssistant.held.shift();
+                      first();
+                      wait(50);
+                      compare(ov.open, false, "the first press's answer opens nothing");
+                      shell.promptKey(false);
+                      fakeAssistant.releaseSettings();
+                  },
+                  open: false, listening: false },
+                { name: "cancelled while asked (closeAssistant): nothing opens",
+                  run: function (ov) { shell.promptKey(true); shell.promptKey(false); shell.closeAssistant(); fakeAssistant.releaseSettings(); },
+                  open: false, listening: false },
+                { name: "locked while asked: nothing opens",
+                  run: function (ov) { shell.promptKey(true); shell.promptKey(false); shell.lock(); fakeAssistant.releaseSettings(); },
+                  open: false, listening: false, after: function () { shell.unlock(); } },
+                { name: "the approval sheet up while asked: nothing opens",
+                  run: function (ov) {
+                      shell.promptKey(true); shell.promptKey(false);
+                      shell.biometric.prompt = { token: "t2", appId: "org.webosphoenix.passwords", reason: "Copy", fingerprint: false };
+                      tryVerify(function () { return shell.biometricSheet.shown; });
+                      fakeAssistant.releaseSettings();
+                  },
+                  open: false, listening: false,
+                  after: function () { shell.biometric.prompt = null; tryVerify(function () { return !shell.biometricSheet.shown; }); } },
+                { name: "the key lost while held (the window lost the keyboard): let go",
+                  run: function (ov) {
+                      shell.promptKey(true); wait(hold); fakeAssistant.releaseSettings();
+                      tryCompare(ov, "listening", true, 2000);
+                      shell.deviceKeys.keysLost();
+                      compare(shell.deviceKeys.promptDown, false);
+                      compare(fakeDictation.stops, 1, "the recording ends as if let go");
+                      compare(ov.pushToTalk, false);
+                  },
+                  open: true, listening: false },
+                { name: "the key lost while held, before the answer: nothing opens",
+                  run: function (ov) { shell.promptKey(true); wait(hold); shell.deviceKeys.keysLost(); fakeAssistant.releaseSettings(); },
+                  open: false, listening: false }
+            ];
+            rows.forEach(function (row) {
+                withAssistant(function (ov) {
+                    fakeAssistant.holdSettings = true;
+                    try {
+                        row.run(ov);
+                        wait(100);
+                        compare(ov.open, row.open, row.name + ": open");
+                        compare(fakeDictation.listening, row.listening, row.name + ": recording");
+                        if (row.autoStop !== undefined)
+                            compare(fakeDictation.autoStop, row.autoStop, row.name + ": auto-stop");
+                    } finally {
+                        if (row.after)
+                            row.after();
+                    }
+                });
+            });
+        }
+        // The kill switch is a position the shell sets at once (no call to
+        // wait on): turned off in the same moment its job changes, and on
+        // again, it ends where the switch is.
+        function test_killSwitchFlippedMidChange() {
+            var d = device({ killSwitch: "off" });
+            var s = d.status, k = d.keys;
+            s.deviceKeysReady = true;
+            wait(0);
+            s.killSwitch = "on";
+            compare(s.muted, true);
+            s.deviceKeys = { killSwitch: "airplane" };
+            s.killSwitch = "off";
+            wait(0);
+            compare(s.muted, false);
+            compare(s.airplaneMode, false);
+            compare(k.applied, "");
+            s.killSwitch = "on";
+            compare(s.airplaneMode, true);
+            compare(s.muted, false);
+            compare(s.killSwitchApplied, "airplane");
         }
     }
 }

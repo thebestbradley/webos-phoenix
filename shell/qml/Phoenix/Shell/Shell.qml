@@ -519,7 +519,10 @@ FocusScope {
     // The Assistant's view over the screen (AssistantOverlay; docs/
     // M6-PLAN.md F3): held launcher button. Not over the lock screen nor in
     // First Use; nothing when the assistant is off (Settings > Assistant).
-    function openAssistant(listen) {
+    // wanted (optional): asked again once the Assistant's settings are in,
+    // the open going ahead only if it still says so (the Prompt Key's
+    // press, _promptKeyDown).
+    function openAssistant(listen, wanted) {
         // (Nor under the apps' approval sheet, which has the keyboard: the
         // Prompt Key reaches here past it.)
         if (locked || firstUse || dockMode || biometricSheet.shown)
@@ -538,10 +541,19 @@ FocusScope {
         src.lunaCall("luna://org.webosphoenix.assistant/getSettings", {}, function (r) {
             if (r && r.returnValue !== false && r.settings && r.settings.enabled === false)
                 return;
+            // Asked while the screen locked, the approval sheet came up,
+            // or the press that asked was let go or pressed again: what it
+            // asked for no longer stands (Codex on #163).
+            if (shell.locked || shell.firstUse || shell.dockMode || biometricSheet.shown)
+                return;
+            if (wanted && !wanted())
+                return;
             show();
         });
     }
     function closeAssistant() {
+        // Closed before it opened: the Prompt Key's open waiting goes too.
+        _promptWaiting = 0;
         if (!assistantView.open)
             return;
         assistantView.open = false;
@@ -675,7 +687,7 @@ FocusScope {
         clicksScanCode: DeviceConfig.hasClicksKey ? DeviceConfig.clicksKey.scanCode : 0
         onPromptPressed: shell._promptKeyDown()
         onPromptHeld: assistantView.pushToTalk = true
-        onPromptReleased: (held) => { if (held) assistantView.endPushToTalk(); }
+        onPromptReleased: (held) => shell._promptKeyUp(held)
         onClicksPressed: (shortcut) => shell._clicksShortcut(shortcut)
     }
     function promptKey(down) { deviceKeys.promptKey(down); }
@@ -695,7 +707,31 @@ FocusScope {
         }
         assistantView.pushToTalk = false;
         assistantView.origin = Qt.point(assistantView.width / 2, assistantView.height);
-        openAssistant(true);
+        // The settings are asked first (openAssistant), and the answer
+        // can come after the key is up. Each press waits on its own: the
+        // answer opens the Assistant only for the latest press, and not
+        // once a hold was let go (what was said during it went unheard;
+        // opening then recorded after the key, until the speaker stopped:
+        // Codex on #163). A tap still opens it, listening until the
+        // speaker stops, as a tap does (DeviceKeys).
+        var press = ++_promptPress;
+        _promptWaiting = press;
+        openAssistant(true, function () {
+            var go = shell._promptWaiting === press;
+            if (go)
+                shell._promptWaiting = 0;
+            return go;
+        });
+    }
+    property int _promptPress: 0
+    property int _promptWaiting: 0      // the press whose open waits, 0 none
+    // Let go (or the key lost, DeviceKeys.keysLost): a hold ends the
+    // recording, or, the Assistant not open yet, its open.
+    function _promptKeyUp(held) {
+        if (!held)
+            return;
+        _promptWaiting = 0;
+        assistantView.endPushToTalk();
     }
     // The Clicks Key's shortcut: the flashlight at once, whatever the
     // screen (torchd's toggle, as the Flashlight app and the system menu's

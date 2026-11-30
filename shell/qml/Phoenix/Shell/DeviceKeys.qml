@@ -122,6 +122,20 @@ Item {
             promptReleased(held);
         }
     }
+    // The key's release may never come: the shell's window lost the
+    // keyboard (another window, the application inactive) with it down.
+    // Then it is let go, so a push to talk does not record on and on.
+    function keysLost() {
+        if (promptDown)
+            promptKey(false);
+    }
+    Connections {
+        target: Qt.application
+        function onStateChanged() {
+            if (Qt.application.state !== Qt.ApplicationActive)
+                keys.keysLost();
+        }
+    }
     Timer {
         id: holdTimer
         interval: keys.holdDelay
