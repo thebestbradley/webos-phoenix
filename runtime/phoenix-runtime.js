@@ -8624,6 +8624,38 @@
         var KEPT_PREFS = ["locale", "region", "timeZone", "useNetworkTimeZone", "wallpaper", "dockwallpaper",
                           "firstUse", "firstUseComplete", "emergencyInfo"];
         var RESET_TOKEN_MS = 60000, resetTokens = {};
+        // What Settings writes to other services than the preferences, put
+        // back by each level through the same service, with a new device's
+        // values (services/reset/reset.js SERVICE_RESETS, which
+        // shared/luna reset.test.ts holds this to).
+        var RESET_SERVICE_CALLS = [
+            {"level":"network","uri":"luna://org.webosphoenix.tethering/setWifi","params":{"enabled":false}},
+            {"level":"network","uri":"luna://org.webosphoenix.tethering/setUsb","params":{"enabled":false}},
+            {"level":"network","uri":"luna://com.palm.certificatemanager/restorecertificates","params":{}},
+            {"level":"locationPrivacy","uri":"luna://com.webos.service.location/setState","params":{"Handler":"gps","state":true}},
+            {"level":"locationPrivacy","uri":"luna://com.webos.service.location/setState","params":{"Handler":"network","state":true}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/master/setVolume","params":{"soundOutput":"alsa","volume":60}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/master/muteVolume","params":{"soundOutput":"alsa","mute":false}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"pringtones","volume":80}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"palerts","volume":70}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"pmedia","volume":60}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"pfeedback","volume":50}},
+            {"level":"settings","uri":"luna://com.webos.service.connectionmanager/setstate","params":{"offlineMode":"disabled"}},
+            {"level":"settings","uri":"luna://com.webos.service.wifi/setstate","params":{"state":"enabled"}},
+            {"level":"settings","uri":"luna://com.webos.service.bluetooth2/adapter/setState","params":{"powered":false}},
+            {"level":"settings","uri":"luna://org.webosphoenix.clipboard/setSettings","params":{"enabled":true,"keyboardKey":true,"maxItems":100,"keepFor":"week","clearOnLock":false,"sensitive":"mask","detectSecrets":true,"excludedApps":[]}},
+            {"level":"settings","uri":"luna://org.webosphoenix.trackers/setEnabled","params":{"enabled":true}},
+            {"level":"settings","uri":"luna://org.webosphoenix.trackers/setSensitivity","params":{"sensitivity":"medium"}},
+            {"level":"settings","uri":"luna://org.webosphoenix.trackers/setScanMode","params":{"mode":"balanced"}},
+            {"level":"settings","uri":"luna://com.palm.update/setPreferences","params":{"autoDownload":true}},
+            {"level":"settings","uri":"luna://org.webosphoenix.hardware/setPreferences","params":{"reportEnabled":false}}
+        ];
+        runtime.resetServiceCalls = clone(RESET_SERVICE_CALLS);
+        function resetServices(level) {
+            RESET_SERVICE_CALLS.forEach(function (c) {
+                if (c.level === level) callNow(c.uri, clone(c.params));
+            });
+        }
 
         // The words added go from x_palm_textinput (its shortcuts stay); the
         // keyboard forgets what it learned before x_palm_virtualkeyboard_prefs'
@@ -8646,6 +8678,7 @@
                 callNow(P + "removePermission", { appId: perm.appId });
             });
             store.remove("location:ignored");
+            resetServices("locationPrivacy");
         }
         function resetNetwork() {
             var W = "luna://com.webos.service.wifi/", V = "luna://com.webos.service.vpn/";
@@ -8659,6 +8692,7 @@
             callNow("luna://com.palm.telephony/roamModeSet", { mode: "automatic" });
             callNow("luna://com.palm.telephony/ratSet", { mode: "automatic" });
             callNow("luna://com.webos.service.systemservice/setPreferences", { networkProxy: clone(defaultPrefs.networkProxy) });
+            resetServices("network");
         }
         // The preferences the user set go (their defaults then answer), but
         // what iOS keeps too; Text Assist's shortcuts are kept. Every page
@@ -8681,10 +8715,10 @@
                 prefWatchers.forEach(function (w) { w(changed); });
                 host.postToHost("preferences", changed);
             }
-            var s = load(), d = defaults();
-            s.settings.picture = d.settings.picture;
-            s.audio = d.audio;
-            save(s);
+            // Brightness, as the device's settings service resets it.
+            callNow("luna://com.webos.settingsservice/resetSystemSettings", { category: "picture", keys: ["backlight"] });
+            // The volumes, Mute all sounds, the radios, ... through their services.
+            resetServices("settings");
         }
         var resetLive = {
             keyboard: resetKeyboard, homeScreen: resetLauncher, locationPrivacy: resetLocation, network: resetNetwork,

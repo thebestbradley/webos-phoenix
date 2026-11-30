@@ -78,14 +78,14 @@ var CONFIRM_REQUIRED = 1, BAD_TOKEN = 2, DENIED = 3, FAILED = 4;
 // What a level can clear, each one a store on the device (and its
 // counterpart in the simulator, runtime/phoenix-runtime.js "reset").
 var STORES = {
-    preferences:   "Preferences (sounds, screen and lock timing, gestures, Just Type, accessibility)",
+    preferences:   "Preferences (sounds and volumes, screen and lock timing, gestures, accessibility, Wi-Fi, Bluetooth and airplane mode on or off, the clipboard's and tracker detection's settings)",
     systemSettings: "System settings (brightness)",
-    wifi:          "Wi-Fi networks and their passwords",
+    wifi:          "Wi-Fi networks and their passwords, and the system certificates' trust",
     vpn:           "VPN profiles",
-    cellular:      "Cellular data, data roaming and the network type",
+    cellular:      "Cellular data, data roaming, the network type and Personal Hotspot",
     keyboard:      "Words the keyboard learned and words added to the dictionary",
     launcher:      "The launcher's pages, tabs and dock",
-    location:      "Apps' location permissions",
+    location:      "Location Services and apps' location permissions",
     accounts:      "Accounts and their sign-ins",
     apps:          "Apps you installed",
     appData:       "Apps' data (contacts, messages, memos, calendars)",
@@ -142,6 +142,165 @@ var KEPT_PREFERENCES = ["locale", "region", "timeZone", "useNetworkTimeZone", "w
 // description is Phoenix's, meta-phoenix phoenix-settingsservice-conf); the
 // language (localeInfo) and the units (Language & Region) are kept.
 var SYSTEM_SETTINGS = { reset: { picture: ["backlight"] }, kept: { "": ["localeInfo", "measurementUnits"] } };
+
+// Every setting Settings' pages, First Use and the shell's system menu
+// write to a service other than the preferences, and what the reset does
+// with it (apps/shared/luna/src/service-writes.test.ts fails when a page
+// writes one that is not here). "reset": the level's calls below put it back
+// as on a new device, through that service (Reset All Settings does every
+// level's); "kept": on purpose, as iOS keeps it; "action": not a setting.
+var R = function (level, why) { return { how: "reset", level: level, why: why }; };
+var K = function (why) { return { how: "kept", why: why }; };
+var A = function (why) { return { how: "action", why: why }; };
+var SERVICE_WRITES = {
+    "com.webos.service.systemservice/setPreferences": R("settings", "the preferences: default-preferences.json, but what is kept (KEPT_PREFERENCES)"),
+    "com.webos.service.systemservice/time/setSystemTime": A("sets the clock once; Set Automatically is a preference"),
+    "com.webos.settingsservice/setSystemSettings": R("settings", "brightness reset; the language and units kept (SYSTEM_SETTINGS)"),
+    "com.webos.settingsservice/resetSystemSettings": A("a reset itself"),
+    "com.webos.service.audio/master/setVolume": R("settings", "Sounds & Ringtones: the system volume"),
+    "com.webos.service.audio/master/muteVolume": R("settings", "Sounds & Ringtones: Mute all sounds"),
+    "com.webos.service.audio/setInputVolume": R("settings", "Sounds & Ringtones: the ringer, alert, media and feedback volumes"),
+    "com.webos.service.audio/playSound": A("plays a tone to try it"),
+    "com.webos.service.audio/playFeedback": A("plays a feedback sound"),
+    "com.webos.service.audio/controlPlayback": A("stops a tone being tried"),
+    "com.webos.service.wifi/setstate": R("settings", "Wi-Fi on, as on a new device"),
+    "com.webos.service.wifi/connect": R("network", "the network joined and its password, kept as a profile: Reset Network Settings forgets them"),
+    "com.webos.service.wifi/deleteprofile": R("network", "a profile forgotten (Reset Network Settings forgets them all)"),
+    "com.webos.service.connectionmanager/setstate": R("settings", "airplane mode off"),
+    "com.webos.service.bluetooth2/adapter/setState": R("settings", "Bluetooth off, Phoenix's default"),
+    "com.webos.service.bluetooth2/adapter/pair": K("the devices paired: iOS's Reset All Settings keeps Bluetooth pairings too"),
+    "com.webos.service.bluetooth2/adapter/unpair": K("a pairing removed by the user; the pairings are kept"),
+    "com.webos.service.bluetooth2/adapter/startDiscovery": A("looks for devices"),
+    "com.webos.service.bluetooth2/adapter/cancelDiscovery": A("stops looking for devices"),
+    "com.webos.service.vpn/addProfile": R("network", "a VPN profile: Reset Network Settings deletes them"),
+    "com.webos.service.vpn/updateProfile": R("network", "a VPN profile: Reset Network Settings deletes them"),
+    "com.webos.service.vpn/deleteProfile": R("network", "a VPN profile deleted (Reset Network Settings deletes them all)"),
+    "com.webos.service.vpn/connect": A("connects"),
+    "com.webos.service.vpn/disconnect": A("disconnects"),
+    "com.webos.service.vpn/uiPromptResponse": A("answers a sign-in prompt"),
+    "com.palm.wan/set": R("network", "Data Usage and Data Roaming"),
+    "com.palm.telephony/roamModeSet": R("network", "voice roaming"),
+    "com.palm.telephony/ratSet": R("network", "the network type"),
+    "com.palm.telephony/callWaitingSet": K("call waiting is the carrier's setting, kept by the network"),
+    "com.palm.telephony/clirSet": K("showing the caller ID is the carrier's setting, kept by the network"),
+    "com.palm.telephony/forwardRegister": K("call forwarding is the carrier's setting, kept by the network"),
+    "com.palm.telephony/voicemailNumberSet": K("the voicemail number is the carrier's, kept as the SIM has it"),
+    "com.palm.telephony/answer": A("a call"), "com.palm.telephony/dial": A("a call"), "com.palm.telephony/hangup": A("a call"),
+    "com.palm.telephony/hold": A("a call"), "com.palm.telephony/unhold": A("a call"), "com.palm.telephony/ignore": A("a call"),
+    "com.palm.telephony/muteSet": A("a call's microphone"), "com.palm.telephony/speakerSet": A("a call's speaker"),
+    "com.palm.telephony/sendDtmf": A("a call's tones"),
+    "org.webosphoenix.tethering/setWifi": R("network", "Personal Hotspot over Wi-Fi off (iOS's Reset Network Settings)"),
+    "org.webosphoenix.tethering/setUsb": R("network", "Personal Hotspot over USB off"),
+    "com.palm.certificatemanager/setcertificatetrust": R("network", "the system certificates' trust as shipped (iOS: trusted certificates untrusted)"),
+    "com.palm.certificatemanager/restorecertificates": R("network", "the system certificates' trust as shipped"),
+    "com.palm.certificatemanager/addcertificate": K("certificates the user added are data, as a profile on iOS"),
+    "com.palm.certificatemanager/removecertificate": K("a certificate removed by the user"),
+    "com.webos.service.location/setState": R("locationPrivacy", "Location Services on (GPS and network)"),
+    "org.webosphoenix.service.location/setPermission": R("locationPrivacy", "an app's location answer"),
+    "org.webosphoenix.service.location/removePermission": R("locationPrivacy", "an app's location answer forgotten"),
+    "org.webosphoenix.clipboard/setSettings": R("settings", "the clipboard's settings (its history and clips are data, kept)"),
+    "org.webosphoenix.clipboard/add": K("a clip: data"), "org.webosphoenix.clipboard/update": K("a clip: data"),
+    "org.webosphoenix.clipboard/delete": K("a clip: data"), "org.webosphoenix.clipboard/clear": K("the history: data"),
+    "org.webosphoenix.clipboard/pin": K("a clip: data"), "org.webosphoenix.clipboard/unpin": K("a clip: data"),
+    "org.webosphoenix.clipboard/setCategory": K("a clip's category: data"), "org.webosphoenix.clipboard/addCategory": K("a category: data"),
+    "org.webosphoenix.clipboard/renameCategory": K("a category: data"), "org.webosphoenix.clipboard/deleteCategory": K("a category: data"),
+    "org.webosphoenix.clipboard/reorderCategories": K("the categories: data"),
+    "org.webosphoenix.clipboard/paste": A("pastes"), "org.webosphoenix.clipboard/reveal": A("shows a masked clip"),
+    "org.webosphoenix.trackers/setEnabled": R("settings", "tracker detection on"),
+    "org.webosphoenix.trackers/setSensitivity": R("settings", "tracker detection's sensitivity, medium"),
+    "org.webosphoenix.trackers/setScanMode": R("settings", "tracker detection's scan, balanced"),
+    "org.webosphoenix.trackers/ignore": K("a tracker the user ignored: data"),
+    "org.webosphoenix.trackers/clear": K("the trackers seen: data"),
+    "org.webosphoenix.trackers/playSound": A("rings a tracker"), "org.webosphoenix.trackers/stopSound": A("stops it"),
+    "com.palm.update/setPreferences": R("settings", "Download updates automatically on; the channel (stable or beta) kept, as an enrolment"),
+    "com.palm.update/check": A("an update"), "com.palm.update/download": A("an update"), "com.palm.update/installNow": A("an update"),
+    "com.palm.update/InstallLater": A("an update"), "com.palm.update/cancel": A("an update"),
+    "org.webosphoenix.hardware/setPreferences": R("settings", "sending the hardware report off"),
+    "org.webosphoenix.hardware/install": K("drivers and firmware installed: the system's"),
+    "org.webosphoenix.hardware/remove": K("drivers and firmware removed: the system's"),
+    "org.webosphoenix.hardware/addSource": K("a driver source the user added, with its trust: kept, as installed software"),
+    "org.webosphoenix.hardware/removeSource": K("a driver source removed"),
+    "org.webosphoenix.hardware/trustSource": K("a driver source's trust, kept with it"),
+    "org.webosphoenix.hardware/refresh": A("reads the catalog"), "org.webosphoenix.hardware/sendReport": A("sends the report"),
+    "com.palm.universalsearch/setSearchPreference": K("Just Type's engines: its service (LuneOS's luna-universalsearchmgr) has no reset, and its defaults are its own file; to do"),
+    "com.palm.universalsearch/updateSearchItem": K("Just Type's engines (as above)"),
+    "com.palm.universalsearch/updateAllSearchItems": K("Just Type's engines (as above)"),
+    "com.palm.universalsearch/reorderSearchItem": K("Just Type's engines (as above)"),
+    "com.palm.universalsearch/setCustomSearchEngine": K("a search engine the user added: data"),
+    "com.palm.applicationManager/setDockModeLaunchPoints": K("the apps chosen for Exhibition: what the user put there, as the launcher's apps"),
+    "com.palm.applicationManager/addDockModeLaunchPoint": K("an app added to Exhibition"),
+    "com.palm.applicationManager/removeDockModeLaunchPoint": K("an app taken out of Exhibition"),
+    "com.palm.systemmanager/setDevicePasscode": K("the passcode: iOS keeps it"),
+    "com.palm.systemmanager/matchDevicePasscode": A("checks the passcode"),
+    "com.palm.systemmanager/enableFpsCounter": K("a Developer Mode tool, as Developer Mode is kept"),
+    "com.palm.systemmanager/enableTouchPlot": K("a Developer Mode tool, as Developer Mode is kept"),
+    "com.webos.service.devmode/setDevMode": K("Developer Mode: turning it off restarts the device; kept, as a security choice"),
+    "org.webosphoenix.nova/setOptions": K("dev push's options, Developer Mode's"),
+    "org.webosphoenix.nova/pairStart": K("a computer paired for dev push, as a pairing"),
+    "org.webosphoenix.nova/pairCancel": A("stops pairing"), "org.webosphoenix.nova/removeKey": K("a computer unpaired"),
+    "org.webosphoenix.nova/apply": A("dev push"), "org.webosphoenix.nova/decline": A("dev push"),
+    "org.webosphoenix.nova/restartNow": A("dev push"), "org.webosphoenix.nova/revert": A("dev push"),
+    "org.webosphoenix.earbuds/connect": K("earbuds paired, as a Bluetooth pairing"),
+    "org.webosphoenix.earbuds/forget": K("earbuds forgotten by the user"),
+    "org.webosphoenix.earbuds/cancelConnect": A("stops connecting"),
+    "org.webosphoenix.earbuds/rename": K("the earbuds' own name, kept with their pairing"),
+    "org.webosphoenix.earbuds/setNoiseMode": K("the earbuds' own setting, kept in them with their pairing"),
+    "org.webosphoenix.earbuds/setEarDetection": K("the earbuds' own setting, kept with their pairing"),
+    "org.webosphoenix.earbuds/setConversationAwareness": K("the earbuds' own setting, kept with their pairing"),
+    "org.webosphoenix.service.account/signIn": K("the Phoenix Account: an account, kept"),
+    "org.webosphoenix.service.account/signOut": K("the Phoenix Account"),
+    "org.webosphoenix.service.account/cancelSignIn": A("stops signing in"),
+    "org.webosphoenix.service.account/refresh": A("reads the account"),
+    "org.webosphoenix.service.account/setServers": K("Developer Mode's platform servers, kept as Developer Mode is"),
+    "org.webosphoenix.service.backup/configure": K("where backups go and their passphrase, with the account, as iOS keeps iCloud Backup"),
+    "org.webosphoenix.service.backup/backupNow": A("a backup"), "org.webosphoenix.service.backup/restore": A("a restore"),
+    "org.webosphoenix.service.backup/deleteBackup": A("a backup deleted"),
+    "org.webosphoenix.filemanager/write": A("a file"), "org.webosphoenix.filemanager/mkdir": A("a folder"),
+    "org.webosphoenix.filemanager/copy": A("a file"), "org.webosphoenix.filemanager/move": A("a file"),
+    "org.webosphoenix.filemanager/remove": A("a file"), "org.webosphoenix.filemanager/open": A("a file"),
+    "org.webosphoenix.filemanager/cancel": A("a transfer"),
+    "org.webosphoenix.usb/mount": A("a drive"), "org.webosphoenix.usb/unmount": A("a drive"),
+    "org.webosphoenix.tts/speak": A("speaks"), "org.webosphoenix.tts/stop": A("stops speaking"),
+    "com.palm.appinstaller/installNoVerify": A("installs an app"),
+    "com.palm.power/shutdown/machineReboot": A("restarts"),
+    "com.webos.applicationManager/launch": A("opens an app"), "com.webos.applicationManager/open": A("opens an app")
+};
+// The calls that put those back, by level: the values of a new device
+// (the simulator's runtime/phoenix-runtime.js defaults, which it resets with
+// the same calls). Reset All Settings makes every level's.
+var SERVICE_RESETS = [
+    { level: "network", uri: "luna://org.webosphoenix.tethering/setWifi", params: { enabled: false } },
+    { level: "network", uri: "luna://org.webosphoenix.tethering/setUsb", params: { enabled: false } },
+    { level: "network", uri: "luna://com.palm.certificatemanager/restorecertificates", params: {} },
+    { level: "locationPrivacy", uri: "luna://com.webos.service.location/setState", params: { Handler: "gps", state: true } },
+    { level: "locationPrivacy", uri: "luna://com.webos.service.location/setState", params: { Handler: "network", state: true } },
+    { level: "settings", uri: "luna://com.webos.service.audio/master/setVolume", params: { soundOutput: "alsa", volume: 60 } },
+    { level: "settings", uri: "luna://com.webos.service.audio/master/muteVolume", params: { soundOutput: "alsa", mute: false } },
+    { level: "settings", uri: "luna://com.webos.service.audio/setInputVolume", params: { streamType: "pringtones", volume: 80 } },
+    { level: "settings", uri: "luna://com.webos.service.audio/setInputVolume", params: { streamType: "palerts", volume: 70 } },
+    { level: "settings", uri: "luna://com.webos.service.audio/setInputVolume", params: { streamType: "pmedia", volume: 60 } },
+    { level: "settings", uri: "luna://com.webos.service.audio/setInputVolume", params: { streamType: "pfeedback", volume: 50 } },
+    // Airplane mode off first: it holds the radios.
+    { level: "settings", uri: "luna://com.webos.service.connectionmanager/setstate", params: { offlineMode: "disabled" } },
+    { level: "settings", uri: "luna://com.webos.service.wifi/setstate", params: { state: "enabled" } },
+    { level: "settings", uri: "luna://com.webos.service.bluetooth2/adapter/setState", params: { powered: false } },
+    { level: "settings", uri: "luna://org.webosphoenix.clipboard/setSettings",
+      params: { enabled: true, keyboardKey: true, maxItems: 100, keepFor: "week", clearOnLock: false, sensitive: "mask",
+                detectSecrets: true, excludedApps: [] } },
+    { level: "settings", uri: "luna://org.webosphoenix.trackers/setEnabled", params: { enabled: true } },
+    { level: "settings", uri: "luna://org.webosphoenix.trackers/setSensitivity", params: { sensitivity: "medium" } },
+    { level: "settings", uri: "luna://org.webosphoenix.trackers/setScanMode", params: { mode: "balanced" } },
+    { level: "settings", uri: "luna://com.palm.update/setPreferences", params: { autoDownload: true } },
+    { level: "settings", uri: "luna://org.webosphoenix.hardware/setPreferences", params: { reportEnabled: false } }
+];
+// The services the levels' own code (below) calls to reset what they reset.
+var LIVE_URIS = {
+    settings: ["com.webos.service.systemservice/setPreferences", "com.webos.settingsservice/setSystemSettings"],
+    network: ["com.webos.service.wifi/connect", "com.webos.service.wifi/deleteprofile", "com.webos.service.vpn/addProfile",
+              "com.webos.service.vpn/updateProfile", "com.webos.service.vpn/deleteProfile", "com.palm.wan/set",
+              "com.palm.telephony/roamModeSet", "com.palm.telephony/ratSet", "com.palm.certificatemanager/setcertificatetrust"],
+    locationPrivacy: ["org.webosphoenix.service.location/setPermission", "org.webosphoenix.service.location/removePermission"]
+};
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function describe(l) {
@@ -252,7 +411,16 @@ function createReset(deps) {
     }
     function resetNetwork(skipped) {
         return resetWifi(skipped).then(function () { return resetVpn(skipped); })
-            .then(function () { return resetCellular(skipped); });
+            .then(function () { return resetCellular(skipped); })
+            .then(function () { return serviceResets("network", skipped); });
+    }
+    // SERVICE_RESETS' calls for a level, each through its service.
+    function serviceResets(level, skipped) {
+        return SERVICE_RESETS.filter(function (c) { return c.level === level; }).reduce(function (p, c) {
+            var store = level === "locationPrivacy" ? "location" : level === "settings" ? "preferences"
+                : /certificate/.test(c.uri) ? "wifi" : "cellular";
+            return p.then(function () { return ask(c.uri, clone(c.params)); }).then(function (r) { needed(r, store, skipped); });
+        }, Promise.resolve());
     }
     function resetPreferences(skipped) {
         var keys = Object.keys(DEFAULT_PREFERENCES).filter(function (k) { return KEPT_PREFERENCES.indexOf(k) < 0; });
@@ -281,13 +449,16 @@ function createReset(deps) {
     var LIVE = {
         keyboard: resetKeyboard,
         homeScreen: resetLauncher,
-        locationPrivacy: resetLocation,
+        locationPrivacy: function (skipped) {
+            return resetLocation(skipped).then(function () { return serviceResets("locationPrivacy", skipped); });
+        },
         network: resetNetwork,
         settings: function (skipped) {
             return resetPreferences(skipped).then(function () { return resetNetwork(skipped); })
                 .then(function () { return resetKeyboard(skipped); })
                 .then(function () { return resetLauncher(skipped); })
-                .then(function () { return resetLocation(skipped); });
+                .then(function () { return LIVE.locationPrivacy(skipped); })
+                .then(function () { return serviceResets("settings", skipped); });
         }
     };
 
@@ -344,6 +515,7 @@ function createReset(deps) {
 
 module.exports = {
     SERVICE: SERVICE, GROUP: GROUP, METHODS: METHODS, LEVELS: LEVELS, STORES: STORES, TOKEN_MS: TOKEN_MS,
+    SERVICE_WRITES: SERVICE_WRITES, SERVICE_RESETS: SERVICE_RESETS, LIVE_URIS: LIVE_URIS,
     DEFAULT_PREFERENCES: DEFAULT_PREFERENCES, KEPT_PREFERENCES: KEPT_PREFERENCES, SYSTEM_SETTINGS: SYSTEM_SETTINGS,
     CONFIRM_REQUIRED: CONFIRM_REQUIRED, BAD_TOKEN: BAD_TOKEN, DENIED: DENIED, FAILED: FAILED,
     createReset: createReset

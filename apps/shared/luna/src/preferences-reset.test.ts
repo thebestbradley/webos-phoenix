@@ -150,7 +150,7 @@ const REVIEWED_DYNAMIC: Record<string, number> = {
     "shell/qml/Phoenix/Lsm/LsmSystemStatus.qml": 1,            // _savePref(key): its callers' literals scanned
     "services/hardware/hardwareservice.js": 1,                 // its own method's name in METHODS (not the system's)
     "services/updates/updatesservice.js": 1,                   // its own method's name in METHODS (not the system's)
-    "services/reset/reset.js": 3,                              // the reset itself: DEFAULT_PREFERENCES' keys
+    "services/reset/reset.js": 6,                              // the reset itself (DEFAULT_PREFERENCES' keys) and its SERVICE_WRITES table
 };
 
 describe("Reset All Settings: every saved preference", () => {

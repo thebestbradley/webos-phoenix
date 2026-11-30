@@ -2,13 +2,34 @@
     "appId": "org.webosphoenix.service.reset",
     "type": "regular",
     "trustLevel": "oem",
-    "allowedNames": ["org.webosphoenix.service.reset"],
+    "allowedNames": [
+        "org.webosphoenix.service.reset"
+    ],
     "permissions": [
         {
             "service": "org.webosphoenix.service.reset",
-            "outbound": ["com.webos.service.systemservice", "com.webos.settingsservice", "com.webos.service.wifi",
-                         "com.webos.service.vpn", "com.palm.wan", "com.palm.telephony", "org.webosphoenix.shellhost",
-                         "org.webosphoenix.service.location", "org.webosphoenix.service.oauth", "org.webosphoenix.service.index"]
+            "outbound": [
+                "com.webos.service.systemservice",
+                "com.webos.settingsservice",
+                "com.webos.service.wifi",
+                "com.webos.service.vpn",
+                "com.palm.wan",
+                "com.palm.telephony",
+                "org.webosphoenix.shellhost",
+                "org.webosphoenix.service.location",
+                "org.webosphoenix.service.oauth",
+                "org.webosphoenix.service.index",
+                "com.webos.service.audio",
+                "com.webos.service.bluetooth2",
+                "com.webos.service.connectionmanager",
+                "com.webos.service.location",
+                "org.webosphoenix.tethering",
+                "com.palm.certificatemanager",
+                "org.webosphoenix.clipboard",
+                "org.webosphoenix.trackers",
+                "com.palm.update",
+                "org.webosphoenix.hardware"
+            ]
         }
     ]
 }

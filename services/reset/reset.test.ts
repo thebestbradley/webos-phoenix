@@ -44,6 +44,19 @@ function fresh() {
         launcher: "mine" as "mine" | "default",
         location: ["org.webosphoenix.weather", "org.webosphoenix.assistant"],
         oauth: true, index: true,
+        // What Settings writes to services other than the preferences (each
+        // set away from its default), and what Reset All Settings keeps.
+        audio: { volume: 15, muted: true, streams: { pringtones: 5, palerts: 6, pmedia: 7, pfeedback: 8 } as Record<string, number> },
+        radios: { wifi: false, bluetooth: true, offline: true },
+        paired: ["00:1d:fe:10:20:01"],
+        handlers: { gps: false, network: false },
+        hotspot: { wifi: true, usb: true },
+        certificates: { trustChanged: true },
+        clipboard: { enabled: false, keyboardKey: false, maxItems: 10, keepFor: "forever", clearOnLock: true, sensitive: "skip",
+                     detectSecrets: false, excludedApps: ["com.example"] } as Record<string, Any>,
+        trackers: { enabled: false, sensitivity: "high", mode: "low-power" },
+        updates: { autoDownload: false, channel: "beta" },
+        hardware: { reportEnabled: true },
     };
 }
 type State = ReturnType<typeof fresh>;
@@ -73,6 +86,23 @@ function fakeBus(s: State, without: string[] = []) {
         "org.webosphoenix.service.location/removePermission": (p) => { s.location = s.location.filter((a) => a !== p.appId); return ok(); },
         "org.webosphoenix.service.oauth/wipe": () => { s.oauth = false; return ok(); },
         "org.webosphoenix.service.index/wipe": () => { s.index = false; return ok(); },
+        "com.webos.service.audio/master/setVolume": (p) => { s.audio.volume = p.volume; return ok(); },
+        "com.webos.service.audio/master/muteVolume": (p) => { s.audio.muted = p.mute; return ok(); },
+        "com.webos.service.audio/setInputVolume": (p) => { s.audio.streams[p.streamType] = p.volume; return ok(); },
+        "com.webos.service.wifi/setstate": (p) => { s.radios.wifi = p.state === "enabled"; return ok(); },
+        "com.webos.service.bluetooth2/adapter/setState": (p) => { s.radios.bluetooth = p.powered; return ok(); },
+        "com.webos.service.bluetooth2/adapter/unpair": (p) => { s.paired = s.paired.filter((a) => a !== p.address); return ok(); },
+        "com.webos.service.connectionmanager/setstate": (p) => { s.radios.offline = p.offlineMode === "enabled"; return ok(); },
+        "com.webos.service.location/setState": (p) => { (s.handlers as Any)[p.Handler] = p.state; return ok(); },
+        "org.webosphoenix.tethering/setWifi": (p) => { s.hotspot.wifi = p.enabled; return ok(); },
+        "org.webosphoenix.tethering/setUsb": (p) => { s.hotspot.usb = p.enabled; return ok(); },
+        "com.palm.certificatemanager/restorecertificates": () => { s.certificates.trustChanged = false; return ok(); },
+        "org.webosphoenix.clipboard/setSettings": (p) => { Object.assign(s.clipboard, p); return ok(); },
+        "org.webosphoenix.trackers/setEnabled": (p) => { s.trackers.enabled = p.enabled; return ok(); },
+        "org.webosphoenix.trackers/setSensitivity": (p) => { s.trackers.sensitivity = p.sensitivity; return ok(); },
+        "org.webosphoenix.trackers/setScanMode": (p) => { s.trackers.mode = p.mode; return ok(); },
+        "com.palm.update/setPreferences": (p) => { Object.assign(s.updates, p); return ok(); },
+        "org.webosphoenix.hardware/setPreferences": (p) => { Object.assign(s.hardware, p); return ok(); },
     };
     return {
         calls,
@@ -290,6 +320,40 @@ describe("org.webosphoenix.service.reset: what each level clears and keeps", () 
             expect(d.state.prefs[k], k).toEqual(D[k]);
         }
         expect(d.state.prefs.accessibility).toMatchObject({ textSize: 100, reduceMotion: false });
+    });
+
+    it("Reset All Settings resets every setting Settings writes to a service, through that service", async () => {
+        const d = device();
+        await d.run("resetSettings");
+        // Sounds & Ringtones: the volumes and "Mute all sounds" (com.webos.service.audio).
+        expect(d.state.audio).toEqual({ volume: 60, muted: false, streams: { pringtones: 80, palerts: 70, pmedia: 60, pfeedback: 50 } });
+        // The radios on and off as on a new device, airplane mode off; the Bluetooth pairings kept (as iOS keeps them).
+        expect(d.state.radios).toEqual({ wifi: true, bluetooth: false, offline: false });
+        expect(d.state.paired).toEqual(["00:1d:fe:10:20:01"]);
+        // Location Services on (Reset Location & Privacy's too).
+        expect(d.state.handlers).toEqual({ gps: true, network: true });
+        // Personal Hotspot off, the system certificates' trust as shipped (Reset Network Settings' too).
+        expect(d.state.hotspot).toEqual({ wifi: false, usb: false });
+        expect(d.state.certificates.trustChanged).toBe(false);
+        // The clipboard's settings (its clips are data, kept), tracker detection, automatic updates, the hardware report.
+        expect(d.state.clipboard).toEqual({ enabled: true, keyboardKey: true, maxItems: 100, keepFor: "week", clearOnLock: false,
+                                            sensitive: "mask", detectSecrets: true, excludedApps: [] });
+        expect(d.state.trackers).toEqual({ enabled: true, sensitivity: "medium", mode: "balanced" });
+        expect(d.state.updates).toEqual({ autoDownload: true, channel: "beta" });
+        expect(d.state.hardware).toEqual({ reportEnabled: false });
+    });
+
+    it("Reset Network Settings and Reset Location & Privacy reset their services' settings too, and nothing else", async () => {
+        let d = device();
+        await d.run("resetNetworkSettings");
+        expect(d.state.hotspot).toEqual({ wifi: false, usb: false });
+        expect(d.state.certificates.trustChanged).toBe(false);
+        expect(d.state.audio.volume).toBe(15);
+        expect(d.state.handlers).toEqual({ gps: false, network: false });
+        d = device();
+        await d.run("resetLocationPrivacy");
+        expect(d.state.handlers).toEqual({ gps: true, network: true });
+        expect(d.state.radios).toEqual({ wifi: false, bluetooth: true, offline: true });
     });
 
     it("a service the device does not have is skipped and named; the rest is done", async () => {

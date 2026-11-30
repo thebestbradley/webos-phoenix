@@ -170,3 +170,35 @@ describe("a security policy's last try in the simulator", () => {
         }
     });
 });
+
+describe("Reset All Settings in the simulator: the services' settings", () => {
+    it("makes the device service's calls (SERVICE_RESETS)", () => {
+        const rt = (window as unknown as { __phoenixRuntime: Any }).__phoenixRuntime;
+        const dev = require(resolve(REPO, "services/reset/reset.js")) as { SERVICE_RESETS: unknown[] };
+        expect(rt.resetServiceCalls).toEqual(JSON.parse(JSON.stringify(dev.SERVICE_RESETS)));
+    });
+
+    it("volumes and Mute all sounds, the radios, Location Services, the clipboard, tracker detection: back as new", async () => {
+        const A = "luna://com.webos.service.audio/";
+        await luna(A + "master/setVolume", { soundOutput: "alsa", volume: 15 });
+        await luna(A + "master/muteVolume", { soundOutput: "alsa", mute: true });
+        await luna(A + "setInputVolume", { streamType: "pringtones", volume: 5 });
+        await luna("luna://com.webos.service.wifi/setstate", { state: "disabled" });
+        await luna("luna://com.webos.service.bluetooth2/adapter/setState", { powered: true });
+        await luna("luna://com.webos.service.connectionmanager/setstate", { offlineMode: "enabled" });
+        await luna("luna://com.webos.service.location/setState", { Handler: "gps", state: false });
+        await luna("luna://org.webosphoenix.clipboard/setSettings", { maxItems: 10, clearOnLock: true });
+        await luna("luna://org.webosphoenix.trackers/setSensitivity", { sensitivity: "high" });
+        const before = await luna(A + "master/getVolume");
+        expect(before.volumeStatus).toMatchObject({ volume: 15, muted: true });
+        await deviceReset.run("resetSettings", await deviceReset.confirmation("resetSettings"));
+        expect((await luna(A + "master/getVolume")).volumeStatus).toMatchObject({ volume: 60, muted: false });
+        expect((await luna(A + "getInputVolume", { streamType: "pringtones" })).volume).toBe(80);
+        expect((await luna("luna://com.webos.service.wifi/getstatus")).status).not.toBe("serviceDisabled");
+        expect((await luna("luna://com.webos.service.bluetooth2/adapter/getStatus")).adapters?.[0]?.powered).toBe(false);
+        expect((await luna("luna://com.webos.service.connectionmanager/getstatus")).offlineMode).toBe("disabled");
+        expect((await luna("luna://com.webos.service.location/getState", { Handler: "gps" })).state).toBe(true);
+        expect((await luna("luna://org.webosphoenix.clipboard/getSettings")).settings).toMatchObject({ maxItems: 100, clearOnLock: false });
+        expect((await luna("luna://org.webosphoenix.trackers/getStatus")).sensitivity).toBe("medium");
+    });
+});
