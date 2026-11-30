@@ -746,19 +746,22 @@ function createFakeDrives(options) {
     // Forms, shortcuts: application/vnd.google-apps.*) have no size or
     // checksum; a file shared with the person from someone else's folder
     // has no parents they may see (Drive v3 leaves out the ones the person
-    // cannot reach); one they may only view has canEdit false.
+    // cannot reach); one they may only view has canEdit false; one someone
+    // else owns (shared with them, or n.owner) has canTrash false: in My
+    // Drive only the owner puts a file in the trash.
     function gfile(n) {
         const t = trees.googledrive;
         const mime = n.type === "folder" ? FOLDER : n.mime || (/\.png$/.test(n.name) ? "image/png" : "text/plain");
         const up = n.parent && t.nodes.get(n.parent);
         const o = { id: n.id === t.root.id ? "gd-root" : n.id, name: n.name || "My Drive", mimeType: mime,
                     modifiedTime: new Date(n.mtime).toISOString(), version: String(n.version), parents: n.parent && !(up && up.foreign) ? [n.parent] : [],
-                    capabilities: { canEdit: !n.viewOnly }, webViewLink: "https://drive.google.com/file/d/" + n.id + "/view" };
+                    capabilities: { canEdit: !n.viewOnly, canTrash: !othersOwn(n) }, webViewLink: "https://drive.google.com/file/d/" + n.id + "/view" };
         if (n.type === "file" && !/^application\/vnd\.google-apps\./.test(mime)) { o.size = String(n.bytes.length); o.md5Checksum = t.md5(n); }
         if (n.shortcutTo) o.shortcutDetails = { targetId: n.shortcutTo, targetMimeType: gfile(t.nodes.get(n.shortcutTo)).mimeType };
         if (n.sharedWithMe) o.sharedWithMeTime = new Date(n.mtime).toISOString();
         return o;
     }
+    const othersOwn = (n) => !!(n.owner || n.sharedWithMe);
     const gdErr = (res, status, reason, message) => send(res, status, { error: { code: status, message: message || reason, errors: [{ reason, message: message || reason }] } });
     // What Drive v3 takes, as Google documents it, so that a request Google
     // would refuse is refused here too (HTTP 400): the File resource's fields
@@ -940,6 +943,8 @@ function createFakeDrives(options) {
         const full = () => { if (gd.quotaFull) gdErr(res, 403, "storageQuotaExceeded"); return gd.quotaFull; };
         // A folder to make a file in: My Drive, or one the token reaches.
         const into = (id) => { const n = gnode(id); return n && (n === t.root || reach(n)) ? n : null; };
+        // A folder the person may only view: Google refuses a file made in it (insufficientFilePermissions).
+        const viewOnlyDir = (dir) => { if (dir && dir.viewOnly) gdErr(res, 403, "insufficientFilePermissions"); return !!(dir && dir.viewOnly); };
         if ((m = /^\/gdrive\/upload\/drive\/v3\/files(?:\/([^/]+))?$/.exec(u.pathname))) {
             const type = u.searchParams.get("uploadType");
             const ok = gdChecked(res, u, m[1] ? "update" : "create", "file");
@@ -948,12 +953,18 @@ function createFakeDrives(options) {
             if (type === "multipart") return slow(body.length, () => {
                 const [meta, bytes] = related(req, body);
                 let n;
-                if (m[1]) { n = gnode(m[1]); if (!n || !reach(n)) return gdErr(res, 404, "notFound"); n.bytes = Buffer.from(bytes); n.version++; n.mtime = Date.now(); }
-                else { const dir = into(meta.parents[0]); if (!dir) return gdErr(res, 404, "notFound"); n = mine(t.add(dir.id, meta.name, "file", bytes)); }
+                if (m[1]) {
+                    n = gnode(m[1]); if (!n || !reach(n)) return gdErr(res, 404, "notFound");
+                    if (n.viewOnly) return gdErr(res, 403, "insufficientFilePermissions");
+                    n.bytes = Buffer.from(bytes); n.version++; n.mtime = Date.now();
+                } else { const dir = into(meta.parents[0]); if (!dir) return gdErr(res, 404, "notFound"); if (viewOnlyDir(dir)) return; n = mine(t.add(dir.id, meta.name, "file", bytes)); }
                 return send(res, 200, gdPick(gfile(n), ok.mask));
             });
             if (type === "resumable") {
-                if (m[1] ? !(gnode(m[1]) && reach(gnode(m[1]))) : !into((JSON.parse(body.toString("utf8") || "{}").parents || [])[0])) return gdErr(res, 404, "notFound");
+                const dest = m[1] ? null : into((JSON.parse(body.toString("utf8") || "{}").parents || [])[0]);
+                if (m[1] ? !(gnode(m[1]) && reach(gnode(m[1]))) : !dest) return gdErr(res, 404, "notFound");
+                if (m[1] && gnode(m[1]).viewOnly) return gdErr(res, 403, "insufficientFilePermissions");
+                if (viewOnlyDir(dest)) return;
                 const id = crypto.randomBytes(6).toString("hex");
                 resumables.set(id, { id: m[1], meta: JSON.parse(body.toString("utf8") || "{}"), have: 0, parts: [], mine, mask: ok.mask });
                 return send(res, 200, "", { Location: fake.origin + "/gdrive-resumable/" + id });
@@ -986,6 +997,7 @@ function createFakeDrives(options) {
             if (b.mimeType !== FOLDER && full()) return;
             const parent = into(b.parents[0]);
             if (!parent) return gdErr(res, 404, "notFound");
+            if (viewOnlyDir(parent)) return;
             return send(res, 200, gdPick(gfile(mine(t.add(parent.id, b.name, b.mimeType === FOLDER ? "folder" : "file", Buffer.alloc(0)))), ok.mask));
         }
         if ((m = /^\/gdrive\/drive\/v3\/files\/([^/]+)(\/copy|\/export)?$/.exec(u.pathname))) {
@@ -1000,6 +1012,7 @@ function createFakeDrives(options) {
                 const b = JSON.parse(body.toString("utf8"));
                 const dir = into(b.parents[0]);
                 if (!dir) return gdErr(res, 404, "notFound");
+                if (viewOnlyDir(dir)) return;
                 return send(res, 200, gdPick(gfile(mine(t.copy(n, dir.id, b.name))), ok.mask));
             }
             // Google's documents export up to 10 MB (exportSizeLimitExceeded past it); the rest have no bytes to download.
@@ -1017,6 +1030,7 @@ function createFakeDrives(options) {
                 const b = JSON.parse(body.toString("utf8") || "{}");
                 // One the person may only view: Google refuses a change (insufficientFilePermissions).
                 if (n.viewOnly) return gdErr(res, 403, "insufficientFilePermissions");
+                if (b.trashed && othersOwn(n)) return gdErr(res, 403, "insufficientFilePermissions", "The user does not have sufficient permissions for this file.");
                 if (b.trashed) { n.trashed = true; fake.trashed = (fake.trashed || 0) + 1; return send(res, 200, gdPick(gfile(n), ok.mask)); }
                 const add = u.searchParams.get("addParents"), remove = (u.searchParams.get("removeParents") || "").split(",").filter(Boolean);
                 // A file has one parent (Drive's single-parent model): adding one
@@ -1025,6 +1039,7 @@ function createFakeDrives(options) {
                 if (add) {
                     const dir = into(add);
                     if (!dir) return gdErr(res, 404, "notFound");
+                    if (viewOnlyDir(dir)) return;
                     n.parent = dir.id;
                     fake.gdMoves = (fake.gdMoves || 0) + 1;
                 }

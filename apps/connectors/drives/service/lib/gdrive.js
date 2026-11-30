@@ -338,11 +338,16 @@ function createGdrive(ctx, opts) {
             var type = source.mimeType || "application/octet-stream";
             return Promise.all([resolve(parent), exists(p)]).then(function (r) {
                 var pm = r[0], there = r[1] ? meta[p] : null;
-                var folderId = into(pm, parent);
                 if (there && !o.overwrite) throw kit.fileError(E.EXISTS, "Already exists: " + p);
                 if (there && there.mimeType === FOLDER) throw kit.fileError(E.IS_DIR, "A folder has this name: " + p);
                 if (there && isGoogleKind(there.mimeType))
                     throw kit.fileError(E.PERMISSION, p + " is a Google document: edit it in Google Drive, or save this under another name");
+                // One the person may only view (readOnly in the listing): refused here, not after its bytes are sent.
+                if (there && there.capabilities && there.capabilities.canEdit === false)
+                    throw kit.fileError(E.PERMISSION, p + " is shared with you to view only: save this under another name, in a folder of yours");
+                // A file there is updated by its id, in whatever folder it is at Google
+                // (one under Shared with me included); only a new one needs a folder to go in.
+                var folderId = there ? null : into(pm, parent);
                 var target = there ? upload + "/files/" + encodeURIComponent(contentId(there)) : upload + "/files";
                 var method = there ? "PATCH" : "POST";
                 var metadata = there ? {} : { name: name, parents: [folderId] };

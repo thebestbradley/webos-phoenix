@@ -834,6 +834,115 @@ describe("OAuth drives", () => {
             }
         });
 
+        it("all your Drive: a file shared with the person that they may edit, saved over under Shared with me, is saved (by its id; no folder of theirs needed)", async () => {
+            const t = gt();
+            const eves = Object.assign(t.add("elsewhere", "Eve's drafts", "folder"), { foreign: true });
+            const draft = Object.assign(t.add(eves.id, "draft-over.txt", "file", Buffer.from("first\n")), { sharedWithMe: true });
+            try {
+                const w = await world({ clients: allClients() });
+                const { id } = await signedIn(w, "drive", "gd-shared-over");
+                const listed = (await w.methods.listFiles({ accountId: id, path: "/Shared with me" })).entries.find((e: any) => e.name === "draft-over.txt");
+                expect(listed.readOnly).toBeFalsy();
+                w.files.data["/media/internal/over.txt"] = new Uint8Array(Buffer.from("second\n"));
+                const r = await w.methods.uploadFile({ accountId: id, from: "/media/internal/over.txt", to: "/Shared with me/draft-over.txt", overwrite: true });
+                expect(r.returnValue, JSON.stringify(r)).toBe(true);
+                expect(draft.bytes.toString()).toBe("second\n");
+                expect(draft.parent).toBe(eves.id);
+            } finally {
+                t.remove(eves);
+            }
+        });
+
+        // What the listing says (readOnly) and what each change does, for each kind of
+        // item under Shared with me and in a folder of the person's own. Google's rules
+        // (the stand-in has them): canEdit false refuses a change to the file or a file
+        // made in the folder; only the owner puts a file in the trash (canTrash); a file
+        // shared from another's folder has one parent, the owner's (single-parent model).
+        it("all your Drive: each change to each kind of item under Shared with me, and one's own, as the listing's readOnly says", async () => {
+            const t = gt();
+            const mineDir = t.mkdirp("/Matrix");
+            t.mkdirp("/Matrix/dest"); t.mkdirp("/Matrix/copies");
+            t.add(mineDir.id, "own.txt", "file", Buffer.from("own\n"));
+            const eves = Object.assign(t.add("elsewhere", "Eve's matrix", "folder"), { foreign: true });
+            const shared = (name: string, type: string, extra: any) =>
+                Object.assign(t.add(eves.id, name, type, type === "file" ? Buffer.from(name + "\n") : null), { sharedWithMe: true }, extra);
+            shared("m-edit.txt", "file", {});
+            shared("m-view.txt", "file", { viewOnly: true });
+            const team = shared("M Team", "folder", {});
+            Object.assign(t.add(team.id, "team-notes.txt", "file", Buffer.from("notes\n")), { owner: "eve" });
+            const look = shared("M Look", "folder", { viewOnly: true });
+            Object.assign(t.add(look.id, "look.txt", "file", Buffer.from("look\n")), { owner: "eve", viewOnly: true });
+            const S = "/Shared with me";
+            const items: Record<string, string> = {
+                own: "/Matrix/own.txt", edit: S + "/m-edit.txt", view: S + "/m-view.txt", virtual: S,
+                teamDir: S + "/M Team", lookDir: S + "/M Look", teamFile: S + "/M Team/team-notes.txt", lookFile: S + "/M Look/look.txt"
+            };
+            try {
+                const w = await world({ clients: allClients() });
+                const { id } = await signedIn(w, "drive", "gd-shared-matrix");
+                w.files.data["/media/internal/m.txt"] = new Uint8Array(Buffer.from("new bytes\n"));
+                const codeName = (c: number) => Object.keys(E).find((k) => (E as any)[k] === c) || String(c);
+                const res = async (p: Promise<any>) => { const r = await p; return r.returnValue ? "ok" : codeName(r.errorCode); };
+                const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
+                const dirOf = (p: string) => p.slice(0, p.lastIndexOf("/")) || "/";
+                const ops: Record<string, (p: string) => Promise<string>> = {
+                    stat: async (p) => {
+                        const r = await w.methods.statFile({ accountId: id, path: p });
+                        return r.returnValue ? (r.entry.readOnly ? "ok ro" : "ok rw") : codeName(r.errorCode);
+                    },
+                    list: async (p) => {
+                        const r = await w.methods.listFiles({ accountId: id, path: p });
+                        return r.returnValue ? "ok " + r.entries.map((e: any) => e.name).filter((n: string) => /^(m-|M |team-|look)/.test(n)).sort().join(",") : codeName(r.errorCode);
+                    },
+                    overwrite: (p) => res(w.methods.uploadFile({ accountId: id, from: "/media/internal/m.txt", to: p, overwrite: true })),
+                    createIn: (p) => res(w.methods.uploadFile({ accountId: id, from: "/media/internal/m.txt", to: p + "/made-here.txt" })),
+                    mkdirIn: (p) => res(w.methods.makeFolder({ accountId: id, path: p + "/Made here" })),
+                    // Renamed in its folder, then back.
+                    rename: async (p) => {
+                        const to = dirOf(p) + "/" + "renamed " + base(p);
+                        const r = await res(w.methods.moveFile({ accountId: id, from: p, to }));
+                        if (r === "ok") expect(await res(w.methods.moveFile({ accountId: id, from: to, to: p }))).toBe("ok");
+                        return r;
+                    },
+                    // Moved to a folder of the person's, then back.
+                    move: async (p) => {
+                        const to = "/Matrix/dest/" + base(p);
+                        const r = await res(w.methods.moveFile({ accountId: id, from: p, to }));
+                        if (r === "ok") expect(await res(w.methods.moveFile({ accountId: id, from: to, to: p }))).toBe("ok");
+                        return r;
+                    },
+                    copy: (p) => res(w.methods.copyFile({ accountId: id, from: p, to: "/Matrix/copies/" + base(p) })),
+                    remove: (p) => res(w.methods.removeFile({ accountId: id, path: p }))
+                };
+                const got: Record<string, Record<string, string>> = {};
+                for (const op of Object.keys(ops)) {
+                    got[op] = {};
+                    for (const k of Object.keys(items)) {
+                        // What a kind of item has no such thing for: list of a file, a nested one moved out.
+                        if (op === "list" && !/virtual|Dir$/.test(k)) continue;
+                        if ((op === "move" || op === "rename" || op === "copy") && /^(team|look)File$/.test(k)) continue;
+                        got[op][k] = await ops[op](items[k]);
+                    }
+                }
+                expect(got).toEqual({
+                    stat:      { own: "ok rw", edit: "ok rw", view: "ok ro", virtual: "ok ro", teamDir: "ok rw", lookDir: "ok ro", teamFile: "ok rw", lookFile: "ok ro" },
+                    list:      { virtual: "ok M Look,M Team,m-edit.txt,m-view.txt", teamDir: "ok team-notes.txt", lookDir: "ok look.txt" },
+                    overwrite: { own: "ok", edit: "ok", view: "PERMISSION", virtual: "IS_DIR", teamDir: "IS_DIR", lookDir: "IS_DIR", teamFile: "ok", lookFile: "PERMISSION" },
+                    createIn:  { own: "NOT_DIR", edit: "NOT_DIR", view: "NOT_DIR", virtual: "PERMISSION", teamDir: "ok", lookDir: "PERMISSION", teamFile: "NOT_DIR", lookFile: "NOT_DIR" },
+                    mkdirIn:   { own: "NOT_DIR", edit: "NOT_DIR", view: "NOT_DIR", virtual: "PERMISSION", teamDir: "ok", lookDir: "PERMISSION", teamFile: "NOT_DIR", lookFile: "NOT_DIR" },
+                    rename:    { own: "ok", edit: "ok", view: "PERMISSION", virtual: "PERMISSION", teamDir: "ok", lookDir: "PERMISSION" },
+                    move:      { own: "ok", edit: "PERMISSION", view: "PERMISSION", virtual: "PERMISSION", teamDir: "PERMISSION", lookDir: "PERMISSION" },
+                    copy:      { own: "ok", edit: "ok", view: "ok", virtual: "UNSUPPORTED", teamDir: "UNSUPPORTED", lookDir: "UNSUPPORTED" },
+                    remove:    { own: "ok", edit: "PERMISSION", view: "PERMISSION", virtual: "PERMISSION", teamDir: "PERMISSION", lookDir: "PERMISSION", teamFile: "PERMISSION", lookFile: "PERMISSION" }
+                });
+                // What was made in the team's folder is the person's: it goes to the trash.
+                expect(await res(w.methods.removeFile({ accountId: id, path: S + "/M Team/made-here.txt" }))).toBe("ok");
+            } finally {
+                t.remove(t.byPath("/Matrix"));
+                t.remove(eves);
+            }
+        });
+
         it("Drive's fields and parameters as Google has them: a field the File resource lacks is refused (400); Phoenix asks none, either access", async () => {
             // The stand-in refuses what Google refuses: "sharedWithMe" is a term of q, the field is sharedWithMeTime.
             const tok = fake.issueToken("googledrive", "https://www.googleapis.com/auth/drive", "phoenix@gdrive.test").access_token;
