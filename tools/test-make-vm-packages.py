@@ -670,6 +670,8 @@ def main():
         if bad:
             print("unknown targets: " + ",".join(bad))
             return 2
+        if a.keep_logs:
+            os.makedirs(a.keep_logs, exist_ok=True)  # local, 30 Nov 2026: a missing DIR crashed the copy
         boot(a.boot, a.arch, ts, a.timeout, a.keep_logs)
     else:
         test_boot_state()
