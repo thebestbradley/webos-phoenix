@@ -84,6 +84,13 @@ Item {
     // configures it; --zoom: the screen shown smaller than its pixels.
     readonly property var simDeviceProfile: typeof simDevice !== "undefined" && simDevice && simDevice.id ? simDevice : null
     readonly property real zoom: typeof simZoom !== "undefined" && simZoom > 0 ? simZoom : 1
+    // The panel's pixels per mm (its diagonal), and a keyboard under the
+    // screen in those pixels (phoenix-sim makes the window that much
+    // taller: sim/main.cpp).
+    readonly property real panelPixelsPerMm: simDeviceProfile
+        ? Math.sqrt(Math.pow(simDeviceProfile.panel.width, 2) + Math.pow(simDeviceProfile.panel.height, 2)) / simDeviceProfile.diagonal / 25.4 : 0
+    readonly property int keyboardHeight: simDeviceProfile && simDeviceProfile.keyboard
+        ? Math.round(simDeviceProfile.keyboard.height * panelPixelsPerMm) : 0
     // The device's buttons: a profile's (device-profiles.json, and the
     // ringer switch where its device.json has one), else all of them.
     function hasButton(id) {
@@ -91,6 +98,9 @@ Item {
             return true;
         if (id === "ringer")
             return DeviceConfig.hasRingerSwitch;
+        // A keyboard built in is never attached or detached.
+        if (id === "keyboard")
+            return !DeviceConfig.builtInKeyboard;
         if (id === "power" || id === "volumeUp" || id === "volumeDown")
             return (simDeviceProfile.buttons || []).indexOf(id) >= 0;
         return true;
@@ -128,7 +138,7 @@ Item {
     // The screen (upright, legacy pixels) at this size; the window turns it
     // as the device is held.
     function resizeScreen(width, height) {
-        var w = Math.round(width * shell.effectiveDensity * root.zoom), h = Math.round(height * shell.effectiveDensity * root.zoom);
+        var w = Math.round(width * shell.effectiveDensity * root.zoom), h = Math.round((height * shell.effectiveDensity + root.keyboardHeight) * root.zoom);
         if (sideways) {
             var t = w;
             w = h;
@@ -178,14 +188,49 @@ Item {
         + (zoom !== 1 ? qsTr(", shown at %1%").arg(Math.round(zoom * 100)) : "")
     onScreenInfoChanged: if (typeof simChrome !== "undefined" && simChrome) simChrome.setScreenInfo(screenInfo)
 
+    // The device as held: its screen, and below it the keyboard a --device
+    // profile has (device-profiles.json "keyboard": the Clicks
+    // Communicator's), turned together.
     Item {
-        id: device
+        id: handset
         anchors.centerIn: parent
-        // The screen at its own pixels, shown at --zoom on the monitor.
+        // At the device's own pixels, shown at --zoom on the monitor.
         width: (root.sideways ? root.height : root.width) / root.zoom
         height: (root.sideways ? root.width : root.height) / root.zoom
         scale: root.zoom
         rotation: -root.deviceAngle
+
+    SimHardwareKeyboard {
+        id: hardwareKeyboardDrawing
+        objectName: "simHardwareKeyboard"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        visible: root.keyboardHeight > 0
+        height: root.keyboardHeight
+        shell: shell
+        pixelsPerMm: root.panelPixelsPerMm
+        keyboardWidthMm: root.simDeviceProfile && root.simDeviceProfile.keyboard ? root.simDeviceProfile.keyboard.width : 0
+        layout: status.hardwareKeyboardPrefs && status.hardwareKeyboardPrefs.layout ? status.hardwareKeyboardPrefs.layout : "auto"
+        keySurface: Object.keys(DeviceConfig.keySurface).length > 0
+        orange: DeviceConfig.orangeKey !== ""
+    }
+    // Its Orange characters, where the device's device.json has none (the
+    // Communicator's legends are not known yet: SimHardwareKeyboard).
+    Binding {
+        target: shell.keyboardAccess
+        property: "alternates"
+        value: hardwareKeyboardDrawing.alternates
+        when: root.keyboardHeight > 0 && Object.keys(DeviceConfig.keyboardAlternates).length === 0
+    }
+
+    Item {
+        id: device
+        // The screen at its own pixels.
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: parent.height - root.keyboardHeight
 
         Shell {
             id: shell
@@ -409,6 +454,7 @@ Item {
                 PathSvg { path: root.screenMaskPath(screenMask.width, screenMask.height) }
             }
         }
+    }
     }
     // The mask's outline (SVG): the screen's rectangle, and inside it the
     // rounded rectangle the panel shows (even-odd: the corners between them
@@ -1085,6 +1131,8 @@ Item {
         { id: "keyboard", menu: "device", text: qsTr("Attach or Detach Hardware Keyboard"), keys: ["Ctrl+Shift+K"], icon: "keyboard",
           tip: qsTr("Attached, the on-screen keyboard stays down when a text field takes the focus"),
           label: function () { return status.hardwareKeyboard ? qsTr("Detach Hardware Keyboard") : qsTr("Attach Hardware Keyboard"); },
+          // Not a keyboard built into the device (DeviceConfig.builtInKeyboard).
+          enabled: function () { return !DeviceConfig.builtInKeyboard; },
           run: function () { status.hardwareKeyboard = !status.hardwareKeyboard; } },
         // The on-screen keyboard up or down. It types into the field with
         // the focus (as on the device, it has nothing to type into

@@ -15,7 +15,7 @@ qt_add_qml_module(phoenix-native
     SOURCES keyinjector.h keyinjector.cpp keytext.h fonttools.h fonttools.cpp hidpi.h hidpi.cpp deviceconfig.h deviceconfig.cpp
             childprocess.h dictation.h dictation.cpp imagetools.h imagetools.cpp systemkeys.h systemkeys.cpp
             useractivity.h useractivity.cpp memorymonitor.h memorymonitor.cpp
-            keyboardaccess.h keyboardaccess.cpp cornermask.h cornermask.cpp
+            keyboardaccess.h keyboardaccess.cpp keysurfaceinput.h keysurfaceinput.cpp cornermask.h cornermask.cpp
             localmodels.h localmodels.cpp speech.h speech.cpp
             renderinfo.h renderinfo.cpp
             shelltranslator.h shelltranslator.cpp

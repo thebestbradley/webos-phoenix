@@ -121,6 +121,85 @@ its backend when hardware arrives.
   surface is read as a pointer or scroll device, and the code maps it to
   gestures.
 
+**Built (29 November 2026, `cloud/clicks-keyboard`).** In the simulator,
+tested; the device side is written and waits for units (GAPS V11).
+
+- **The profile:** `--device clicks-communicator`
+  (`meta-phoenix/recipes-phoenix/phoenix-device-config/files/`,
+  `clicks-communicator/device.json`; HARDWARE.md, "Device profiles"): the
+  panel 1080x1200 at 4.03", ~401 ppi, so density 2.25 by the shell's rule
+  (`Theme.densityFor`, as every profile), 480x533 legacy pixels in the phone
+  layout; 8 cores, 12 GB; the gesture bar on (no Home button); no corner or
+  cutout data, which the profile's notes say. The phone layout at this
+  nearly square shape needed no change: the status bar, a four-column
+  launcher, the cards, the dashboard and Just Type's field all fit.
+- **The keyboard:** `hardwareKeyboard.builtIn`, so it is always attached
+  and a field never brings the virtual keyboard up by itself (its button
+  above the gesture bar still does); Clicks' five layouts listed (QWERTY,
+  QWERTZ and AZERTY are the keyboard layer's; Korean and Arabic need an
+  input method it lacks). The simulator draws the keyboard under the
+  screen (`SimHardwareKeyboard.qml`, Phoenix's own drawing): a click types a
+  key through the platform's queue, as the keyboard does.
+- **The touch surface** (`KeySurface.qml`, one component for both kinds):
+  past 3 mm (half a key's pitch) a swipe locks to an axis; up or down it
+  scrolls what has the focus, with momentum after a flick (0.998 a ms,
+  UIScrollView's normal deceleration; a finger held still 40 ms before it
+  lifts makes no flick, as Android's VelocityTracker assumes then); sideways in a text field it moves the
+  cursor a character every 1.6 mm (a quarter key, as GAPS V4's cursor
+  control), selecting with Shift held; in card view sideways it moves
+  between the cards through `TrackpadSwipe`, and up or down does nothing. A
+  key pressed or held before the swipe locks makes the touch a key press;
+  once locked, the keyboard's keys are dropped until 150 ms after it ends,
+  so a swipe never types and a press never scrolls. The gain is 2.5 screen
+  mm per surface mm: a swipe across the ~25 mm of keys moves the content
+  about a screen.
+- **Backend:** `KeySurfaceInput` (Phoenix.Native) opens the evdev node
+  device.json's `keySurface.name` names, as a wheel (`REL_WHEEL` /
+  `REL_HWHEEL`, their high-resolution forms preferred) or a touch surface
+  (`ABS_MT_*` slot 0, or `ABS_X`/`ABS_Y` with `BTN_TOUCH`, in mm by the
+  kernel's resolution or `unitsPerMm`), grabbed so the compositor does not
+  make it a pointer. The name is empty until units ship; then it is one line
+  in device.json. The scroll reaches an app as a wheel event on its window
+  (the simulator's web view; on a device the app's Wayland surface,
+  `LsmWindowSource.scrollTarget`, not run). On a device the shell's own
+  keyboard is not the input method (maliit-server's is), so the shell
+  learns of an app's text field from luna-surfacemanager's input method
+  (`compositor.inputMethod.methods[displayId]`: `active` while an app's
+  `wl_text_model` is, `targetSurfaceItem` its surface;
+  `waylandtextmodel.cpp:140-212`), as `LsmWindowSource.inputFocusChanged`;
+  the cursor's arrows go to that surface with their evdev keycodes, a Shift
+  pressed around them to select (`LsmWindowSource.sendInputKey`; not run).
+- **webOS's keyboard:** Orange is the keyboard's Alt and Sym its Control, as
+  the Pre's (`WindowServer.cpp:619-625`, `PreKeymap.h:42`); Clicks' 123 key
+  is the Orange key (`orangeKey: "alt"`), and Sym has no known key yet
+  (`symKey: ""`). Shift and Orange latch for one key and lock pressed twice
+  (the Pre's, and Clicks' own guide for the 123 key); Shift latches on every
+  built-in keyboard, one with no Orange key known too (the Minimal Phone
+  2's), and a latched Shift shifts every key as a held one (Shift then `.`
+  is `>`); Orange types each
+  key's alternate (`hardwareKeyboard.alternates`; the simulator's legends
+  are Phoenix's own, after BlackBerry's, until Clicks' are known); Sym
+  alone shows the virtual keyboard's symbols, where the Pre's opened
+  WebKit's symbol picker; Shift or Orange pressed in card view or the
+  launcher opens Just Type at once (`OverlayWindowManager.cpp:981-985`),
+  and any letter did already.
+- **The backlight:** `phoenix-devices` lights the LED named in
+  `keyboardBacklight`, or any `*kbd_backlight`, as luna-sysmgr lit the
+  Pre's keypad (`DisplayManager::getKeypadBrightness`,
+  `DisplayManager.cpp:2098-2137`): at the display's maximum brightness,
+  less on a low battery without a charger, off while the display is dimmed
+  or off, in dock mode and outdoors. The simulator's drawing goes dark with
+  the screen. Following the ambient light more finely than "outdoors" is
+  left.
+- **The Minimal Phone 2** (same SoC; the owner, 29 November 2026) has a
+  profile beside it, `--device minimal-phone-2`: 3.92" 1080x1240, ~420 ppi,
+  density 2.25; a built-in QWERTY keyboard drawn with the same component;
+  no `keySurface` until its touch-capacitive keys are understood
+  (HARDWARE.md, "Device profiles").
+- **Left for hardware:** the surface's evdev name and kind, the keys
+  Orange and Sym send, Clicks' printed Orange legends, and how the panel is
+  mounted (`compositor.env` assumes upright); then a run on the device.
+
 ### 2. The notification light
 
 webOS had this: the LED throbber and Blink Notifications

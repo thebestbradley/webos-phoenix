@@ -459,6 +459,19 @@ int main(int argc, char *argv[])
             scale = std::max(1.0, std::round(ppi / 180 * 4) / 4);
         }
     }
+    // A device with its keyboard under the screen (device-profiles.json
+    // "keyboard", in mm: the Clicks Communicator): the window holds the
+    // keyboard's drawing below the screen too (sim.qml, SimHardwareKeyboard),
+    // at the panel's own pixels per mm.
+    if (!device.isEmpty() && device.value(QStringLiteral("keyboard")).isObject()) {
+        const double ppmm = std::hypot(display.width(), display.height())
+            / device.value(QStringLiteral("diagonal")).toDouble(1) / 25.4;
+        const int keyboard = qRound(device.value(QStringLiteral("keyboard")).toObject().value(QStringLiteral("height")).toDouble() * ppmm);
+        if (size.height() == display.height())
+            size.rheight() += keyboard;
+        else
+            size.rwidth() += keyboard;
+    }
     // --zoom: the screen at a fraction of its size on the monitor (sim.qml
     // scales the device; the shell lays out at the device's pixels).
     double zoom = 1;

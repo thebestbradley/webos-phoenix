@@ -249,5 +249,24 @@ int backlightRaw(int percent, int maxRaw)
     return std::max(1, (percent * maxRaw + 50) / 100);
 }
 
+int keypadBrightness(const DisplayReport &display, int maximumBrightness, int batteryPercent, bool charging,
+                     int lightRegion)
+{
+    if (display.state != "on" || display.dockMode)
+        return 0;
+    int b = maximumBrightness;
+    if (!charging) {
+        if (batteryPercent < 30)
+            b -= 5;
+        if (batteryPercent < 20)
+            b -= 5;
+        if (batteryPercent < 10)
+            b -= 10;
+    }
+    if (lightRegion == 4)
+        b = 0;
+    return std::max(0, std::min(100, b));
+}
+
 } // namespace devices
 } // namespace phoenix

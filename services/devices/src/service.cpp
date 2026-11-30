@@ -117,6 +117,7 @@ bool DeviceService::attach(LSError *error)
     readSwitches();
     alsFollowDisplay();
     accelFollowDisplay();
+    keyboardLightFollow();
     return true;
 }
 
@@ -244,6 +245,7 @@ bool DeviceService::readPower()
         return false;
     const bool charger = now.charger != m_supply.charger || now.charging != m_supply.charging;
     m_supply = now;
+    keyboardLightFollow();
     if (charger)
         signal("luna://com.palm.power/com/palm/power/USBDockStatus", chargerJson());
     signal("luna://com.palm.power/com/palm/power/batteryStatus", batteryJson());
@@ -503,6 +505,7 @@ bool DeviceService::onShellReport(LSHandle *sh, LSMessage *msg, void *ctx)
         self->m_hw.backlight->setPercent(next.state == "off" ? 0 : next.brightness);
     if (next.state != before.state)
         self->alsFollowDisplay();
+    self->keyboardLightFollow();
     // On every report, not only a change of state (as it has always run): it
     // does nothing unless the accelerometer should start or stop.
     self->accelFollowDisplay();
@@ -842,7 +845,8 @@ bool DeviceService::onAlsStatus(LSHandle *sh, LSMessage *msg, void *ctx)
 
 void DeviceService::lightReading(int lux)
 {
-    m_light.update(lux, m_holds.alsDisabled > 0);
+    if (m_light.update(lux, m_holds.alsDisabled > 0))
+        keyboardLightFollow();
     post(AlsStatus, "{\"returnValue\":true,\"current\":" + std::to_string(m_light.current()) + ",\"region\":"
                     + std::to_string(m_light.region()) + "}");
 }
@@ -923,6 +927,7 @@ void DeviceService::attachProbe(DeviceProbe *probe, HotplugMonitor *monitor)
     m_probe = probe;
     m_monitor = monitor;
     m_hw.backlight = probe->backlight.get();
+    m_hw.keyboardLight = probe->keyboardLight.get();
     m_hw.vibrator = probe->vibrator.get();
     m_hw.lightSensor = probe->lightSensor.get();
     m_hw.accelerometer = probe->accelerometer.get();
@@ -938,6 +943,14 @@ void DeviceService::attachProbe(DeviceProbe *probe, HotplugMonitor *monitor)
     readSwitches();
     alsFollowDisplay();
     accelFollowDisplay();
+    keyboardLightFollow();
+}
+
+void DeviceService::keyboardLightFollow()
+{
+    if (m_hw.keyboardLight)
+        m_hw.keyboardLight->setPercent(keypadBrightness(m_display, m_maximumBrightness, m_supply.percent,
+                                                        m_supply.charging || !m_supply.present, m_light.region()));
 }
 
 // One watch per input device in use; the ones gone lose theirs.

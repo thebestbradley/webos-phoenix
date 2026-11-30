@@ -90,6 +90,7 @@ DeviceConfig DeviceConfig::load(const std::string &path)
     c.backlight = j["backlight"].str();
     c.lightSensor = j["lightSensor"].str();
     c.accelerometer = j["accelerometer"].str();
+    c.keyboardBacklight = j["keyboardBacklight"].str();
     // "ringerSwitch": {"type": "EV_SW" | "EV_KEY", "code": n, "silentValue": 1}
     const Json &r = j["ringerSwitch"];
     if (r.isObject() && r["code"].isNumber()) {
@@ -138,6 +139,34 @@ bool Backlight::setPercent(int percent)
         writeText(m_dir + "/bl_power", "4");
     m_lastPower = power;
     return ok;
+}
+
+KeyboardLight::KeyboardLight(const std::string &root, const std::string &name)
+{
+    const std::string base = root + "/sys/class/leds/";
+    std::vector<std::string> names = name.empty() ? entries(base, "") : std::vector<std::string>{ name };
+    const std::string suffix = "kbd_backlight";
+    for (const auto &n : names) {
+        if (name.empty() && (n.size() < suffix.size() || n.compare(n.size() - suffix.size(), suffix.size(), suffix) != 0))
+            continue;
+        const int max = std::atoi(readText(base + n + "/max_brightness").c_str());
+        if (max > 0) {
+            m_dir = base + n;
+            m_max = max;
+            break;
+        }
+    }
+}
+
+bool KeyboardLight::setPercent(int percent)
+{
+    if (m_dir.empty())
+        return false;
+    const int raw = backlightRaw(percent, m_max);
+    if (raw == m_last)
+        return true;
+    m_last = raw;
+    return writeText(m_dir + "/brightness", std::to_string(raw));
 }
 
 // ---- Bitmaps ---------------------------------------------------------------------------
@@ -783,6 +812,9 @@ DeviceProbe::DeviceProbe(const std::string &root, const DeviceConfig &config)
     Backlight b(root, config.backlight);
     if (b.available())
         backlight.reset(new Backlight(b));
+    KeyboardLight k(root, config.keyboardBacklight);
+    if (k.available())
+        keyboardLight.reset(new KeyboardLight(k));
     if (Vibrator::find(root).kind != Vibrator::None)
         vibrator.reset(new Vibrator(root));
     LightSensor l(root, config.lightSensor);
@@ -841,6 +873,7 @@ std::vector<std::string> DeviceProbe::describe() const
 {
     std::vector<std::string> out;
     out.push_back("backlight " + (backlight ? backlight->dir() + " (max " + std::to_string(backlight->maxBrightness()) + ")" : std::string("none")));
+    out.push_back("keyboard light " + (keyboardLight ? keyboardLight->dir() : std::string("none")));
     out.push_back(std::string("vibrator ") + Vibrator::kindName(vibrator ? vibrator->kind() : Vibrator::None)
                   + (vibrator ? " " + vibrator->path() : std::string()));
     out.push_back("light sensor " + (lightSensor ? lightSensor->source() : std::string("none")));

@@ -346,11 +346,51 @@ density is the shell's own rule for the panel's ppi (`Theme.densityFor`).
 
 | `--device` | Panel (used upright) | Diagonal, ppi, density | Layout | Corners, cutout | Buttons | CPU | RAM |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `clicks-communicator` | 1080x1200, portrait (nearly square), with its keyboard drawn below (66x30 mm, estimated) | 4.03", ~401 ppi, 2.25 (480x533 legacy pixels) | phone | none known: square corners and no cutout assumed (unverified; the profile's notes) | Power, Volume Up/Down; a built-in keyboard (`hardwareKeyboard`: always attached, Clicks' QWERTY, QWERTZ, AZERTY, Korean and Arabic; Orange is its Alt) with a touch-sensitive key surface (`keySurface`) and a backlight (`keyboardBacklight`). The Prompt Key, Clicks Key and switch are not modelled yet (docs/CLICKS-COMMUNICATOR.md, 4) | 8 cores: MediaTek Dimensity 8300, 1x Cortex-A715 3.35 GHz, 3x A715 3.2 GHz, 4x A510 2.2 GHz | 12 GB |
+| `minimal-phone-2` | 1080x1240, portrait, with its keyboard drawn below (64x30 mm, estimated) | 3.92", ~420 ppi, 2.25 (480x551 legacy pixels); 90 Hz | phone | none known: square corners and no cutout assumed (unverified) | Power, Volume Up/Down; a built-in QWERTY keyboard (`hardwareKeyboard`; its Orange and Sym keys not known, so none). The maker calls the keys touch-capacitive, but not how they reach the system: no `keySurface` until that is known (the notes). Fingerprint reader and notification light unconfirmed | 8 cores: the same Dimensity 8300 as the Communicator | 8 GB; 12 GB in the founders' (Kickstarter and pre-order) edition and the 512 GB model |
 | `fairphone-fp6` | 1116x2484, portrait | 6.31", ~432 ppi, 2.5 | phone | 100 px radius; a 90 px punch hole at the top centre (x 513-603, y 16-106) | Power, Volume Up/Down, the Moment switch (the ringer switch) | 8 cores: 1x 2.5 GHz + 3x 2.4 GHz Cortex-A720, 4x 1.8 GHz Cortex-A520 (Gen. 6) | 8 GB (Gen. 6), 12 GB (Gen. 6+) |
 | `ayn-odin2portal` | 1920x1080, landscape (the panel is 1080x1920, mounted turned) | 7", ~315 ppi, 1.75 | tablet | none known (unverified) | Power, Volume Up/Down (the gamepad is not modelled) | 8 cores: 1x Cortex-X3 3.2 GHz, 2x A715 + 2x A710 2.8 GHz, 3x A510 2.0 GHz | 8, 12 or 16 GB |
 | `pinephonepro` | 720x1440, portrait | 6", ~268 ppi, 1.5 | phone | none (camera in the bezel; square corners assumed, unverified) | Power, Volume Up/Down | 6 cores: 2x Cortex-A72 + 4x A53, 1.5 GHz | 4 GB |
 | `pinetab2` | 1280x800, landscape (the panel is 800x1280, mounted turned) | 10.1", ~150 ppi, 1.0 | tablet | none (camera in the bezel; square assumed) | Power, Volume Up/Down | 4x Cortex-A55, 1.8 GHz | 4 or 8 GB |
 | `raspberrypi4-64` | 1280x720, landscape (Touch Display 2, 7": a 720x1280 portrait panel) | 7" (6.98"), ~210 ppi, 1.25 | tablet | none | none (the gesture bar does it all) | 4x Cortex-A72, 1.8 GHz | 1, 2, 4 or 8 GB (the VM: 4) |
+
+**The Clicks Communicator** (docs/CLICKS-COMMUNICATOR.md) is a phone with
+its keyboard under the screen. Its density is the shell's rule for its
+panel, as every profile's: 1080x1200 on 4.03" is ~401 ppi, and ~401 / 180
+in quarters is 2.25 (`Theme.densityFor`), so the shell lays out 480x533
+legacy pixels: the width of a Pre 3 at 1.0 with a third more height, the
+phone layout (`formFactor` phone; the 600-pixel tablet side is far off).
+The status bar, launcher grid (four columns), cards, dashboards and Just
+Type's field were checked at this shape in the simulator (29 November
+2026) and needed no change. The keyboard is always attached
+(`hardwareKeyboard.builtIn`; `Shell.hardwareKeyboard`), so a field never
+brings the virtual keyboard up by itself; its button above the gesture bar
+still does. `phoenix-sim` draws the keyboard under the screen (the window
+is taller by the keyboard's 30 mm at the panel's pixels per mm, and
+`--screenshot` saves the screen and the keyboard; the panel's exact pixels
+are its top 1080x1200): a click on a key types it as the keyboard does,
+and a drag, a trackpad's swipe or the mouse wheel over the keys is the
+key surface (`SimHardwareKeyboard.qml`). Turned on its side, the keyboard
+turns with the screen. The Orange characters drawn are Phoenix's own until
+Clicks' printed legends are known.
+
+**The Minimal Phone 2** (the owner, 29 November 2026: a target beside the
+Communicator; the same SoC, so one port) is the same kind of phone: by the
+same rule, 1080x1240 on 3.92" is ~420 ppi and density 2.25, 480x551 legacy
+pixels, the phone layout; the launcher was checked at that shape (four
+columns, the dock above the gesture bar) and needed nothing. Its keyboard
+is drawn with the Communicator's component, plain QWERTY: no Orange
+characters (its Orange key is not known) and no touch surface (a click
+types a key; a drag or the wheel over the keys does nothing). The maker's
+page says the keyboard "is no longer limited to key presses. It can also
+detect touch" and calls it "touch-capacitive" ([minimalcompany.com](https://minimalcompany.com/products/minimal-phone-2),
+read 29 November 2026), but not whether a swipe scrolls or how the
+surface reaches Linux, so `keySurface` waits. The same page lists a
+"Notification LED setup" and gives "Ships February 1–8, 2027" (earlier
+reports said December 2026), 12 GB for the standard model ordered in the
+Kickstarter and pre-order period and 8 GB after it; the screen's size,
+resolution and the SoC are from [Notebookcheck's spec sheet](https://notebookcheck.net/Minimal-Phone-2-spec-sheet-reveals-a-MediaTek-processor-90Hz-display-and-faster-wired-charging.1364525.0.html)
+(the maker's page names neither).
 
 The Raspberry Pi's display is the current official one, **Touch Display 2**
 (720x1280, five-finger touch, DSI; the 7" model, which the Pi 4 takes: the
@@ -377,7 +417,13 @@ the same gmobile panel data). On the Fairphone the bar is 106 px (42 legacy
 pixels) instead of 70. Turned on its side the hole is at a side of the UI
 and covers a little of the cards and apps there (GAPS, "Device profiles").
 
-**Sources.** Fairphone 6: [GSMArena](https://m.gsmarena.com/fairphone_6-13955.php)
+**Sources.** Clicks Communicator: [clicksphone.com/communicator](https://clicksphone.com/communicator)
+(4.03" AMOLED, 1080x1200, Dimensity 8300, 12 GB, the keyboard's layouts);
+the Dimensity 8300's cores as MediaTek lists them (not re-read for this profile: to check); the touch-sensitive
+keys from [TechCrunch](https://techcrunch.com/2026/01/02/clicks-debuts-its-own-take-on-the-blackberry-smartphone-plus-a-79-snap-on-mobile-keyboard/);
+Clicks' guide for its keyboards (the 123 key types the characters printed
+on the keys, pressed once for one key, twice to lock), read through search
+results on 29 November 2026. Fairphone 6: [GSMArena](https://m.gsmarena.com/fairphone_6-13955.php)
 (6.31", 1116x2484, ~432 ppi, LTPO OLED, the CPU's cores and clocks, 8 GB);
 Fairphone's [technical specifications](https://support.fairphone.com/hc/en-us/articles/38046290703122)
 (the Gen. 6 with 8 GB and the 7s Gen 3, the Gen. 6+ with 12 GB and the 7s
@@ -1255,6 +1301,9 @@ sources: the machine's `WEBOS_COMPOSITOR_GEOMETRY`
 | `accelerometer` | the first IIO device with `in_accel_x_raw`, `_y_`, `_z_` | The accelerometer's IIO device, for the orientation (`phoenix-devices`). Its axes are taken through the driver's mount matrix (`in_accel_mount_matrix`, from the device tree's `mount-matrix`); a device whose driver has none and whose sensor is mounted turned needs one in its device tree. |
 | `displayCornerRadius` | `0` | The screen's rounded corners' radius in device pixels. The status bar's ends keep out of them (as Phosh's top bar does); the simulator draws them (`--device`). |
 | `displayCutouts` | none | The camera's holes or notches in the screen: `[{"shape": "circle" \| "rect", "x", "y", "width", "height"}]`, device pixels on the screen upright (the compositor's output, unturned). One that starts within the status bar makes the bar tall enough to hold it while the UI is upright, and moves the clock beside it ([Device profiles](#device-profiles-the-simulator-as-each-device)). |
+| `hardwareKeyboard` | none | A keyboard built into the device (`DeviceConfig`): `{"builtIn": true}` keeps it attached (the virtual keyboard stays down unless asked for); `layouts`, the ones it is sold with; `orangeKey` and `symKey`, the modifiers it sends for the Pre's Orange and Sym keys (`"alt"` and `"control"` on the Pre: `WindowServer.cpp:619-625`, `PreKeymap.h:42`; `""` none): Shift and Orange latch for the next key and lock pressed twice, Sym alone shows the virtual keyboard's symbols, and Shift or Orange pressed in card view opens Just Type (`OverlayWindowManager.cpp:981-985`); `alternates`, the Orange character of each key (`{"w": "1"}`) where the keymap does not give them (`KeyboardAccess`). |
+| `keySurface` | none | A touch-sensitive key surface (`KeySurfaceInput`, `KeySurface.qml`): `name`, its evdev device's name (`""`: none; never guessed, as a mouse has a wheel too); `kind`, `"wheel"` (`REL_WHEEL`/`REL_HWHEEL`, their `_HI_RES` forms preferred), `"touch"` (`ABS_MT_*` slot 0, or `ABS_X`/`ABS_Y` with `BTN_TOUCH`) or `"auto"` (touch if it has coordinates); `unitsPerMm` (a touch surface's, 0: the kernel's `resolution`); `notchMm`, how far a finger goes for one wheel notch (2); `grab` (true: `EVIOCGRAB`, so the compositor does not also make it a pointer). |
+| `keyboardBacklight` | any LED under `/sys/class/leds` named `*kbd_backlight` | The keyboard's backlight (`phoenix-devices`): on with the display at its maximum brightness, less on a low battery without a charger, off dimmed, off, in dock mode and outdoors, as luna-sysmgr lit the Pre's keypad (`DisplayManager::getKeypadBrightness`, `DisplayManager.cpp:2098-2137`; `displayDim`, `:3539-3550`). |
 | `ringerSwitch` | none (the ringer is always on) | The ringer switch: `{"type": "EV_SW" \| "EV_KEY", "code": n, "silentValue": 1}`, the input event code it sends and its value when silent. Linux has no code of its own for it (`SW_MUTE_DEVICE`, 14, is the nearest; OnePlus's alert slider sends keys), so each device names its own (`phoenix-devices`). `phoenix-devices --probe` points at any device with `SW_MUTE_DEVICE` and prints the line to add. |
 
 The machines' values (`meta-phoenix/recipes-phoenix/phoenix-device-config/files/`):
@@ -1262,6 +1311,8 @@ The machines' values (`meta-phoenix/recipes-phoenix/phoenix-device-config/files/
 | Machine | `formFactor` | `density` | Screen, geometry | Hardware keys and switches |
 | --- | --- | --- | --- | --- |
 | `qemux86-64`, `raspberrypi4-64` | auto | from the panel | OSE's configd geometry | none (the gesture bar does it all) |
+| `minimal-phone-2` (the VM's profile; no machine yet) | phone | 2.25 (3.92", 1080x1240, ~420 ppi) | `1080x1240+0+0r0s1` (mounting not known yet) | Power, Volume Up/Down; the built-in QWERTY keyboard (`hardwareKeyboard`), its backlight if it has one (`keyboardBacklight`, found by name); no `keySurface` yet |
+| `clicks-communicator` (the VM's profile; no machine yet) | phone | 2.25 (4.03", 1080x1200, ~401 ppi) | `1080x1200+0+0r0s1` (how the panel is mounted is not known yet) | Power, Volume Up/Down; the built-in keyboard (`hardwareKeyboard`, Orange its Alt; Sym unknown), its key surface (`keySurface`, name unknown until units ship) and backlight (`keyboardBacklight`, found by name) |
 | `fairphone-fp6` | phone | 2.5 (6.31", 1116x2484, ~432 ppi) | `1116x2484+0+0r0s1`; corners of 100 px and a 90 px punch hole at the top centre (`displayCornerRadius`, `displayCutouts`: gmobile's panel data) | Power, Volume Up/Down; the side switch, `SW_MUTE_DEVICE` (EV_SW 14) in the device tree, as `ringerSwitch` with silentValue 1 (to confirm with `phoenix-devices --probe`); Hall sensor (`SW_LID`) |
 | `ayn-odin2portal` | tablet | 1.75 (7", 1920x1080, ~315 ppi) | panel mounted turned (1080x1920, `rotation = <270>`): geometry to find on the device (H6) | Power, Volume Up/Down, the gamepad (UART, `rsinput`) |
 | `pinephonepro` | phone | 1.5 (6", 720x1440, ~270 ppi) | `720x1440+0+0r0s1` | Power, Volume Up/Down |
