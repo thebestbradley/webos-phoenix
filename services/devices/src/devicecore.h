@@ -10,9 +10,11 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace phoenix {
+class Json;
 namespace devices {
 
 // ---- com.palm.display ----------------------------------------------------------
@@ -171,6 +173,27 @@ int backlightRaw(int percent, int maxRaw);
 // it off too (displayDim: backlightOn(b, 0), :3539-3550).
 int keypadBrightness(const DisplayReport &display, int maximumBrightness, int batteryPercent, bool charging,
                      int lightRegion);
+
+// The notification light's program, as the shell sends it
+// (com.palm.display/phoenix/light; the shell's NotificationLight.js):
+//   {entries: [{color: "#rrggbb", steps: [[level 0-1, ms], ...]}], brightness: 0-1}
+// Each entry once and then the next; one entry again and again; no steps:
+// steady; no entries: off. Bad entries are left out: a colour that is not
+// "#rrggbb" is white, a level is kept to 0-1, a step under 50 ms (the
+// pattern trigger's least, ledtrig-pattern.c) is 50, and at most 16
+// entries of 32 steps.
+struct LightEntry
+{
+    std::string color = "#ffffff";
+    std::vector<std::pair<double, int>> steps;  // level, ms
+    int cycleMs() const;
+};
+struct LightProgram
+{
+    std::vector<LightEntry> entries;
+    double brightness = 0;
+};
+LightProgram lightProgram(const Json &p);
 
 } // namespace devices
 } // namespace phoenix

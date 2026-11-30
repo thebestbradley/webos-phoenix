@@ -61,6 +61,15 @@
 //       it from the compositor, so it is no pointer too)
 //   keyboardBacklight  (string) phoenix-devices' (an LED under
 //       /sys/class/leds; "" any named *::kbd_backlight)
+//   notificationLight  (object) the device has a notification light (the
+//       Communicator's Signal Light; the Pre's throbber): its presence is
+//       what says so (hasNotificationLight here; the simulator draws it).
+//         led         the LED's name under /sys/class/leds that
+//                     phoenix-devices drives ("rgb:status"); "" not known
+//                     yet, so nothing is driven (it is never guessed)
+//         multicolor  it is one of the kernel's multicolour LEDs
+//                     (multi_intensity), so it shows the colours; false: a
+//                     single colour, patterns only
 
 #pragma once
 
@@ -90,6 +99,8 @@ class DeviceConfig : public QObject
     Q_PROPERTY(QString symKey READ symKey CONSTANT)
     Q_PROPERTY(QVariantMap keyboardAlternates READ keyboardAlternates CONSTANT)
     Q_PROPERTY(QVariantMap keySurface READ keySurface CONSTANT)
+    Q_PROPERTY(QVariantMap notificationLight READ notificationLight CONSTANT)
+    Q_PROPERTY(bool hasNotificationLight READ hasNotificationLight CONSTANT)
     Q_PROPERTY(QString path READ path CONSTANT)
 
 public:
@@ -109,6 +120,8 @@ public:
     QString symKey() const;
     QVariantMap keyboardAlternates() const;
     QVariantMap keySurface() const;
+    QVariantMap notificationLight() const;
+    bool hasNotificationLight() const { return !notificationLight().isEmpty(); }
     QString path() const { return m_path; }
 
 private:

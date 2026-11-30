@@ -176,6 +176,11 @@ QtObject {
     // Settings > Sounds & Ringtones > Repeat alerts (notificationRepeat):
     // {enabled, minutes, apps: {appId: false}} (docs/M6-PLAN.md F4).
     property var notificationRepeat: ({ enabled: false, minutes: 2, apps: {} })
+    // The notification light's preferences (Settings > Notifications >
+    // Light; NotificationLight.js settings): {enabled (LEDThrobberEnabled),
+    // blink (BlinkNotifications), patterns, appColors, quietHours,
+    // followDnd, chargedColor}.
+    property var notificationLight: ({})
     // Settings > Accessibility "Reduce motion" (system preference
     // accessibility.reduceMotion): the shell's animations (Theme.reduceMotion).
     property bool reduceMotion: false
@@ -504,6 +509,8 @@ QtObject {
             lockScreenPreviews = s.lockScreenPreviews !== false;
         if (s.notificationRepeat !== undefined && s.notificationRepeat !== null)
             notificationRepeat = s.notificationRepeat;
+        if (s.notificationLight !== undefined && s.notificationLight !== null)
+            notificationLight = s.notificationLight;
         if (s.screenTimeout !== undefined)
             screenTimeout = s.screenTimeout;
         if (s.lockTimeout !== undefined)

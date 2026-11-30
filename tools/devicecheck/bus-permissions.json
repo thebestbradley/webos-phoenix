@@ -327,6 +327,9 @@
     "control/status": [
      "devices.display.control"
     ],
+    "phoenix/light": [
+     "devices.display.shell"
+    ],
     "phoenix/orientation": [
      "devices.display.shell"
     ],

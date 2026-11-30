@@ -115,6 +115,9 @@ QtObject {
     // (LsmStatus.localeInfo), followed as it changes.
     property var localeInfo: null
     property bool showAlertsWhenLocked: true
+    // The notification light's preferences (NotificationLight.js settings),
+    // from LEDThrobberEnabled, BlinkNotifications and notificationLight.
+    property var notificationLight: ({})
     // Settings > Accessibility (LsmStatus.accessibility): the shell's
     // animations, text size, bold text and contrast (Theme, via Shell.qml),
     // as SimSystemStatus's.
@@ -561,7 +564,8 @@ QtObject {
         _readStartup();
         var prefKeys = LsmStatus.tweakKeys.concat(["rotationLock", "airplaneMode", "muteSound", "ringtone", "alerttone",
                                                    "notificationtone", "systemSounds", "x_palm_virtualkeyboard_prefs",
-                                                   "timeFormat", "showAlertsWhenLocked", "show3GForEvdo", "accessibility"]);
+                                                   "timeFormat", "showAlertsWhenLocked", "show3GForEvdo", "accessibility",
+                                                   "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight"]);
         _call("luna://com.webos.service.systemservice/getPreferences", { keys: prefKeys }, function(r) {
             if (!r || r.returnValue === false)
                 return;
@@ -591,6 +595,8 @@ QtObject {
                     status[ak] = a11y[ak];
             if (typeof r.show3GForEvdo === "boolean")
                 status.show3GForEvdo = r.show3GForEvdo;
+            if ("LEDThrobberEnabled" in r || "BlinkNotifications" in r || "blinkNotifications" in r || "notificationLight" in r)
+                status.notificationLight = LsmStatus.notificationLight(status.notificationLight, r);
         }, true);
         _brightnessSubscribe();
         _call("luna://com.webos.settingsservice/getSystemSettings", { keys: ["localeInfo"] }, function(r) {

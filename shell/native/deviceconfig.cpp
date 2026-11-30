@@ -149,3 +149,16 @@ QVariantMap DeviceConfig::keySurface() const
 {
     return m_values.value(QStringLiteral("keySurface")).toObject().toVariantMap();
 }
+
+QVariantMap DeviceConfig::notificationLight() const
+{
+    const QJsonValue v = m_values.value(QStringLiteral("notificationLight"));
+    if (!v.isObject())
+        return QVariantMap();
+    QVariantMap m = v.toObject().toVariantMap();
+    if (!m.contains(QStringLiteral("led")))
+        m.insert(QStringLiteral("led"), QString());
+    if (!m.contains(QStringLiteral("multicolor")))
+        m.insert(QStringLiteral("multicolor"), false);
+    return m;
+}

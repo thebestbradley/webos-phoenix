@@ -51,7 +51,20 @@
         "minutes": 2,
         "apps": {}
     },
+    "LEDThrobberEnabled": true,
+    "BlinkNotifications": true,
     "blinkNotifications": true,
+    "notificationLight": {
+        "patterns": {},
+        "appColors": {},
+        "quietHours": {
+            "enabled": false,
+            "start": "22:00",
+            "end": "07:00"
+        },
+        "followDnd": false,
+        "chargedColor": "green"
+    },
     "screenTimeout": 60,
     "lockTimeout": 0,
     "enableALS": true,

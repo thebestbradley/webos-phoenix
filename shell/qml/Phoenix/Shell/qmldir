@@ -38,6 +38,7 @@ UnlockPanel 1.0 UnlockPanel.qml
 VolumeIndicator 1.0 VolumeIndicator.qml
 Notifications 1.0 Notifications.qml
 NotificationFeed 1.0 NotificationFeed.qml
+NotificationLight 1.0 NotificationLight.qml
 AssistantMoments 1.0 AssistantMoments.qml
 QuickLaunch 1.0 QuickLaunch.qml
 SearchPill 1.0 SearchPill.qml

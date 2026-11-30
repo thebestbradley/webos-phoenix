@@ -465,3 +465,26 @@ function orientation(reply) {
     var o = reply && reply.orientation;
     return ["up", "down", "left", "right", "faceup", "facedown"].indexOf(o) >= 0 ? o : null;
 }
+
+// The notification light's preferences as the shell keeps them
+// (NotificationLight.js settings) from a getPreferences reply: the
+// original's LEDThrobberEnabled (the light at all) and BlinkNotifications
+// (notifications light it), and Phoenix's notificationLight. Keys missing
+// from the reply keep what was there.
+function notificationLight(before, r) {
+    var out = {}, k;
+    for (k in (before || {}))
+        out[k] = before[k];
+    if (r && r.notificationLight && typeof r.notificationLight === "object")
+        for (k in r.notificationLight)
+            out[k] = r.notificationLight[k];
+    if (r && typeof r.LEDThrobberEnabled === "boolean")
+        out.enabled = r.LEDThrobberEnabled;
+    // blinkNotifications: Settings' key before it took the original's; a
+    // device that saved only that one keeps its choice.
+    if (r && typeof r.BlinkNotifications === "boolean")
+        out.blink = r.BlinkNotifications;
+    else if (r && typeof r.blinkNotifications === "boolean")
+        out.blink = r.blinkNotifications;
+    return out;
+}

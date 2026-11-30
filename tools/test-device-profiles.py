@@ -120,8 +120,24 @@ check("minimal-phone-2: 8 GB (12 GB founders'), the Communicator's 8 cores", mp_
       and "12 GB" in mp_profile.get("notes", "") and mp_profile["cpus"] == cc_profile["cpus"])
 check("minimal-phone-2: no corners or cutout known", "displayCornerRadius" not in mp and "displayCutouts" not in mp
       and "cutout" in mp_profile.get("notes", ""))
+# The notification light (docs/CLICKS-COMMUNICATOR.md, 2): the Communicator's
+# Signal Light, multicolour; its LED's name unknown until units ship (empty:
+# nothing driven, never guessed); drawn on the right side in the simulator.
+# The Minimal Phone 2's is unconfirmed: none.
+nl = cc.get("notificationLight", {})
+check("clicks-communicator: a multicolour notification light", nl.get("multicolor") is True)
+check("clicks-communicator: the light's LED name left to the device", nl.get("led") == "")
+check("clicks-communicator: the simulator draws the light on an edge",
+      cc_profile.get("light", {}).get("edge") in ("left", "right", "top", "bottom") and 0 <= cc_profile["light"].get("at", -1) <= 1)
+check("minimal-phone-2: no notification light until it is confirmed", "notificationLight" not in mp
+      and "light" not in mp_profile and "notification light" in mp_profile.get("notes", ""))
 for p in profiles:
-    hk = json.load(open(os.path.join(FILES, p["config"], "device.json"))).get("hardwareKeyboard")
+    cfg = json.load(open(os.path.join(FILES, p["config"], "device.json")))
+    if "notificationLight" in cfg:
+        nlk = cfg["notificationLight"]
+        check(p["id"] + ": notificationLight's keys are known ones", set(nlk) <= {"led", "multicolor"}, str(nlk))
+        check(p["id"] + ": notificationLight.led is a name", isinstance(nlk.get("led", ""), str))
+    hk = cfg.get("hardwareKeyboard")
     if hk is not None:
         check(p["id"] + ": hardwareKeyboard's keys are known ones", set(hk) <= {"builtIn", "layouts", "orangeKey", "symKey", "alternates"}, str(hk))
 check("the PinePhone is gone", not os.path.exists(os.path.join(FILES, "pinephone")))

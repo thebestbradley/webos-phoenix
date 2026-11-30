@@ -281,8 +281,11 @@ Item {
         }
         _surfaces = _surfaces.filter(function(s) { return s.uid !== uid; });
         var i = cardIndex(uid);
+        var goneApp = i >= 0 ? cards.get(i).appId : "";
         if (i >= 0)
             cards.remove(i);
+        if (goneApp !== "" && runningUid(goneApp) === "")
+            _releaseIndicators(goneApp);
         delete _backSeen[uid];
         var host = _hosts[uid];
         delete _hosts[uid];
@@ -690,6 +693,33 @@ Item {
             lunaCall("luna://com.palm.display/phoenix/report", report, function() {});
     }
 
+    // The notification light (NotificationLight.qml's program): to the LED
+    // phoenix-devices drives (com.palm.display/phoenix/light; device.json's
+    // notificationLight.led). Its reply says what the light is.
+    signal newContentIndicator(string appId, string id, bool on)
+    // appId -> the indicator ids its pages hold.
+    property var _indicators: ({})
+    // The app's last window gone: its indicators go with it (the original
+    // kept a request per window and cleared what was left once no
+    // dashboard remained, DashboardWindowManager.cpp:948-952).
+    function _releaseIndicators(appId) {
+        var held = _indicators[appId];
+        if (!held)
+            return;
+        var ind = Object.assign({}, _indicators);
+        delete ind[appId];
+        _indicators = ind;
+        for (var i = 0; i < held.length; ++i)
+            newContentIndicator(appId, held[i], false);
+    }
+    property var notificationLightInfo: ({ available: false })
+    function notificationLight(program) {
+        lunaCall("luna://com.palm.display/phoenix/light", program || { entries: [] }, function(r) {
+            if (r && r.returnValue !== false)
+                source.notificationLightInfo = r;
+        });
+    }
+
     // The shell's own vibrations (a banner's "vibrate"): the motor.
     function vibrate(request) {
         if (request.name)
@@ -858,11 +888,28 @@ Item {
             }
             notify(target, payload.title || "", payload.body || "", payload.params,
                    { tag: payload.tag ? String(payload.tag) : "", actions: payload.actions || null,
-                     group: payload.group ? String(payload.group) : "" });
+                     group: payload.group ? String(payload.group) : "",
+                     // The notification light (Phoenix): the sender's contact's
+                     // colour (Contacts' Light colour) and its kind.
+                     lightColor: payload.lightColor ? String(payload.lightColor) : "",
+                     lightKind: payload.lightKind ? String(payload.lightKind) : "" });
             if (payload.soundClass || payload.soundFile) {
                 var ns = _soundArgs(payload);
                 soundRequested(target, ns[0], ns[1], ns[2]);
             }
+        } else if (type === "newContent") {
+            // PalmSystem.addNewContentIndicator / removeNewContentIndicator
+            // (the light's requests, NotificationLight.qml), kept per app so
+            // they go with its windows (removeSurface): a page's messages
+            // name its app, not its window.
+            var nid = String(payload.id || "");
+            var held = (_indicators[appId] || []).filter(function (x) { return x !== nid; });
+            if (payload.op !== "remove")
+                held.push(nid);
+            var ind = Object.assign({}, _indicators);
+            ind[appId] = held;
+            _indicators = ind;
+            newContentIndicator(appId, nid, payload.op !== "remove");
         } else if (type === "ongoing") {
             setOngoing(appId, payload);
         } else if (type === "activeCallBanner") {
@@ -1069,7 +1116,9 @@ Item {
                                      params: params && typeof params === "object" ? JSON.stringify(params) : (typeof params === "string" ? params : ""),
                                      windowKey: "", clickableWhenLocked: false, ongoing: false, progress: -1,
                                      tag: extra && extra.tag ? extra.tag : "", actions: acts ? JSON.stringify(acts) : "",
-                                     time: Date.now(), dashboardTitle: "", dashboardBody: "" },
+                                     time: Date.now(), dashboardTitle: "", dashboardBody: "",
+                                     lightColor: extra && extra.lightColor ? extra.lightColor : "",
+                                     lightKind: extra && extra.lightKind ? extra.lightKind : "" },
                     extra && extra.group ? String(extra.group) : "");
     }
 
