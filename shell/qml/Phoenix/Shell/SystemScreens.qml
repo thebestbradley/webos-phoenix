@@ -179,24 +179,31 @@ Item {
         else
             callback(null);
     }
-    // com.palm.storage/erase/EraseAll; the device restarts once it is done
-    // (exit(-2)). If it fails, the countdown goes so it can be tried again
-    // (cbFullEraseCallback, WindowServerLuna.cpp:847-879).
-    // Phoenix's own key store goes first, whatever the storage service does
-    // with /var: the OAuth service's sealed tokens and their key
-    // (services/oauth/keystore.js wipe), so a copy of the data partition
-    // holds none; and the search index of the user's things (services/index
-    // wipe: what it learned of their memos, email and messages).
+    // The original asked the storage daemon's erase/EraseAll as the
+    // countdown ran out, nothing more asked: the chord held was the
+    // confirmation; the device restarted once it was done, and if it failed
+    // the countdown went so it could be tried again (slotFullEraseDevice,
+    // cbFullEraseCallback, WindowServerLuna.cpp:847-879). Phoenix's is the
+    // reset service's Erase All Content and Settings ("Phoenix first":
+    // storaged was LuneOS's; services/reset), asked as the shell: its first
+    // answer is the confirmation token (errorCode 1), passed straight back.
+    // The service wipes the OAuth tokens and the search index at once, the
+    // rest at the next boot.
+    readonly property string _resetErase: "luna://org.webosphoenix.service.reset/fullErase"
     function _eraseDevice() {
-        _call("luna://org.webosphoenix.service.oauth/wipe", {}, function () {});
-        _call("luna://org.webosphoenix.service.index/wipe", {}, function () {});
-        _call("palm://com.palm.storage/erase/EraseAll", {}, function (r) {
-            if (r && r.returnValue !== false)
-                return;
-            console.warn("Phoenix: Full Erase failed", r ? JSON.stringify(r) : "(no storage service)");
+        function failed(r) {
+            console.warn("Phoenix: Full Erase failed", r ? JSON.stringify(r) : "(no reset service)");
             fullErase.pending = false;
             screens._power = screens._volUp = screens._volDown = false;
             fullErase.cancel();
+        }
+        _call(_resetErase, {}, function (r) {
+            if (!r || r.returnValue !== false || r.errorCode !== 1 || !r.token)
+                return failed(r);
+            _call(_resetErase, { token: String(r.token) }, function (done) {
+                if (!done || done.returnValue === false)
+                    failed(done);
+            });
         });
     }
 

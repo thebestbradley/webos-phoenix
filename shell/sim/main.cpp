@@ -268,7 +268,7 @@ int main(int argc, char *argv[])
         .arg([] { QStringList ids; for (const QVariant &e : SimDevices::menuEntries()) ids << e.toMap().value(QStringLiteral("id")).toString(); return ids.join(QStringLiteral(", ")); }()), QStringLiteral("id"));
     QCommandLineOption zoomOpt(QStringLiteral("zoom"), QStringLiteral("Show the screen at this size on the monitor, from 0.1 to 1 (default: 1; with --device, what fits the monitor, and 1 with --screenshot so it saves the panel's exact pixels). The device's pixels and layout do not change."), QStringLiteral("factor"));
     QCommandLineOption adaptiveOpt(QStringLiteral("adaptive"), QStringLiteral("A phone or a tablet by the window's size (the default without --phone or --tablet): resize the window, or pick View > Device Size, and the shell switches between the layouts live, the apps running on."));
-    QCommandLineOption sceneOpt(QStringLiteral("scene"), QStringLiteral("Demo scene (sim.qml's scenes): locked, cards, stacks, longstack, reorder, maximized, heldcard, launcher, launcheredit, launchermenu, launchergroup, launchergroupopen, launchertabs, launcherinstall, wave, powermenu, hot, pin, emergency, firstuse, lowbattery, banner, notified, dashboard, notifystacks, notifystacksbar, notifystackslocked, drawer, capture, capturepreview, justtype, keyboard, clipstrip, assistant, assistantbird, assistantbirds, assistantbirdmoves, wakeword, wakewordlocked, modal, systemmenu, empty; followup, followupanswer, followuplater, followupaction, followupchat; airpods, airpodsbattery, airpodsmenu, airpodssettings, trackeralert; notice, noticealert; and assistant:<ask>|<ask>... to put those questions to the Assistant."), QStringLiteral("name"));
+    QCommandLineOption sceneOpt(QStringLiteral("scene"), QStringLiteral("Demo scene (sim.qml's scenes): locked, cards, stacks, longstack, reorder, maximized, heldcard, launcher, launcheredit, launchermenu, launchergroup, launchergroupopen, launchertabs, launcherinstall, wave, powermenu, hot, pin, emergency, firstuse, lowbattery, banner, notified, dashboard, notifystacks, notifystacksbar, notifystackslocked, drawer, capture, capturepreview, justtype, keyboard, clipstrip, assistant, assistantbird, assistantbirds, assistantbirdmoves, wakeword, wakewordlocked, modal, systemmenu, empty; followup, followupanswer, followuplater, followupaction, followupchat; airpods, airpodsbattery, airpodsmenu, airpodssettings, trackeralert; notice, noticealert; notificationlight (with --device clicks-communicator: the light on its side); and assistant:<ask>|<ask>... to put those questions to the Assistant."), QStringLiteral("name"));
     QCommandLineOption firstUseOpt(QStringLiteral("first-use"), QStringLiteral("Start with First Use, as on a new device (without it, First Use runs until it has been done once, unless --scene or --launch is given)."));
     QCommandLineOption shotOpt(QStringLiteral("screenshot"), QStringLiteral("Save a screenshot to FILE and exit."), QStringLiteral("file"));
     QCommandLineOption delayOpt(QStringLiteral("delay"), QStringLiteral("Delay before the screenshot, from when the start-up scene is on the screen (default 1500 ms)."), QStringLiteral("ms"), QStringLiteral("1500"));
@@ -459,6 +459,19 @@ int main(int argc, char *argv[])
             scale = std::max(1.0, std::round(ppi / 180 * 4) / 4);
         }
     }
+    // A device with its keyboard under the screen (device-profiles.json
+    // "keyboard", in mm: the Clicks Communicator): the window holds the
+    // keyboard's drawing below the screen too (sim.qml, SimHardwareKeyboard),
+    // at the panel's own pixels per mm.
+    if (!device.isEmpty() && device.value(QStringLiteral("keyboard")).isObject()) {
+        const double ppmm = std::hypot(display.width(), display.height())
+            / device.value(QStringLiteral("diagonal")).toDouble(1) / 25.4;
+        const int keyboard = qRound(device.value(QStringLiteral("keyboard")).toObject().value(QStringLiteral("height")).toDouble() * ppmm);
+        if (size.height() == display.height())
+            size.rheight() += keyboard;
+        else
+            size.rwidth() += keyboard;
+    }
     // --zoom: the screen at a fraction of its size on the monitor (sim.qml
     // scales the device; the shell lays out at the device's pixels).
     double zoom = 1;
@@ -586,6 +599,14 @@ int main(int argc, char *argv[])
     // apps too: org.webosphoenix.dictation (Voice Dial).
     SimPty *simPty = nullptr;
     QJsonObject hostInfo{ { QStringLiteral("dictation"), true }, { QStringLiteral("assistant"), true } };
+    // The runtime refuses the Luna calls ls-hubd would (runtime/phoenix-runtime.js,
+    // "Bus permissions"); PHOENIX_BUS_PERMISSIONS=log only warns of them, for a
+    // developer whose app is not ready (docs/SIM-PARITY.md).
+    {
+        const QString busMode = qEnvironmentVariable("PHOENIX_BUS_PERMISSIONS");
+        if (busMode == QLatin1String("enforce") || busMode == QLatin1String("log") || busMode == QLatin1String("off"))
+            hostInfo.insert(QStringLiteral("busPermissions"), busMode);
+    }
 #ifdef PHOENIX_HAVE_WEBENGINE
     // The simulator starts the catalog service when the Marketplace asks
     // (the runtime's org.webosphoenix.simulator).

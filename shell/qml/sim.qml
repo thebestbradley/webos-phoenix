@@ -84,6 +84,13 @@ Item {
     // configures it; --zoom: the screen shown smaller than its pixels.
     readonly property var simDeviceProfile: typeof simDevice !== "undefined" && simDevice && simDevice.id ? simDevice : null
     readonly property real zoom: typeof simZoom !== "undefined" && simZoom > 0 ? simZoom : 1
+    // The panel's pixels per mm (its diagonal), and a keyboard under the
+    // screen in those pixels (phoenix-sim makes the window that much
+    // taller: sim/main.cpp).
+    readonly property real panelPixelsPerMm: simDeviceProfile
+        ? Math.sqrt(Math.pow(simDeviceProfile.panel.width, 2) + Math.pow(simDeviceProfile.panel.height, 2)) / simDeviceProfile.diagonal / 25.4 : 0
+    readonly property int keyboardHeight: simDeviceProfile && simDeviceProfile.keyboard
+        ? Math.round(simDeviceProfile.keyboard.height * panelPixelsPerMm) : 0
     // The device's buttons: a profile's (device-profiles.json, and the
     // ringer switch where its device.json has one), else all of them.
     function hasButton(id) {
@@ -91,6 +98,9 @@ Item {
             return true;
         if (id === "ringer")
             return DeviceConfig.hasRingerSwitch;
+        // A keyboard built in is never attached or detached.
+        if (id === "keyboard")
+            return !DeviceConfig.builtInKeyboard;
         if (id === "power" || id === "volumeUp" || id === "volumeDown")
             return (simDeviceProfile.buttons || []).indexOf(id) >= 0;
         return true;
@@ -128,7 +138,7 @@ Item {
     // The screen (upright, legacy pixels) at this size; the window turns it
     // as the device is held.
     function resizeScreen(width, height) {
-        var w = Math.round(width * shell.effectiveDensity * root.zoom), h = Math.round(height * shell.effectiveDensity * root.zoom);
+        var w = Math.round(width * shell.effectiveDensity * root.zoom), h = Math.round((height * shell.effectiveDensity + root.keyboardHeight) * root.zoom);
         if (sideways) {
             var t = w;
             w = h;
@@ -178,14 +188,49 @@ Item {
         + (zoom !== 1 ? qsTr(", shown at %1%").arg(Math.round(zoom * 100)) : "")
     onScreenInfoChanged: if (typeof simChrome !== "undefined" && simChrome) simChrome.setScreenInfo(screenInfo)
 
+    // The device as held: its screen, and below it the keyboard a --device
+    // profile has (device-profiles.json "keyboard": the Clicks
+    // Communicator's), turned together.
     Item {
-        id: device
+        id: handset
         anchors.centerIn: parent
-        // The screen at its own pixels, shown at --zoom on the monitor.
+        // At the device's own pixels, shown at --zoom on the monitor.
         width: (root.sideways ? root.height : root.width) / root.zoom
         height: (root.sideways ? root.width : root.height) / root.zoom
         scale: root.zoom
         rotation: -root.deviceAngle
+
+    SimHardwareKeyboard {
+        id: hardwareKeyboardDrawing
+        objectName: "simHardwareKeyboard"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        visible: root.keyboardHeight > 0
+        height: root.keyboardHeight
+        shell: shell
+        pixelsPerMm: root.panelPixelsPerMm
+        keyboardWidthMm: root.simDeviceProfile && root.simDeviceProfile.keyboard ? root.simDeviceProfile.keyboard.width : 0
+        layout: status.hardwareKeyboardPrefs && status.hardwareKeyboardPrefs.layout ? status.hardwareKeyboardPrefs.layout : "auto"
+        keySurface: Object.keys(DeviceConfig.keySurface).length > 0
+        orange: DeviceConfig.orangeKey !== ""
+    }
+    // Its Orange characters, where the device's device.json has none (the
+    // Communicator's legends are not known yet: SimHardwareKeyboard).
+    Binding {
+        target: shell.keyboardAccess
+        property: "alternates"
+        value: hardwareKeyboardDrawing.alternates
+        when: root.keyboardHeight > 0 && Object.keys(DeviceConfig.keyboardAlternates).length === 0
+    }
+
+    Item {
+        id: device
+        // The screen at its own pixels.
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: parent.height - root.keyboardHeight
 
         Shell {
             id: shell
@@ -238,6 +283,12 @@ Item {
                 // the shell starts in the device's language.
                 localeInfo: root.savedLocaleInfo()
                 reduceMotion: typeof simSettings !== "undefined" && !!simSettings && simSettings.value("accessibility/reduceMotion") === "1"
+                // ... and Text size, Bold text and High contrast, so the
+                // first frame's text is already the right size and colour.
+                textSize: typeof simSettings !== "undefined" && !!simSettings && Number(simSettings.value("accessibility/textSize")) > 0
+                          ? Number(simSettings.value("accessibility/textSize")) : 100
+                boldText: typeof simSettings !== "undefined" && !!simSettings && simSettings.value("accessibility/boldText") === "1"
+                highContrast: typeof simSettings !== "undefined" && !!simSettings && simSettings.value("accessibility/highContrast") === "1"
             }
         }
 
@@ -404,6 +455,7 @@ Item {
             }
         }
     }
+    }
     // The mask's outline (SVG): the screen's rectangle, and inside it the
     // rounded rectangle the panel shows (even-odd: the corners between them
     // are filled), then each cutout (filled).
@@ -458,6 +510,30 @@ Item {
             color: "#777777"
             font.family: Theme.fontFamily
             font.pixelSize: 13
+        }
+    }
+    // Over the dark screen: the device's own edge, turned and zoomed with
+    // it (handset), where the notification light shows while the screen is
+    // off.
+    Item {
+        anchors.centerIn: parent
+        width: handset.width
+        height: handset.height
+        scale: handset.scale
+        rotation: handset.rotation
+        // The notification light, on the edge its profile puts it, for a
+        // device whose device.json has one (DeviceConfig.hasNotificationLight):
+        // the Communicator's Signal Light on its side (SimNotificationLight).
+        SimNotificationLight {
+            id: notificationLightDrawing
+            objectName: "simNotificationLight"
+            visible: DeviceConfig.hasNotificationLight
+            program: windows.notificationLightProgram
+            multicolor: DeviceConfig.notificationLight.multicolor !== false
+            edge: root.simDeviceProfile && root.simDeviceProfile.light ? root.simDeviceProfile.light.edge || "right" : "right"
+            at: root.simDeviceProfile && root.simDeviceProfile.light && typeof root.simDeviceProfile.light.at === "number"
+                ? root.simDeviceProfile.light.at * (root.height - root.keyboardHeight) / Math.max(1, root.height) : 0.2
+            pixelsPerMm: root.panelPixelsPerMm > 0 ? root.panelPixelsPerMm : 10
         }
     }
 
@@ -712,6 +788,12 @@ Item {
                 simSettings.setValue("system/tweaks", JSON.stringify(s.tweaks));
             if (s.reduceMotion !== undefined && typeof simSettings !== "undefined")
                 simSettings.setValue("accessibility/reduceMotion", s.reduceMotion ? "1" : "0");
+            if (typeof s.textSize === "number" && typeof simSettings !== "undefined")
+                simSettings.setValue("accessibility/textSize", String(Math.round(s.textSize)));
+            if (s.boldText !== undefined && typeof simSettings !== "undefined")
+                simSettings.setValue("accessibility/boldText", s.boldText ? "1" : "0");
+            if (s.highContrast !== undefined && typeof simSettings !== "undefined")
+                simSettings.setValue("accessibility/highContrast", s.highContrast ? "1" : "0");
             if (s.localeInfo && typeof simSettings !== "undefined")
                 simSettings.setValue("system/localeInfo", JSON.stringify(s.localeInfo));
         }
@@ -1073,12 +1155,24 @@ Item {
         { id: "keyboard", menu: "device", text: qsTr("Attach or Detach Hardware Keyboard"), keys: ["Ctrl+Shift+K"], icon: "keyboard",
           tip: qsTr("Attached, the on-screen keyboard stays down when a text field takes the focus"),
           label: function () { return status.hardwareKeyboard ? qsTr("Detach Hardware Keyboard") : qsTr("Attach Hardware Keyboard"); },
+          // Not a keyboard built into the device (DeviceConfig.builtInKeyboard).
+          enabled: function () { return !DeviceConfig.builtInKeyboard; },
           run: function () { status.hardwareKeyboard = !status.hardwareKeyboard; } },
         // The on-screen keyboard up or down. It types into the field with
         // the focus (as on the device, it has nothing to type into
         // otherwise), so with none Just Type opens, its field focused (not
         // over the lock screen, where only its PIN or password field takes
         // the keyboard, nor in First Use).
+        // The notification light (SimNotificationLight): one pulse in its
+        // default colour, whatever the screen, for a device that has one.
+        { id: "lightTest", menu: "device", submenu: qsTr("Notification Light"), text: qsTr("Test Pulse"),
+          tip: qsTr("The notification light pulses once (a device whose profile has one: --device clicks-communicator)"),
+          enabled: function () { return DeviceConfig.hasNotificationLight; },
+          run: function () { shell.notificationLight.testPulse(""); } },
+        { id: "lightSeen", menu: "device", submenu: qsTr("Notification Light"), text: qsTr("Mark Notifications Seen"),
+          tip: qsTr("Clear what the light shows, as unlocking does"),
+          enabled: function () { return DeviceConfig.hasNotificationLight; },
+          run: function () { shell.notificationLight.seen(); } },
         { id: "virtualKeyboard", menu: "device", text: qsTr("Show or Hide Virtual Keyboard"), keys: ["Ctrl+Shift+O"], icon: "keyboard-show",
           tip: qsTr("The on-screen keyboard; with no text field in use, Just Type opens with it"),
           label: function () { return shell.keyboardOpen ? qsTr("Hide Virtual Keyboard") : qsTr("Show Virtual Keyboard"); },
@@ -1419,7 +1513,7 @@ Item {
                                    "capturepreview", "justtype", "keyboard", "clipstrip", "assistant", "assistantbird", "assistantbirds", "assistantbirdmoves",
                                    "wakeword", "wakewordlocked", "modal", "systemmenu", "empty",
                                    "airpods", "airpodsbattery", "airpodsmenu", "airpodssettings", "trackeralert",
-                                   "notice", "noticealert"]
+                                   "notice", "noticealert", "notificationlight"]
     readonly property string scene: typeof simScene !== "undefined" ? simScene : ""
     // --scene modal: once Memos is maximized.
     Timer {
@@ -2217,6 +2311,21 @@ Item {
             shell.notifications.bannerActive = false;
             if (scene === "notifystacks")
                 shell.notifications.dashboardOpen = true;
+        } else if (scene === "notificationlight") {
+            // The notification light (docs/CLICKS-COMMUNICATOR.md, 2): a text
+            // from a contact with a purple light colour and a missed call,
+            // then the screen off: the light pulses their colours in turn.
+            // For the picture the drawing holds the first pulse's peak
+            // (SimNotificationLight.frozenAt); --device clicks-communicator
+            // draws it on the side.
+            windows.notify(windows.appIdByTitle("Messaging"), "Ada Palmer", "Are you up?", { threadId: "demo-ada" },
+                           { group: "demo-ada", lightColor: "#af52de", lightKind: "message" });
+            windows.notify(windows.appIdByTitle("Phone"), "Marcus Reyes", "Missed call", { action: "missedcalls" },
+                           { group: "missed-calls", lightKind: "missedCall" });
+            shell.notifications.bannerActive = false;
+            notificationLightDrawing.frozenAt = 250;
+            shell.lock();
+            shell.display.turnOff();
         } else if (scene === "pin" || scene === "emergency") {
             // The PIN panel as it asks for the passcode (nothing is set: the
             // scene only shows it); "emergency" then taps its Emergency Call.

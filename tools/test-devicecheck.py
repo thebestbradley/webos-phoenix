@@ -12,8 +12,10 @@ repository with its allowlist and must pass, as CI runs them.
     python3 tools/test-devicecheck.py [--print]
 """
 
+import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -267,7 +269,11 @@ def main():
         ok("listMyAccounts" in [c["name"] for c in json.load(f)["services"][0]["commands"]],
            "the accounts service's services.json (compat overlay) has listMyAccounts")
     reads = {"phoenix.accounts.info", "phoenix.accounts.read-credentials"}
-    lists = {"bluesky", "deltachat", "drives", "matrix", "slack", "xmpp"}
+    # google: it revokes at Google only when no other account here is the
+    # same Google user, and Google Drive in Files (the drives connector's
+    # template) shares its Google project, so it lists every account
+    # (connector.js sameGoogleAccount).
+    lists = {"bluesky", "deltachat", "drives", "google", "matrix", "slack", "xmpp"}
     for name in sorted(os.listdir(os.path.join(REPO, "apps", "connectors"))):
         perm = os.path.join(REPO, "apps", "connectors", name, "service", "sysbus",
                             "org.webosphoenix.service.%s.perm.json" % name)
@@ -353,6 +359,66 @@ def main():
                 holders.add(client)
     ok(holders == {"org.webosphoenix.service.packages"},
        "only the Marketplace's service holds OSE's installer groups (%s)" % ", ".join(sorted(holders)))
+
+    # The simulator's table (tools/gen-bus-permissions.py) is the checker's
+    # own model as data: the same groups for every app and service, apps
+    # apart from services of the same name, and checked in up to date.
+    table = luna.bus_table(REPO)
+    model = luna.model(REPO)
+    every = set(table["everyone"])
+    for c in model["clients"]:
+        if c.groups is None or getattr(c, "frame", False):
+            continue
+        where = table["apps"] if c.kind == "app" else table["clients"]
+        ok(set(where.get(c.name, {}).get("groups", [])) == c.groups | every,
+           "the table gives %s %s the checker's groups" % (c.kind, c.name))
+    ok("outbound" not in table["apps"].get("org.webosphoenix.clipboard", {}) and
+       table["clients"].get("org.webosphoenix.clipboard", {}).get("outbound"),
+       "the Clipboard app and the clipboard service are apart in the table")
+    ok(table["services"]["com.webos.service.devmode"]["methods"].get("setDevMode") == ["phoenix.devmode.management"],
+       "the table has the providers' api groups (devmode setDevMode)")
+    p = subprocess.run([sys.executable, os.path.join(TOOLS, "gen-bus-permissions.py"), "--check"], capture_output=True, text=True)
+    ok(p.returncode == 0, "tools/devicecheck/bus-permissions.json is up to date " + (p.stderr.strip() or ""))
+    for pat in table.get("allow", {}):
+        ok(pat.split(":", 1)[0] in ("missing-permission", "unknown-method", "outbound") and table["allow"][pat],
+           "sim-bus-allowlist.json %s: a kind and a reason" % pat)
+    # Every app in apps/ is a client of the model, wherever its source keeps
+    # appinfo.json (a Flutter app's is web/appinfo.json, which flutter build
+    # web copies into dist/): one left out is in no table, so on a device and
+    # in the simulator it holds no group at all.
+    names = {c.name for c in model["clients"] if c.kind == "app"}
+    for d in sorted(os.listdir(os.path.join(REPO, "apps"))):
+        for p in ("appinfo.json", "public/appinfo.json", "web/appinfo.json"):
+            f = os.path.join(REPO, "apps", d, p)
+            if os.path.isfile(f):
+                with open(f, encoding="utf-8") as h:
+                    app_id = json.load(h).get("id")
+                ok(app_id in names and app_id in table["apps"], "apps/%s/%s (%s) is in the model and the table" % (d, p, app_id))
+    ok(table["apps"].get("org.webosphoenix.flutternotes", {}).get("groups") and
+       "database.operation" in table["apps"]["org.webosphoenix.flutternotes"]["groups"],
+       "the Flutter Notes demo holds database.operation (its notes are in db8: apps/flutter-notes/lib/src/store.dart)")
+
+    # Each transport method Messaging calls itself (@phoenix/luna messaging.ts:
+    # luna://${svc}/<method>, svc an IM_SERVICES service) is one Messaging
+    # holds a group of, or one the simulator's allowlist names with why:
+    # never refused in the simulator unexplained (setPresence and chatState
+    # were, with only markRead listed).
+    with open(os.path.join(REPO, "apps/shared/luna/src/messaging.ts"), encoding="utf-8") as f:
+        src = f.read()
+    called = sorted(set(re.findall(r"luna://\$\{svc\}/(\w+)", src)))
+    transports = sorted(set(re.findall(r'service: "(org\.webosphoenix\.service\.\w+)"', src)))
+    ok({"markRead", "setPresence", "chatState"} <= set(called) and len(transports) >= 4,
+       "messaging.ts's transport calls are found (%s on %s)" % (", ".join(called), ", ".join(transports)))
+    held = set(table["apps"].get("org.webosphoenix.messaging", {}).get("groups", [])) | every
+    for svc in transports:
+        methods = (table["services"].get(svc) or {}).get("methods", {})
+        for m in called:
+            if m not in methods:
+                continue
+            why = [r for pat, r in table.get("allow", {}).items()
+                   if fnmatch.fnmatchcase("missing-permission:org.webosphoenix.messaging->%s/%s" % (svc, m), pat)]
+            ok(bool(set(methods[m]) & held) or bool(why),
+               "Messaging's %s/%s: held (%s) or allowlisted with why" % (svc, m, ", ".join(methods[m])))
 
     # This repository, with its allowlist, as CI runs it.
     for c in CHECKERS:

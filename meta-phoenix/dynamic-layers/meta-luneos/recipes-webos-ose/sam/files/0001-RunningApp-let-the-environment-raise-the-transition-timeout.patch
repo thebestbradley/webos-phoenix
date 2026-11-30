@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: webOS Phoenix contributors <webos-phoenix@users.noreply.github.com>
+Date: Wed, 25 Nov 2026 19:53:03 -0500
+Subject: [PATCH] RunningApp: let the environment raise the transition timeout
+
+SAM kills an app that stays in a transition (splashing, preloading,
+pausing) for 10 seconds. Under emulation (QEMU's TCG, as in UTM on an
+iPad) WAM takes 40 seconds or more to load web apps at boot, so the
+preloaded system UI and launcher were killed while still loading and
+nothing launched them again.
+
+SAM_TRANSITION_TIMEOUT_MS (10000 to 3600000) now raises it; without it,
+or with a value out of range, it stays 10 seconds.
+
+Upstream-Status: Pending
+---
+ src/base/RunningApp.cpp | 33 ++++++++++++++++++++++++++++++++-
+ src/base/RunningApp.h   |  3 +++
+ 2 files changed, 35 insertions(+), 1 deletion(-)
+
+diff --git a/src/base/RunningApp.cpp b/src/base/RunningApp.cpp
+index 5994b18..701acc3 100644
+--- a/src/base/RunningApp.cpp
++++ b/src/base/RunningApp.cpp
+@@ -20,6 +20,9 @@
+ #include "bus/service/ApplicationManager.h"
+ #include "conf/SAMConf.h"
+ 
++#include <cerrno>
++#include <cstdlib>
++
+ const string RunningApp::CLASS_NAME = "RunningApp";
+ 
+ const char* RunningApp::toString(LifeStatus status)
+@@ -251,7 +254,7 @@ void RunningApp::setLifeStatus(LifeStatus lifeStatus)
+             // App should be closed within 1 second
+             startKillingTimer(TIMEOUT_CLOSE);
+         } else {
+-            startKillingTimer(TIMEOUT_TRANSITION);
++            startKillingTimer(getTransitionTimeout());
+         }
+     } else {
+         stopKillingTimer();
+@@ -261,6 +264,34 @@ void RunningApp::setLifeStatus(LifeStatus lifeStatus)
+     ApplicationManager::getInstance().postGetAppLifeEvents(*this);
+ }
+ 
++// How long an app may stay in a transition (splashing, preloading, pausing)
++// before SAM kills it. 10 seconds on a device. Under emulation (QEMU's TCG:
++// UTM on an iPad) web apps take 40 seconds or more to load at boot, so
++// preloaded system apps (com.palm.systemui, com.palm.launcher) were killed
++// while WAM was still loading them, and nothing launched them again. The
++// environment can raise it: SAM_TRANSITION_TIMEOUT_MS, in milliseconds,
++// between 10 seconds and 1 hour (systemd.setenv= on the kernel command line).
++guint RunningApp::getTransitionTimeout()
++{
++    static guint timeout = 0;
++    if (timeout == 0) {
++        timeout = TIMEOUT_TRANSITION;
++        const char* value = getenv("SAM_TRANSITION_TIMEOUT_MS");
++        if (value != nullptr && *value != '\0') {
++            char* end = nullptr;
++            errno = 0;
++            unsigned long ms = strtoul(value, &end, 10);
++            if (errno == 0 && end != value && *end == '\0' && ms >= static_cast<unsigned long>(TIMEOUT_TRANSITION) && ms <= 3600000UL) {
++                timeout = static_cast<guint>(ms);
++                Logger::info(CLASS_NAME, __FUNCTION__, Logger::format("Transition timeout: %u ms (SAM_TRANSITION_TIMEOUT_MS)", timeout));
++            } else {
++                Logger::warning(CLASS_NAME, __FUNCTION__, Logger::format("Ignoring SAM_TRANSITION_TIMEOUT_MS=%s: not a number of milliseconds from 10000 to 3600000", value));
++            }
++        }
++    }
++    return timeout;
++}
++
+ gboolean RunningApp::onKillingTimer(gpointer context)
+ {
+     RunningApp const* self = static_cast<RunningApp*>(context);
+diff --git a/src/base/RunningApp.h b/src/base/RunningApp.h
+index 5abcffe..ba08b96 100644
+--- a/src/base/RunningApp.h
++++ b/src/base/RunningApp.h
+@@ -310,6 +310,9 @@ private:
+     static const int TIMEOUT_CLOSE = 1000; // 1 second
+     static const int TIMEOUT_TRANSITION = 10000; // 10 seconds
+ 
++    // TIMEOUT_TRANSITION, or SAM_TRANSITION_TIMEOUT_MS from the environment
++    static guint getTransitionTimeout();
++
+     RunningApp(const RunningApp&);
+     RunningApp& operator=(const RunningApp&) const;
+ 

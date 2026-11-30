@@ -221,6 +221,24 @@ void main() {
       });
       expect(PhoenixActivities.activityDate(DateTime.utc(2026, 9, 28, 14, 5)), '2026-09-28 14:05:00Z');
     });
+
+    test('an interval from a start time is precise, which the activity manager requires', () async {
+      bus.handle('luna://com.palm.activitymanager/create', (_) => {});
+      await phoenix.activities.schedule('com.example.digest', every: '1d', at: DateTime.utc(2026, 11, 29, 8, 30));
+      // ActivityExtractor.cpp:519-547, IntervalSchedule.cpp:179-244.
+      expect((bus.calls.single.params['activity'] as Map)['schedule'], {
+        'interval': '1d',
+        'start': '2026-11-29 08:30:00Z',
+        'precise': true,
+      });
+    });
+
+    test('cancel uses the activity manager\'s cancel', () async {
+      bus.handle('luna://com.palm.activitymanager/cancel', (_) => {});
+      await phoenix.activities.cancel('com.example.sync');
+      expect(bus.calls.single.uri, 'luna://com.palm.activitymanager/cancel');
+      expect(bus.calls.single.params, {'activityName': 'com.example.sync'});
+    });
   });
 
   group('ways in, Synergy, device', () {

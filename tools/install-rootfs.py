@@ -477,6 +477,10 @@ def build_plan():
         # recipe, never from the tree: --connector-clients).
         if prefix.startswith("/usr/share/phoenix/demo/") or target.startswith("runtime/connector-settings/"):
             continue
+        # The simulator's table of the bus permissions (its runtime checks
+        # calls against it): a device has ls-hubd and the sysbus files.
+        if prefix.startswith("/usr/share/phoenix/sim/"):
+            continue
         # The shared packages the simulator's service loader finds by name:
         # a device has a copy in each service that needs one (plan_service).
         if prefix.startswith("/usr/lib/phoenix/node_modules/"):
