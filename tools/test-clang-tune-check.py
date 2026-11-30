@@ -58,6 +58,29 @@ class Machines(unittest.TestCase):
         self.assertIn("CPU_TUNE_ARG:toolchain-clang", text)
         self.assertTrue(re.search(r"d\.setVar\('CPU_TUNE_ARG', clang_tune\)", text))
 
+    def test_class_keeps_the_little_core_on_older_oe(self):
+        # OSE's build-webos stack (scarthgap) has no clang choice; its tunes
+        # write -mcpu=BIG.LITTLE into TUNE_CCARGS (webos-phoenix #151's parse
+        # job). The class's own substitution, applied to those raw values,
+        # leaves the LITTLE core, and big_little() then finds nothing.
+        with open(os.path.join(LAYER, "classes", "phoenix-clang-tune.bbclass")) as f:
+            text = f.read()
+        m = re.search(r"re\.sub\(r'([^']+)', r'([^']+)', raw\)", text)
+        self.assertIsNotNone(m, "the class rewrites the raw TUNE_CCARGS")
+        pattern, repl = m.group(1), m.group(2)
+        scarthgap = {
+            'cortex-a53': ' ${@bb.utils.contains("TUNE_FEATURES", "cortexa72-cortexa53", " -mcpu=cortex-a72.cortex-a53", "", d)}',
+            'cortex-a55': ' ${@bb.utils.contains("TUNE_FEATURES", "cortexa76-cortexa55", " -mcpu=cortex-a76.cortex-a55", "", d)}',
+        }
+        for little, raw in scarthgap.items():
+            with self.subTest(little=little):
+                fixed = re.sub(pattern, repl, raw)
+                self.assertIn(" -mcpu=" + little + '"', fixed)
+                self.assertEqual(ct.big_little(fixed.replace('"', " ")), [])
+        # One CPU, or no -mcpu: unchanged.
+        for raw in [" -mcpu=cortex-a55", " -march=armv8-a+crc", ""]:
+            self.assertEqual(re.sub(pattern, repl, raw), raw)
+
 
 if __name__ == "__main__":
     unittest.main()

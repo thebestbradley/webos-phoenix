@@ -22,10 +22,28 @@
 # Inherited by every meta-phoenix machine (conf/machine/include/phoenix-mobile.inc);
 # scripts/clang-tune-check.py checks the result at parse time.
 
+#
+# OE releases before wrynose (OSE's build-webos stack, scarthgap) name no
+# clang choice: their big.LITTLE tunes write -mcpu=BIG.LITTLE straight into
+# TUNE_CCARGS (tune-cortexa72-cortexa53.inc, tune-cortexa76-cortexa55.inc).
+# There the class keeps the LITTLE core in the raw TUNE_CCARGS, the same
+# choice wrynose's override makes; CI's parse job, on that stack, found it
+# (webos-phoenix #151, 29 November 2026).
+
 python __anonymous() {
     if not bb.data.inherits_class('clang_libc', d):
         return
     clang_tune = d.getVar('CPU_TUNE_ARG:toolchain-clang')
-    if clang_tune and clang_tune != d.getVar('CPU_TUNE_ARG'):
-        d.setVar('CPU_TUNE_ARG', clang_tune)
+    if clang_tune:
+        if clang_tune != d.getVar('CPU_TUNE_ARG'):
+            d.setVar('CPU_TUNE_ARG', clang_tune)
+        return
+    import re
+    arg = d.getVar('CPU_TUNE_ARG')
+    if arg and '.' in arg:
+        d.setVar('CPU_TUNE_ARG', arg.split('.')[-1])
+    raw = d.getVar('TUNE_CCARGS', False) or ''
+    fixed = re.sub(r'(-mcpu=)[A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)', r'\1\2', raw)
+    if fixed != raw:
+        d.setVar('TUNE_CCARGS', fixed)
 }
