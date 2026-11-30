@@ -35,6 +35,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { apps, approved } from "@phoenix/luna";
+import { approvalReason, fieldAction } from "./approval";
 import { useLaunchParams } from "@phoenix/luna/react";
 import {
     BackProvider, Button, cx, Dialog, Divider, ErrorText, Glyph, ListSelector, Note, PageHeader, PopupMenu, Row, Slider, Spinner, TextField,
@@ -241,10 +242,10 @@ function FieldRow({ label, value, secret, onCopy, testId, multiline, approve }: 
     const ask = async (what: string) => !secret || !approve || await approve(what);
     const toggle = async () => {
         if (shown) setShown(false);
-        else if (await ask(`Show the ${label.toLowerCase()}`)) setShown(true);
+        else if (await ask(fieldAction("Show", label))) setShown(true);
     };
     const copyIt = async () => {
-        if (onCopy && await ask(`Copy the ${label.toLowerCase()}`)) onCopy();
+        if (onCopy && await ask(fieldAction("Copy", label))) onCopy();
     };
     return (
         <div className="pw-field" data-testid={testId}>
@@ -317,7 +318,7 @@ function useApproval(entry: Entry) {
         setDenied("");
         let yes = false;
         try {
-            yes = await approved(`${what} for ${entryTitle(entry)}`, signal);
+            yes = await approved(approvalReason(what, entryTitle(entry)), signal);
         } catch {
             yes = false;
         }

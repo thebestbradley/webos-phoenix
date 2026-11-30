@@ -18,6 +18,39 @@ import type { LockMode } from "./types";
 
 const SERVICE = "luna://com.webosphoenix.biometric";
 
+/**
+ * The longest reason the approval sheet shows, in characters (code points):
+ * services/biometric/biometric.js REASON_MAX, which the services' test
+ * checks this against.
+ */
+export const BIOMETRIC_REASON_MAX = 200;
+
+const CHAR = /[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S]/g;
+const charCount = (s: string) => (s.match(CHAR) || []).length;
+type Segmenter = new (locale?: string, o?: { granularity: "grapheme" }) => { segment(s: string): Iterable<{ segment: string }> };
+
+/**
+ * A reason as the sheet shows it (the service's clampReason, the same rule):
+ * control characters as spaces, trimmed, and past `max` characters cut to
+ * fit with an ellipsis, between graphemes (never inside a surrogate pair or
+ * an emoji). Codex on #162 (4733824035): the service refused a reason past
+ * its limit, so an entry's long title meant the approval never came.
+ */
+export function clampReason(text: string, max: number = BIOMETRIC_REASON_MAX): string {
+    const s = String(text).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+    if (charCount(s) <= max) return s;
+    const Seg = (Intl as unknown as { Segmenter?: Segmenter }).Segmenter;
+    const parts = Seg ? Array.from(new Seg(undefined, { granularity: "grapheme" }).segment(s), (g) => g.segment) : s.match(CHAR) || [];
+    let out = "", used = 0;
+    for (const part of parts) {
+        const n = charCount(part);
+        if (used + n > max - 1) break;
+        out += part;
+        used += n;
+    }
+    return out.trim() + "\u2026";
+}
+
 export interface Finger {
     id: string;
     name: string;
@@ -113,7 +146,8 @@ export const biometric = {
     /**
      * The user's approval, by finger or passcode, on the shell's sheet:
      * true or false. Rejects (LunaError NOT_AVAILABLE) when the device has
-     * no passcode to approve with.
+     * no passcode to approve with. A reason past BIOMETRIC_REASON_MAX is cut
+     * to fit (clampReason).
      */
     async authenticate(reason: string, signal?: AbortSignal): Promise<boolean> {
         if (signal?.aborted) return false;
@@ -121,7 +155,7 @@ export const biometric = {
         const withdraw = () => { void call(`${SERVICE}/cancelAuthenticate`, {}).catch(() => {}); };
         signal?.addEventListener("abort", withdraw, { once: true });
         try {
-            const r = !!(await call(`${SERVICE}/authenticate`, { reason })).approved;
+            const r = !!(await call(`${SERVICE}/authenticate`, { reason: clampReason(reason) })).approved;
             return r && !signal?.aborted;
         } finally {
             signal?.removeEventListener("abort", withdraw);
