@@ -1,0 +1,145 @@
+// Copyright (c) 2026 webOS Phoenix contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// org.webosphoenix.service.reset in the simulator (runtime/phoenix-runtime.js):
+// the same levels as the device's service (services/reset/reset.js), each
+// confirmed with its token, and what each clears and keeps of the simulated
+// services' state.
+
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { call, LunaError } from "./bridge";
+import { locationPermissions } from "./location";
+import { deviceReset, RESET_BAD_TOKEN, RESET_CONFIRM_REQUIRED, type ResetMethod } from "./reset";
+
+const REPO = resolve(__dirname, "../../../..");
+const require = createRequire(import.meta.url);
+const device = require(resolve(REPO, "services/reset/reset.js")) as { LEVELS: unknown[] };
+const hostMessages: { type: string; payload: Record<string, unknown> }[] = [];
+const APPS = [{ id: "org.webosphoenix.weather", launchPointId: "org.webosphoenix.weather_default", title: "Weather" }];
+
+beforeAll(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.phoenixHost = { postToHost: (type: string, payload: Record<string, unknown>) => hostMessages.push({ type, payload }) };
+    new Function(readFileSync(resolve(REPO, "runtime/phoenix-runtime.js"), "utf8")).call(window);
+    const files: Record<string, string> = { "/usr/share/phoenix/apps.json": JSON.stringify(APPS) };
+    (w.PalmSystem as { getResource: (p: string) => string | undefined }).getResource = (p: string) => files[p];
+});
+beforeEach(() => {
+    localStorage.clear();
+    hostMessages.length = 0;
+});
+
+type Any = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+const luna = (uri: string, params: object = {}) => call(uri, params).catch((e) => (e as LunaError).reply) as Promise<Any>;
+const SYS = "luna://com.webos.service.systemservice/";
+const FILE = "/media/internal/Documents/keep.txt";
+
+// What the user set, one thing in each store.
+async function plant() {
+    await luna(SYS + "setPreferences", {
+        screenTimeout: 300, region: { countryCode: "fr" }, wallpaper: { wallpaperName: "Mine", wallpaperFile: "/media/internal/mine.jpg" },
+        networkProxy: { type: "manual", host: "proxy.example", port: 3128 },
+        x_palm_textinput: { spellChecking: "off", shortcuts: [{ shortcut: "omw", text: "on my way" }], userWords: ["Zorp"] },
+    });
+    await luna("luna://com.webos.settingsservice/setSystemSettings", { category: "picture", settings: { backlight: 20 } });
+    await luna("luna://com.webos.service.wifi/connect", { ssid: "Sunnyvale Cafe" });
+    await luna("luna://com.webos.service.vpn/addProfile", { vpnProfileName: "Mine", vpnAgentGuid: "com.webos.vpn.wireguard",
+        vpnProfile: { vpnHost: "mine.example", vpnFormFields: [] } });
+    await luna("luna://com.palm.wan/set", { disablewan: "on", roamguard: "disable" });
+    await luna("luna://com.palm.telephony/ratSet", { mode: "gsm" });
+    await locationPermissions.set("org.webosphoenix.weather", true);
+    (window as unknown as { __phoenixRuntime: Any }).__phoenixRuntime.applyHostStatus({ launcherLayout: JSON.stringify({ pages: [["x"]], dock: [], removed: [] }) });
+    await luna("luna://org.webosphoenix.filemanager/write", { path: FILE, data: "my file", overwrite: true });
+}
+
+// true while the store still holds what plant() put there.
+const HELD: Record<string, () => Promise<boolean>> = {
+    preferences: async () => (await luna(SYS + "getPreferences", { keys: ["screenTimeout"] })).screenTimeout === 300,
+    systemSettings: async () => (await luna("luna://com.webos.settingsservice/getSystemSettings", { category: "picture", keys: ["backlight"] })).settings?.backlight === 20,
+    wifi: async () => ((await luna("luna://com.webos.service.wifi/getprofilelist")).profileList ?? []).some((p: Any) => p.wifiProfile.ssid === "Sunnyvale Cafe"),
+    vpn: async () => ((await luna("luna://com.webos.service.vpn/getProfileList")).vpnProfiles ?? []).some((p: Any) => p.vpnProfileName === "Mine"),
+    cellular: async () => (await luna("luna://com.palm.wan/getstatus")).disablewan === "on"
+        || ((await luna("luna://com.palm.telephony/ratQuery")).extended?.mode === "gsm"),
+    keyboard: async () => ((await luna(SYS + "getPreferences", { keys: ["x_palm_textinput"] })).x_palm_textinput?.userWords ?? []).includes("Zorp"),
+    launcher: async () => localStorage.getItem("phoenix:shell:launcherLayout") !== null
+        && !hostMessages.some((m) => m.type === "launcherLayout" && m.payload.json === "null"),
+    location: async () => ((await luna("luna://org.webosphoenix.service.location/getPermissions")).permissions ?? []).some((p: Any) => p.appId === "org.webosphoenix.weather"),
+    language: async () => (await luna(SYS + "getPreferences", { keys: ["region"] })).region?.countryCode === "fr",
+    wallpaper: async () => (await luna(SYS + "getPreferences", { keys: ["wallpaper"] })).wallpaper?.wallpaperName === "Mine",
+    files: async () => (await luna("luna://org.webosphoenix.filemanager/stat", { path: FILE })).returnValue !== false,
+};
+const STORES = Object.keys(HELD);
+const MATRIX: Record<ResetMethod, string> = {
+    //                       prf sys wif vpn cel kbd lch loc lng wal fil
+    resetKeyboardDictionary: "K   K   K   K   K   C   K   K   K   K   K",
+    resetHomeScreen:         "K   K   K   K   K   K   C   K   K   K   K",
+    resetLocationPrivacy:    "K   K   K   K   K   K   K   C   K   K   K",
+    resetNetworkSettings:    "K   K   C   C   C   K   K   K   K   K   K",
+    resetSettings:           "C   C   C   C   C   C   C   C   K   K   K",
+    eraseUserData:           "C   C   C   C   C   C   C   C   C   C   K",
+    fullErase:               "C   C   C   C   C   C   C   C   C   C   C",
+};
+
+describe("the simulator's org.webosphoenix.service.reset", () => {
+    it("has the device service's levels", async () => {
+        const { levels } = await deviceReset.levels();
+        expect(levels).toEqual(JSON.parse(JSON.stringify(device.LEVELS)));
+    });
+
+    for (const [method, row] of Object.entries(MATRIX) as [ResetMethod, string][]) {
+        it(`${method}: clears and keeps what it says`, async () => {
+            await plant();
+            for (const s of STORES) expect(await HELD[s](), s).toBe(true);
+            const r = await deviceReset.run(method, await deviceReset.confirmation(method));
+            expect(r).toMatchObject({ level: expect.any(String), restarting: method === "eraseUserData" || method === "fullErase" });
+            const got = [];
+            for (const s of STORES) got.push((await HELD[s]()) ? "K" : "C");
+            expect(got.join(" ")).toBe(row.split(/\s+/).join(" "));
+        });
+
+        it(`${method}: nothing without the confirmation, nor with another level's`, async () => {
+            await plant();
+            const first = await luna("luna://org.webosphoenix.service.reset/" + method);
+            expect(first).toMatchObject({ returnValue: false, errorCode: RESET_CONFIRM_REQUIRED, expiresIn: 60000 });
+            expect(first.level.method).toBe(method);
+            const other: ResetMethod = method === "fullErase" ? "resetHomeScreen" : "fullErase";
+            const wrong = await luna("luna://org.webosphoenix.service.reset/" + method, { token: await deviceReset.confirmation(other) });
+            expect(wrong).toMatchObject({ returnValue: false, errorCode: RESET_BAD_TOKEN });
+            for (const s of STORES) expect(await HELD[s](), s).toBe(true);
+            // A token is good once.
+            await deviceReset.run(method, first.token);
+            expect(await luna("luna://org.webosphoenix.service.reset/" + method, { token: first.token })).toMatchObject({ errorCode: RESET_BAD_TOKEN });
+        });
+    }
+
+    it("Reset Keyboard Dictionary: the keyboard forgets what it learned; the shortcuts stay", async () => {
+        await plant();
+        const before = Date.now();
+        await deviceReset.run("resetKeyboardDictionary", await deviceReset.confirmation("resetKeyboardDictionary"));
+        const ti = (await luna(SYS + "getPreferences", { keys: ["x_palm_textinput"] })).x_palm_textinput;
+        expect(ti.shortcuts).toEqual([{ shortcut: "omw", text: "on my way" }]);
+        expect(ti.spellChecking).toBe("off");
+        expect(ti.userWords).toEqual([]);
+        expect(ti.ForgetWords).toBeGreaterThanOrEqual(before);
+        // The shell hears it (its keyboard's forgetWordsAt).
+        expect(hostMessages.some((m) => m.type === "preferences" && (m.payload.x_palm_textinput as Any)?.ForgetWords === ti.ForgetWords)).toBe(true);
+    });
+
+    it("Reset All Settings: the shell and the pages hear the defaults", async () => {
+        await plant();
+        await deviceReset.run("resetSettings", await deviceReset.confirmation("resetSettings"));
+        const p = [...hostMessages].reverse().find((m) => m.type === "preferences" && "screenTimeout" in m.payload)?.payload;
+        expect(p?.screenTimeout).toBe(60);
+        expect((await luna(SYS + "getPreferences", { keys: ["x_palm_textinput"] })).x_palm_textinput)
+            .toMatchObject({ spellChecking: "autoCorrect", shortcuts: [{ shortcut: "omw", text: "on my way" }], userWords: [] });
+    });
+
+    it("Erase Apps & Data: First Use at the next start", async () => {
+        await plant();
+        await deviceReset.run("eraseUserData", await deviceReset.confirmation("eraseUserData"));
+        expect(hostMessages.some((m) => m.type === "preferences" && m.payload.firstUseComplete === false)).toBe(true);
+    });
+});

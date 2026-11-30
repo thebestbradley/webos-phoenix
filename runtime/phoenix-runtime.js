@@ -8493,13 +8493,36 @@
             }
         });
 
-        // ---- Phoenix: erase (no OSE equivalent yet) ---------------------------------
+        // ---- org.webosphoenix.service.reset: reset and erase, by level ---------------
         //
-        // Device Info's reset options, as legacy webOS had them: eraseUserData
-        // ("Erase Apps & Data") removes the apps' data, accounts and settings
-        // but keeps the user's files (the USB drive: /media/internal, its
-        // index); fullErase ("Full Erase") removes those files too. First Use
-        // runs at the next start either way.
+        // The device's service (services/reset/reset.js; docs/APP-RUNTIME.md,
+        // "Reset and erase"), simulated with the same methods, levels, token
+        // and calls, so Settings > Device Info > Reset works in phoenix-sim.
+        // iOS's resets (the owner, 29 November 2026) and webOS's erases:
+        //   resetKeyboardDictionary  x_palm_textinput: ForgetWords now, userWords
+        //                            and removedWords empty; shortcuts kept
+        //   resetHomeScreen          the launcher's layout built afresh (a
+        //                            "launcherLayout" host message, "null")
+        //   resetLocationPrivacy     every app's location answer forgotten
+        //   resetNetworkSettings     Wi-Fi profiles, VPN profiles, com.palm.wan's
+        //                            data and roaming, the telephony's roaming
+        //                            and network type, the proxy
+        //   resetSettings            all of those, and the preferences (but the
+        //                            language, region, time zone, wallpapers,
+        //                            First Use's), brightness and volumes
+        //   eraseUserData            "Erase Apps & Data": the apps' data,
+        //                            accounts and settings; the user's files
+        //                            (the USB drive: /media/internal, its
+        //                            index) kept
+        //   fullErase                "Full Erase" (iOS's Erase All Content and
+        //                            Settings): those files too
+        //   levels / describe        what each clears and keeps
+        // Each level answers errorCode 1 (CONFIRM_REQUIRED) with a token first,
+        // and does it when called again with {token} (one use, that caller,
+        // that level, a minute). Who may call is the hub's (here the bus
+        // permissions: phoenix.reset.management). First Use runs at the next
+        // start after an erase; Full Erase restarts phoenix-sim at once with
+        // nothing on it (SimProcess::eraseAndRestart).
 
         // The user's files: the file manager's tree and the media index.
         var USER_FILE_KEYS = ["phoenix:files:vfs", "phoenix:media:index"];
@@ -8515,18 +8538,6 @@
             } catch (e) { /* ignore */ }
             save(load());
         }
-        register(["org.webosphoenix.service.reset"], {
-            "/eraseUserData": function (p, reply) {
-                eraseStore(true);
-                reply(ok());
-            },
-            "/fullErase": function (p, reply) {
-                fullErase().then(function () {
-                    reply(ok());
-                    restartErased();
-                }, function (e) { reply(fail(-1, "Could not erase the files: " + e)); });
-            }
-        });
         function fullErase() {
             eraseStore(false);
             var media = runtime.mediaFiles;
@@ -8539,6 +8550,151 @@
             if (!/^https?:$/.test(global.location.protocol))
                 host.postToHost("erase", {});
         }
+
+        var RESET_STORES = {
+            preferences: "Preferences (sounds, screen and lock timing, gestures, Just Type, accessibility)",
+            systemSettings: "System settings (brightness)",
+            wifi: "Wi-Fi networks and their passwords", vpn: "VPN profiles",
+            cellular: "Cellular data, data roaming and the network type",
+            keyboard: "Words the keyboard learned and words added to the dictionary",
+            launcher: "The launcher's pages, tabs and dock", location: "Apps' location permissions",
+            accounts: "Accounts and their sign-ins", apps: "Apps you installed",
+            appData: "Apps' data (contacts, messages, memos, calendars)", passcode: "The device's PIN or password",
+            files: "Files on the USB drive (pictures, music, videos, documents)",
+            language: "Language, region and time zone", wallpaper: "Wallpaper", system: "webOS Phoenix itself and its updates"
+        };
+        var ALL_RESETS = ["preferences", "systemSettings", "wifi", "vpn", "cellular", "keyboard", "launcher", "location"];
+        var ERASED = ALL_RESETS.concat(["accounts", "apps", "appData", "passcode", "language", "wallpaper"]);
+        var RESET_LEVELS = [
+            { id: "keyboard", method: "resetKeyboardDictionary", title: "Reset Keyboard Dictionary",
+              summary: "Forgets the words the keyboard learned and the ones you added. Your text shortcuts are kept.", clears: ["keyboard"] },
+            { id: "homeScreen", method: "resetHomeScreen", title: "Reset Home Screen Layout",
+              summary: "Puts the launcher's pages, tabs and dock back as they first were. No app is removed.", clears: ["launcher"] },
+            { id: "locationPrivacy", method: "resetLocationPrivacy", title: "Reset Location & Privacy",
+              summary: "Forgets which apps may use your location; each one asks again.", clears: ["location"] },
+            { id: "network", method: "resetNetworkSettings", title: "Reset Network Settings",
+              summary: "Forgets Wi-Fi networks and passwords, VPN profiles and cellular settings.", clears: ["wifi", "vpn", "cellular"] },
+            { id: "settings", method: "resetSettings", title: "Reset All Settings",
+              summary: "Puts every setting back to its default, network and keyboard included. Your data, files, apps and accounts are kept.",
+              clears: ALL_RESETS },
+            { id: "eraseUserData", method: "eraseUserData", title: "Erase Apps & Data",
+              summary: "Erases your apps, accounts, data and settings, then restarts. The files on the USB drive are kept.",
+              clears: ERASED, erases: true },
+            { id: "fullErase", method: "fullErase", title: "Erase All Content and Settings",
+              summary: "Erases everything, the files on the USB drive too, then restarts as new (webOS's Full Erase).",
+              clears: ERASED.concat(["files"]), erases: true }
+        ];
+        function describeLevel(l) {
+            return { id: l.id, method: l.method, title: l.title, summary: l.summary, clears: l.clears.slice(),
+                     keeps: Object.keys(RESET_STORES).filter(function (s) { return l.clears.indexOf(s) < 0; }),
+                     erases: !!l.erases, restarts: !!l.erases };
+        }
+        var KEPT_PREFS = ["locale", "region", "timeZone", "wallpaper", "dockwallpaper", "firstUse", "firstUseComplete"];
+        var RESET_TOKEN_MS = 60000, resetTokens = {};
+
+        function resetKeyboard() {
+            var ti = clone(prefs().x_palm_textinput || {});
+            ti.ForgetWords = Date.now();
+            ti.userWords = [];
+            ti.removedWords = {};
+            callNow("luna://com.webos.service.systemservice/setPreferences", { x_palm_textinput: ti });
+        }
+        function resetLauncher() {
+            store.remove("shell:launcherLayout");
+            host.postToHost("launcherLayout", { json: "null" });
+        }
+        function resetLocation() {
+            var P = "luna://org.webosphoenix.service.location/";
+            (callNow(P + "getPermissions", {}).permissions || []).forEach(function (perm) {
+                callNow(P + "removePermission", { appId: perm.appId });
+            });
+            store.remove("location:ignored");
+        }
+        function resetNetwork() {
+            var W = "luna://com.webos.service.wifi/", V = "luna://com.webos.service.vpn/";
+            (callNow(W + "getprofilelist", {}).profileList || []).forEach(function (e) {
+                callNow(W + "deleteprofile", { profileId: e.wifiProfile.profileId });
+            });
+            (callNow(V + "getProfileList", {}).vpnProfiles || []).forEach(function (e) {
+                callNow(V + "deleteProfile", { vpnProfileName: e.vpnProfileName });
+            });
+            callNow("luna://com.palm.wan/set", { disablewan: "off", roamguard: "enable" });
+            callNow("luna://com.palm.telephony/roamModeSet", { mode: "automatic" });
+            callNow("luna://com.palm.telephony/ratSet", { mode: "automatic" });
+            callNow("luna://com.webos.service.systemservice/setPreferences", { networkProxy: clone(defaultPrefs.networkProxy) });
+        }
+        // The preferences the user set go (their defaults then answer), but
+        // what iOS keeps too; Text Assist's shortcuts are kept. Every page
+        // and the shell hear the defaults.
+        function resetPreferences() {
+            var saved = store.get("prefs", {}), kept = {}, changed = {};
+            Object.keys(saved).forEach(function (k) {
+                if (KEPT_PREFS.indexOf(k) >= 0) kept[k] = saved[k];
+                else changed[k] = k in defaultPrefs ? clone(defaultPrefs[k]) : null;
+            });
+            var shortcuts = saved.x_palm_textinput && saved.x_palm_textinput.shortcuts;
+            if (shortcuts) {
+                kept.x_palm_textinput = clone(defaultPrefs.x_palm_textinput);
+                kept.x_palm_textinput.shortcuts = shortcuts;
+                changed.x_palm_textinput = kept.x_palm_textinput;
+            }
+            store.set("prefs", kept);
+            if (Object.keys(changed).length) {
+                applyMotion();
+                prefWatchers.forEach(function (w) { w(changed); });
+                host.postToHost("preferences", changed);
+            }
+            var s = load(), d = defaults();
+            s.settings.picture = d.settings.picture;
+            s.audio = d.audio;
+            save(s);
+        }
+        var resetLive = {
+            keyboard: resetKeyboard, homeScreen: resetLauncher, locationPrivacy: resetLocation, network: resetNetwork,
+            settings: function () { resetPreferences(); resetNetwork(); resetKeyboard(); resetLauncher(); resetLocation(); }
+        };
+        function resetErase(l, reply) {
+            callNow("luna://org.webosphoenix.service.oauth/wipe", {});
+            callNow("luna://org.webosphoenix.service.index/wipe", {});
+            if (l.id === "eraseUserData") {
+                eraseStore(true);
+                resetLauncher();
+                // First Use at the next start (sim.qml keeps firstuse/done).
+                host.postToHost("preferences", { firstUseComplete: false });
+                return reply(ok({ level: l.id, restarting: true }));
+            }
+            fullErase().then(function () {
+                reply(ok({ level: l.id, restarting: true }));
+                restartErased();
+            }, function (e) { reply(fail(4, "Could not erase the files: " + e)); });
+        }
+        var resetMethods = {
+            "/levels": function (p, reply) { reply(ok({ levels: RESET_LEVELS.map(describeLevel), stores: clone(RESET_STORES) })); },
+            "/describe": function (p, reply) { reply(ok({ levels: RESET_LEVELS.map(describeLevel), stores: clone(RESET_STORES) })); }
+        };
+        RESET_LEVELS.forEach(function (l) {
+            resetMethods["/" + l.method] = function (p, reply, ctx) {
+                var caller = String((ctx && ctx.caller) || PalmSystem.appIdentifier || ""), t = Date.now();
+                Object.keys(resetTokens).forEach(function (k) { if (resetTokens[k].until < t) delete resetTokens[k]; });
+                if (!p.token) {
+                    var token = Math.random().toString(16).slice(2) + t.toString(16);
+                    resetTokens[token] = { caller: caller, level: l.id, until: t + RESET_TOKEN_MS };
+                    var ask = fail(1, "Confirm " + l.title + ": call " + l.method + " again with this token");
+                    ask.token = token;
+                    ask.expiresIn = RESET_TOKEN_MS;
+                    ask.level = describeLevel(l);
+                    return reply(ask);
+                }
+                var held = resetTokens[String(p.token)];
+                if (!held || held.caller !== caller || held.level !== l.id)
+                    return reply(fail(2, "That confirmation is not for " + l.title + ", or it expired"));
+                delete resetTokens[String(p.token)];
+                if (l.erases) return resetErase(l, reply);
+                resetLive[l.id]();
+                reply(ok({ level: l.id, restarting: false, skipped: [] }));
+            };
+        });
+        register(["org.webosphoenix.service.reset"], resetMethods);
 
         // ---- com.palm.storage: erase and USB drive mode (storaged) -------------------
         //
