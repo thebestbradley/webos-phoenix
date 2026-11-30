@@ -3,7 +3,9 @@
 What the owner registers with each provider so that the Synergy
 connectors' sign-ins work, in the launch order (C1 to C10), with the
 exact values the code uses. Audited against the code on 28 November 2026
-(`origin/main` 90664332). The background, per provider, is
+and again on 30 November 2026 (`origin/main` 0997e55c: after #122, the
+token relay and `clients.json` from the image build; #112, iCloud; #115,
+Google Drive's choice and Gmail; #148). The background, per provider, is
 [DEVELOPER-APPS.md](DEVELOPER-APPS.md); what each connector does is
 [SYNERGY-CONNECTORS.md](SYNERGY-CONNECTORS.md) 8. No secret goes in this
 file, on the board or in the repository: client ids are public, client
@@ -18,7 +20,7 @@ password manager.
    name its homepage `https://webosphoenix.org/`, privacy policy
    `https://webosphoenix.org/privacy` and terms
    `https://webosphoenix.org/terms` (Phoenix-Web-Services
-   `routes/web.php:108-109`). Before the first review, the privacy policy
+   `routes/web.php:112-113`). Before the first review, the privacy policy
    needs a section on connected accounts: what each connector reads, that
    it stays on the device, and Google's Limited Use statement (the Google
    API Services User Data Policy).
@@ -26,39 +28,52 @@ password manager.
    personal account. Turn on two-step sign-in on each.
 3. **Where the ids go.** Each connector reads one JSON file,
    `/etc/palm/<name>/clients.json`, through `ctx.systemConfig`
-   (`apps/shared/connector-kit/src/device.ts:84`, `registered.ts:57`;
-   the drives their own copy, `apps/connectors/drives/service/connector.js:99`).
+   (`apps/shared/connector-kit/src/device.ts:85-88`, `registered.ts:58-59`;
+   the drives their own copy, `apps/connectors/drives/service/connector.js:113-114`).
    One JSON file outside the repository holds every connector's public
    ids, and the build writes each `clients.json` from it (Q76, #122):
    `tools/connector-clients.py` checks it (no secrets; `"relay": true`
    instead) and `PHOENIX_CONNECTOR_CLIENTS` in `local.conf` or
-   `site.conf` points meta-phoenix's `phoenix-apps` at it.
+   `site.conf` points meta-phoenix's `phoenix-apps` at it
+   (`meta-phoenix/recipes-phoenix/phoenix-apps/phoenix-apps_git.bb:91-117`,
+   which passes it to `tools/install-rootfs.py --connector-clients`).
+   The tool refuses any client secret except Google's installed-app one
+   (`tools/connector-clients.py:58-60, 104-107`): a provider whose token
+   endpoint asks for its secret goes through Phoenix's token relay.
    - **Image:** set `PHOENIX_CONNECTOR_CLIENTS`; unset, nothing is
      installed and the connectors say "not available in this build".
-   - **Simulator:** in a page's devtools,
+   - **Simulator:** `tools/connector-clients.py FILE --sim` writes
+     `runtime/connector-settings/clients/<name>/clients.json` (git-ignored),
+     which the simulator serves at `/etc/palm/<name>/`
+     (`runtime/rootfs.json`); or, for one page, in its devtools
      `localStorage.setItem("phoenix:systemConfig:<name>/clients.json", JSON.stringify({...}))`
-     (`runtime/phoenix-runtime.js:14093`). Turn on the Sign In card
+     (`runtime/phoenix-runtime.js:15511-15514`). Turn on the Sign In card
      first (`__phoenixRuntime.oauthUseCard(true)`): the default
      browser sheet redirects to the simulator's own
      `.../org.webosphoenix.sharesheet/signed-in.html`, which no provider
-     registration below names; the card uses the device's loopback
-     address (`phoenix-runtime.js:13813-13822, 13961`).
-4. **The redirect a device uses** (`services/oauth/device.js:41, 69-70`,
-   `loopback.js:30-31`): the OAuth service's loopback listener, `http`,
+     registration below names; the card, and every relay sign-in, use the
+     device's loopback address (`phoenix-runtime.js:15200-15209, 15379-15380`).
+4. **The redirect a device uses** (`services/oauth/device.js:43, 72-73`,
+   `loopback.js:31-32`): the OAuth service's loopback listener, `http`,
    host `127.0.0.1` (never `localhost`), path `/oauth/callback`, open
    only while a sign-in waits. Two forms:
    - `http://127.0.0.1/oauth/callback`: an ephemeral port per sign-in
      (`http://127.0.0.1:<port>/oauth/callback`), for providers that
      ignore the port of a loopback redirect. Used by Microsoft, Google,
-     OneDrive, Google Drive, Todoist, Zoom and LinkedIn
-     (`kit.oauthSignIn`, `registered.ts:110`).
+     OneDrive, Google Drive and Zoom, and by Todoist and LinkedIn unless
+     their setting names the fixed port (`kit.oauthSignIn`,
+     `registered.ts:132-138`).
    - `http://127.0.0.1:47613/oauth/callback`: the fixed port, for
      providers that match the redirect exactly. Used by Dropbox and Box
-     (`drives/service/connector.js:69-74, 442`).
+     (`drives/service/connector.js:73-82, 498-500`).
    A `redirectUri` in a connector's `clients.json` overrides both, and
-   the device listens on that address's port (`device.js:57-61`): that
+   the device listens on that address's port (`device.js:59-63`): that
    is how a provider that matches exactly is given the fixed port
-   without a code change (Todoist, LinkedIn below).
+   without a code change (Todoist, LinkedIn below). A sign-in through the
+   token relay comes back to the same loopback addresses
+   (`services/oauth/oauthservice.js:238-241, 272`), and the relay takes
+   no other redirect (Phoenix-Web-Services
+   `app/Domain/Account/OAuthTokenRelay.php`: `http://127.0.0.1[:port]/oauth/callback`).
 5. **One file can serve two connectors.** Microsoft's registration goes in
    `microsoft/clients.json` (key `microsoft`) and in `drives/clients.json`
    (key `onedrive`); Google's in `google/clients.json` (key `google`) and
@@ -120,7 +135,7 @@ publisher verification for personal accounts.
 | Scopes | `openid email profile https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/contacts https://www.googleapis.com/auth/tasks` (`google/service/lib/google.js:38`), with `access_type=offline` and `prompt=consent select_account` |
 | APIs to enable | Google Calendar API, People API, Google Tasks API |
 | Gates | All three are **sensitive** scopes: until Google verifies the app, at most 100 users, each shown "Google hasn't verified this app". Verification: verified domain, homepage, privacy policy, a demo video of each scope in use, a written reason per scope. No security assessment (that is for restricted scopes) |
-| Secret | Yes, the Desktop client's, in `google/clients.json` on the device (`registered.ts:116`; public, as Google allows) |
+| Secret | Yes, the Desktop client's, in `google/clients.json` on the device (`registered.ts:141`; public, as Google allows, and the one secret `tools/connector-clients.py` takes, `:58-60`) |
 
 1. https://console.cloud.google.com, the project picker, **New project**:
    `webos-phoenix`.
@@ -154,20 +169,22 @@ The same project and Desktop client as C2.
 
 | | |
 | --- | --- |
-| Scopes | `https://www.googleapis.com/auth/drive.file` (default, **non-sensitive**: brand verification only) and `https://www.googleapis.com/auth/drive` (full Drive, **restricted**) (`drives/service/lib/gdrive.js:309-310`), with `access_type=offline`, `prompt=consent` |
+| Scopes | `https://www.googleapis.com/auth/drive.file` (default, **non-sensitive**: brand verification only; the sign-in also opens Google's Picker, `trigger_onepick`) and `https://www.googleapis.com/auth/drive` (full Drive, **restricted**) (`drives/service/lib/gdrive.js:592-599`), with `access_type=offline`, `prompt=consent` |
 | API | Google Drive API |
 | Gates | `drive.file`: none beyond brand verification. `drive`: Google's restricted-scope verification **and a yearly third-party security assessment (CASA)**, paid to the assessor; until passed, at most 100 users |
 | Secret | Yes, the same Desktop client secret, in `drives/clients.json` |
 
 **The owner's decision (28 November 2026): both scopes are offered and
-the user picks**, `drive.file` now, full Drive as an option. Where the
-code disagrees: today the drives' connector picks the scope from the
-image's setting, for every user at once (`"scope": "drive"` in
-`drives/clients.json`, `drives/service/connector.js:106-107`); the
-sign-in page offers no choice. A follow-up change is needed for the user
-to pick (the sign-in page asking which, the connector taking it per
-sign-in). Until Google has passed the restricted verification, full Drive
-works only for the project's test users.
+the user picks**, `drive.file` now, full Drive as an option. Built (#115):
+the sign-in page asks "Files you open with Phoenix" (`drive.file`) or
+"All your Drive" (`drive`), the connector takes the choice per sign-in and
+the account keeps what Google granted (`drives/service/connector.js:112-128,
+477-481`, `drives/accounts/DrivesWizard.js:397-411`). `"scope": "drive"`
+in `drives/clients.json` no longer picks the scope: it says Google has
+approved Phoenix for the whole drive (`connector.js:123-124`), which only
+drops the page's warning that Google may refuse "All your Drive"
+(`DrivesWizard.js:403-406`). Until Google has passed the restricted
+verification, full Drive works only for the project's test users.
 
 1. In the C2 project, APIs & Services, Library: enable **Google Drive API**.
 2. Data access: add `https://www.googleapis.com/auth/drive.file` (C2
@@ -177,28 +194,35 @@ works only for the project's test users.
    review until the assessment is done.
 3. The setting, `drives/clients.json`:
    `"googledrive": {"clientId": "<C2 client id>", "clientSecret": "<C2 client secret>"}`
-   (add `"scope": "drive"` only for a build whose every user gets full
-   Drive, until the per-user choice exists).
+   (add `"scope": "drive"` once Google has approved the restricted scope).
 
 ## C4. Gmail in Email
 
 **The owner's decision (28 November 2026): an app password now, Google
 sign-in (XOAUTH2) after.** Nothing to register for the app password.
 
-- **What exists.** The original Email's account wizard knows Gmail:
-  `imap.gmail.com:993` SSL, `smtp.gmail.com:465` SSL
-  (`third_party/core-apps/com.palm.app.email/accounts/source/AccountWizard.js:1720-1721`),
-  and a device's mail transports are mojomail's (`mojomail-imap`,
-  `-smtp`, from LuneOS: `meta-phoenix/recipes-core/packagegroups/packagegroup-webos-extended.bbappend:38-43`),
+- **What exists** (#115). Gmail is its own account type in Email's Add
+  Account, as webOS had it: the `com.palm.google` template, mail only,
+  validated and synced by the IMAP transport
+  (`compat/rootfs/usr/palm/public/accounts/com.palm.google/com.palm.google.json`),
+  with Google's servers, `imap.gmail.com:993` SSL and `smtp.gmail.com:465`
+  SSL (also the original wizard's,
+  `third_party/core-apps/com.palm.app.email/accounts/source/AccountWizard.js:1720-1721`).
+  Its sign-in page asks for an app password, says to turn on 2-Step
+  Verification and links Google's page, and says what Google's refusals
+  mean (`compat/rootfs/usr/palm/applications/com.palm.app.email/accounts/source/phoenix-gmail.js`).
+  A device's mail transports are mojomail's (`mojomail-imap`, `-smtp`,
+  from LuneOS: `meta-phoenix/recipes-core/packagegroups/packagegroup-webos-extended.bbappend:38-43`),
   which sign in with a password over TLS. The user makes the password at
   https://myaccount.google.com/apppasswords (two-step verification on)
   and types it as the password.
 - **Not verified.** The simulator has no mail server (its transports are
-  simulated, `runtime/phoenix-runtime.js:5076-5100`), so no test reaches
-  Gmail; mojomail against Gmail has not been run on a device image. The
-  wizard's `GOOGLE` type for Gmail (`AccountWizard.js:1655`) is not one of
-  the `IMAP`/`POP` types its validation checks for by name (`:1268-1276`):
-  that the validation succeeds for it needs a device run (local).
+  simulated, `runtime/phoenix-runtime.js:5672-5690`; Gmail's servers are
+  stand-ins, `:5764`, in `tools/test-email.cjs`), so no test reaches
+  Gmail; mojomail against Gmail has not been run on a device image
+  (local). The wizard's outbound check covers the `GOOGLE` type too: its
+  `_isOutboundValidationRequired` names only `IMAP`, `POP` and Yahoo but
+  answers true for every other type (`AccountWizard.js:1268-1277`).
 - **XOAUTH2 later.** Scope `https://mail.google.com/` (**restricted**:
   restricted-scope verification and the yearly CASA assessment, as full
   Drive; one assessment can cover both). Code: an `AUTHENTICATE XOAUTH2`
@@ -261,23 +285,23 @@ Nothing to register: the user makes an app-specific password at
 https://account.apple.com (Sign-In and Security, App-Specific Passwords;
 two-factor on).
 
-- **What exists.** The CardDAV and CalDAV account (`apps/dav`,
-  `org.webosphoenix.service.dav`) signs in to any server with an app
-  password and finds the collections by RFC 6764 well-known addresses
-  (`apps/dav/service/lib/davclient.js:146-167`). Email's wizard has the old
-  `me.com`/`mac.com` presets (`mail.me.com`, `smtp.me.com`,
-  `AccountWizard.js:1727-1728`), none for `icloud.com`.
-- **Missing.** An iCloud preset: iCloud keeps contacts and calendars on
-  two hosts (`contacts.icloud.com`, `caldav.icloud.com`), and the DAV
-  account has one `serverUrl` (`apps/dav/service/davservice.js:129-143`),
-  so one account cannot reach both today. Needed: a template
-  (`com.webosphoenix.icloud`) or a preset in the DAV wizard with both
-  hosts and no server field, the DAV account taking one server per
-  service, the help text with Apple's link, and Email's presets for
-  `icloud.com`, `me.com`, `mac.com` as `imap.mail.me.com:993` SSL and
-  `smtp.mail.me.com:587` STARTTLS (a compat overlay of `AccountWizard.js`).
-  Tests: a stand-in with the two hosts (Radicale behind two origins).
-- **Size:** about 2 to 3 days; the mail half needs a device run.
+- **Built** (#112; SYNERGY-CONNECTORS.md 8, "iCloud"). Contacts and
+  calendars: the `com.webosphoenix.icloud` template, a preset of the
+  CardDAV and CalDAV account (`apps/dav`) with iCloud's two hosts,
+  `contacts.icloud.com` and `caldav.icloud.com`
+  (`apps/dav/service/lib/presets.js:45-50`), its sign-in page
+  (`apps/dav/accounts/IcloudWizard.js`, `icloud.html`) asking for the
+  Apple Account's address and an app-specific password, no server field,
+  with Apple's link. Tests: `apps/dav` vitest and
+  `tools/test-icloud-sync.cjs` against a stand-in of the two hosts.
+  Reminders are not reachable (Apple stopped serving them over CalDAV).
+- **Missing.** iCloud Mail: Email's wizard has only the old presets,
+  `me.com` (`mail.me.com`, `smtp.me.com`) and `mac.com` (`mail.mac.com`,
+  `smtp.mac.com`) (`AccountWizard.js:1727-1728`), none for `icloud.com`.
+  Needed: presets for `icloud.com`, `me.com`, `mac.com` as
+  `imap.mail.me.com:993` SSL and `smtp.mail.me.com:587` STARTTLS (a
+  compat overlay, as Gmail's) and a device run of mojomail with it.
+  Until then it is an IMAP account with Apple's hosts typed by hand.
 
 ## C8. Outlook mail (IMAP and SMTP with XOAUTH2)
 
@@ -289,7 +313,7 @@ requested as `https://outlook.office.com/...`):
 redirect, no secret.
 
 - **What exists.** Nothing for mail on the Microsoft account
-  (`microsoft/service/connector.js:28`: no mail scope; Q124). Email's wizard
+  (`microsoft/service/connector.js:24-28`: no mail scope; Q124). Email's wizard
   sends `hotmail.com`, `live.com`, `msn.com` to `pop3.live.com` with a
   password (`AccountWizard.js:1722-1724`), which Outlook.com refuses
   since basic authentication was turned off (16 September 2024).
@@ -319,44 +343,74 @@ redirect, no secret.
 https://app.todoist.com/app/settings/integrations/app-management, Create
 a new app. Scope `data:read_write,data:delete`
 (`todoist/service/lib/todoist.js:45`). Todoist takes one redirect URL per
-app and its token exchange needs the **client secret** (Q123). The
+app and its token exchange needs the **client secret**, so it signs in
+through the token relay, which has Todoist on its list (Phoenix-Web-Services
+`app/Domain/Account/OAuthTokenRelay.php:46-50`, `config/services.php`
+`relay.todoist`; the connector, `todoist/service/connector.js:64`). The
 connector asks for the ephemeral loopback address, which an exact match
 refuses: register `http://127.0.0.1:47613/oauth/callback` and put it in
 the setting, `todoist/clients.json`:
-`{"todoist": {"clientId": "...", "clientSecret": "...", "redirectUri": "http://127.0.0.1:47613/oauth/callback"}}`.
-Whether Todoist takes an `http` loopback address: check in its console.
+`{"todoist": {"clientId": "...", "relay": true, "redirectUri": "http://127.0.0.1:47613/oauth/callback"}}`.
+The **client secret** goes to codex for the server
+(`RELAY_TODOIST_CLIENT_ID`, `RELAY_TODOIST_CLIENT_SECRET`), never in the
+file: `tools/connector-clients.py` refuses a `clientSecret` there (the
+connector would still take one put on a device by hand). Whether Todoist
+takes an `http` loopback address: check in its console. OPEN-QUESTIONS
+Q123 (the secret in the image or the relay) still reads as before the
+relay: the owner's to close.
 
 **Bluesky's OAuth (optional).** Nothing to register with Bluesky: host
 `apps/connectors/bluesky/oauth/client-metadata.json` at
 `https://webosphoenix.org/oauth/bluesky/client-metadata.json` (its `client_id`
 must be that address; Q120), and `bluesky/clients.json`
 `{"bluesky": {"clientId": "<that address>", "redirectUri": "org.webosphoenix:/oauth/bluesky"}}`.
-Still not enough: the OAuth service has no `sheet` method
-(`services/oauth/oauthservice.js:107`), which the connector probes
+Still not enough: the OAuth service has no `sheet` method (its methods,
+`services/oauth/oauthservice.js:140`), which the connector probes
 (`bluesky/service/connector.js:79`; Q121), and its loopback listener
 cannot receive the custom-scheme redirect: the card must stop at it.
 
-## C10. Later: Slack, Zoom, LinkedIn
+## C10. LinkedIn through the relay; later, Slack and Zoom
 
-All three need the client secret in the token exchange, so their
-redirect is the **token relay's callback** on Phoenix's server
-(PLATFORM.md 6.5.4, Q49). **The relay does not exist yet**, on either
-side: Phoenix-Web-Services has no `/v1/oauth-broker/` route (its
-`routes/api.php` and `web.php` on `main`, read 28 November 2026), the
-OAuth service has no `broker` method (`oauthservice.js:107`), and the
-kit's `viaRelay` probes for it (`registered.ts:91-96`) while the accounts
-service has a separate `tokenRelay` client of the same server API
-(`services/account/accountservice.js:592-620`) that nothing calls. Until
-one design is built end to end, register these only to reserve the names.
+All three need the client secret in the token exchange. **Phoenix's
+token relay is built** (#122, Phoenix-Web-Services #29;
+SYNERGY-CONNECTORS.md 4.1 "The token relay"): the device runs the
+sign-in with its own loopback redirect and PKCE, and the OAuth service
+(its `relay`, `services/oauth/oauthservice.js:183-202, 264-272`) hands
+the code to the account service's `tokenRelay`
+(`services/account/accountservice.js:771`), which calls the server's
+`POST /v1/oauth-broker/<provider>/exchange` and `/refresh`
+(Phoenix-Web-Services `routes/api.php:141-144`); the server adds the
+secret at the provider's token endpoint. It takes only Box, LinkedIn and
+Todoist (`OAuthTokenRelay.php:46-50`), each secret the server's
+configuration (`services.relay.<provider>`, `RELAY_<PROVIDER>_CLIENT_ID`
+and `_CLIENT_SECRET`, set by codex). It has no callback of its own: there
+is no `/v1/oauth-broker/<provider>/callback` route.
+
+- **LinkedIn**: through the relay now. LinkedIn matches the redirect
+  exactly, so register the fixed port and name it in the setting:
+  `linkedin/clients.json`
+  `{"linkedin": {"clientId": "...", "relay": true, "redirectUri": "http://127.0.0.1:47613/oauth/callback"}}`
+  (`linkedin/service/connector.js:52`). A `clientSecret` in the file is
+  refused by `tools/connector-clients.py`.
+- **Zoom**: not on the relay's list yet (Q122). Zoom takes the secret
+  only by HTTP Basic, which neither the OAuth service (it sends the
+  secret in the form, `oauthservice.js:316`) nor the relay's list offers;
+  `tools/connector-clients.py` refuses a secret in `zoom/clients.json`.
+  Register only to reserve the name until Q122 is decided.
+- **Slack**: not on the relay's list. Slack takes only an `https`
+  redirect, so it needs the broker's own callback on Phoenix's server
+  (PLATFORM.md 6.5.4), not built, and its answer puts the user token in
+  `authed_user`, which the OAuth service does not read. Register only to
+  reserve the name.
 
 | | Slack | Zoom | LinkedIn |
 | --- | --- | --- | --- |
 | Console | https://api.slack.com/apps, Create New App, From scratch | https://marketplace.zoom.us, Develop, Build App, General App, user-managed | https://www.linkedin.com/developers/apps, Create app (names a LinkedIn Page) |
 | Products | OAuth & Permissions; Manage Distribution | - | Sign In with LinkedIn using OpenID Connect; Share on LinkedIn |
-| Redirect | `https://<api host>/v1/oauth-broker/slack/callback` (Slack takes HTTPS only) | `https://<api host>/v1/oauth-broker/zoom/callback`, in the redirect and the allow list | `https://<api host>/v1/oauth-broker/linkedin/callback` |
+| Redirect | The broker's https callback, once built (Slack takes HTTPS only) | To decide with Q122: the device's loopback address if Zoom takes it through the relay | `http://127.0.0.1:47613/oauth/callback` (exact match) |
 | Scopes | User token scopes: `channels:history groups:history im:history mpim:history channels:read groups:read im:read mpim:read users:read users:read.email chat:write` (`slack/service/connector.js:49`) | `user:read:user meeting:read:list_meetings meeting:read:meeting meeting:write:meeting` (`zoom/service/connector.js:48`) | `openid profile email w_member_social` (`linkedin/service/connector.js:46`) |
 | Gates | Distribution on to sign in outside the developer's workspace; workspace admins may have to approve; the Slack Marketplace review lifts the 2025 history limit (`"marketplace": true` once listed) | Zoom's app review and publishing before users outside the developer's account | The Page admin verifies the app; both products self-serve |
-| Secret | Yes, on the relay only (Slack's answer puts the user token in `authed_user`, which the OAuth service does not read: relay only) | Yes; Zoom wants it by HTTP Basic, which the OAuth service does not send (Q122): relay only in practice | Yes; a `clientSecret` in `linkedin/clients.json` works without the relay (LinkedIn takes it in the form), with `"redirectUri": "http://127.0.0.1:47613/oauth/callback"` registered, since LinkedIn matches exactly |
+| Secret | Yes, on the server; not on the relay's list (the broker's callback, not built) | Yes, on the server; not on the relay's list (Q122: HTTP Basic) | Yes, on the relay: codex sets `RELAY_LINKEDIN_CLIENT_ID` and `RELAY_LINKEDIN_CLIENT_SECRET` |
 
 ## Summary
 
@@ -367,8 +421,9 @@ one design is built end to end, register these only to reserve the names.
 | C3 Google Drive | the same | none | Yes (the same) | `drive.file` none; `drive` restricted + CASA yearly |
 | C4 Gmail | app password now | - | - | XOAUTH2: restricted + CASA |
 | C5 Dropbox | Scoped, Full Dropbox, PKCE | `http://127.0.0.1:47613/oauth/callback` | No | Production approval after 50 users |
-| C6 Box | Custom App, OAuth 2.0 | `http://127.0.0.1:47613/oauth/callback` | Yes (Q78) | None for personal accounts |
-| C7 iCloud | app-specific password | - | - | - |
+| C6 Box | Custom App, OAuth 2.0 | `http://127.0.0.1:47613/oauth/callback` | Yes, on the relay (Q78) | None for personal accounts |
+| C7 iCloud | app-specific password | - | - | - (mail presets not built) |
 | C8 Outlook mail | the C1 app + Exchange scopes | the C1 one | No | As C1 |
-| C9 | nothing | - | - | - |
-| C10 Slack, Zoom, LinkedIn | confidential | the relay's callback | Yes, on the relay | Marketplace review; Zoom app review; Page verification |
+| C9 | nothing (Todoist's optional OAuth: the relay, `http://127.0.0.1:47613/oauth/callback`) | - | - | - |
+| C10 LinkedIn | confidential | `http://127.0.0.1:47613/oauth/callback` | Yes, on the relay | Page verification |
+| C10 Slack, Zoom | confidential | not decided (Slack: the broker's callback, not built; Zoom: Q122) | Yes, on the server; not on the relay's list | Marketplace review; Zoom app review |
