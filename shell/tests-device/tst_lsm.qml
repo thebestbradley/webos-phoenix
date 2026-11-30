@@ -29,9 +29,20 @@ Item {
         // Its change signal is windowPropertiesChanged, as WebOSSurfaceItem's NOTIFY.
         property var windowProperties: ({})
         property bool closed: false
+        // What reached it, in order: "focus" (the seat's keyboard taken:
+        // WebOSSurfaceItem's takeFocus, which gives the item Qt's focus too)
+        // and the keys pressed, with the last one's scan code.
+        property var heard: []
+        property int lastScanCode: 0
+        function takeFocus() { heard = heard.concat(["focus"]); forceActiveFocus(); }
         // The keys it was sent, as its Wayland client would get them.
         property var keys: []
-        Keys.onPressed: (e) => { keys.push({ type: "press", key: e.key, code: e.nativeScanCode, mods: e.modifiers }); e.accepted = true; }
+        Keys.onPressed: (e) => {
+            lastScanCode = e.nativeScanCode;
+            heard = heard.concat([e.key]);
+            keys.push({ type: "press", key: e.key, code: e.nativeScanCode, mods: e.modifiers });
+            e.accepted = true;
+        }
         Keys.onReleased: (e) => { keys.push({ type: "release", key: e.key, code: e.nativeScanCode, mods: e.modifiers }); e.accepted = true; }
         function close() { closed = true; }
         function isProxy() { return false; }
@@ -140,9 +151,16 @@ Item {
             var photos = wam("org.webosphoenix.photos", { launchingAppId: "org.webosphoenix.assistant",
                                                           phoenixReturnTo: "org.webosphoenix.assistant" });
             var p = windows._adopt(photos);
-            // The page takes Back: the key goes to it, the shell waits.
+            // The page takes Back: the key goes to it, the shell waits. Its
+            // surface takes the seat's keyboard first: another surface may
+            // have had it (N22).
             compare(windows.back(p), true);
             compare(returnSpy.count, 0);
+            compare(photos.heard.length, 2);
+            compare(photos.heard[0], "focus");
+            // As Escape, evdev 1 (N22: the webOS Back key reached the page as nothing).
+            compare(photos.heard[1], Qt.Key_Escape);
+            compare(photos.lastScanCode, 9);
             // It did not take it: back to the caller.
             photos.setProperty("phoenixBack", "1-1");
             compare(returnSpy.count, 1);

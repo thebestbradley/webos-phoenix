@@ -105,8 +105,16 @@ service bus). `runtime/phoenix-runtime.js` runs before the app's own scripts:
   and `setWindowProperties` (WebAppMgr has none of them), appinfo's
   `requestedWindowOrientation`, the caller to go back to (a
   `{returnToCaller}` launch passes `$caller`, as below), and a Back the page
-  did not take (the webOS Back key, 461, goes on as Escape first, which
-  Mojo, Enyo 1.0 and `@phoenix/ui` know). The page's copies go to the
+  did not take. The shell sends the back gesture as Escape (evdev 1, as
+  LuneOS's CardView did; the webOS Back key, evdev 412, reached pages as
+  nothing on 2.0's Revision 18 image), the card's surface taking the
+  seat's keyboard first. For an app that takes Back itself
+  (`disableBackHistoryAPI`), the runtime takes that trusted Escape, or a
+  461, in the capture phase, before any of the page's handlers, and gives
+  the page Back's Escape (keyIdentifier U+1200001), which Mojo, Enyo 1.0 and
+  `@phoenix/ui` know, as `runtime.back` does in the simulator; its keyup is
+  swallowed too. Before (N22), the page saw 461 first, and a handler that
+  took keys it did not know (Enact's Spotlight) kept menus open. The page's copies go to the
   clipboard history's service (`services/clipboard`). *Written against
   WebAppMgr's source and `tools/test-runtime-device.cjs`; not yet run on a
   device.*
