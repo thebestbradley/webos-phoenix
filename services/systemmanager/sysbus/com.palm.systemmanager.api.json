@@ -10,6 +10,9 @@
         "com.palm.systemmanager/setDevicePasscode",
         "com.palm.systemmanager/matchDevicePasscode"
     ],
+    "systemmanager.passcode.check": [
+        "com.palm.systemmanager/matchDevicePasscode"
+    ],
     "systemmanager.shell": [
         "com.palm.systemmanager/phoenix/report"
     ],
