@@ -15,6 +15,17 @@
 // over HTTP (runtime/phoenix-runtime.js, block "CardDAV and CalDAV").
 // Redirects are followed here, keeping the method, so every transport can
 // return 3xx responses as they are.
+//
+// options.services {carddav, caldav}: a provider whose contacts and
+// calendars are on hosts of their own (an account preset, lib/presets.js:
+// iCloud's contacts.icloud.com and caldav.icloud.com). Each service's
+// principal is then looked for on its own host only, and the home sets the
+// principals name may be on other hosts again (iCloud's per-user
+// pNN-contacts / pNN-caldav partitions), which every later request follows.
+//
+// options.checkUrl(url): called before every request, redirects included;
+// it throws to refuse a URL (a preset's hosts are its provider's only:
+// the password is never sent elsewhere, lib/presets.js).
 
 "use strict";
 
@@ -32,8 +43,29 @@ function DavError(message, status, code) {
     var e = new Error(message);
     e.status = status;
     // Error codes the Accounts app understands (enyo lib/accounts/source/accounts-list.js).
-    e.errorCode = code || (status === 401 || status === 403 ? "401_UNAUTHORIZED" : "HTTP_" + status);
+    // 429 and 503 have no code of their own there: "Server unavailable", as
+    // @phoenix/synckit's errors.js maps them.
+    e.errorCode = code || (status === 401 || status === 403 ? "401_UNAUTHORIZED"
+        : status === 429 || status === 503 ? "503_SERVICE_UNAVAILABLE" : "HTTP_" + status);
     return e;
+}
+
+// An answer that ends discovery: the password refused, or the server
+// asking us to wait (429 / 503, synckit's http.js), or a host the password
+// may not go to (HOST_NOT_ALLOWED): not a missing service.
+function stops(e) {
+    return e.status === 401 || e.status === 429 || e.status === 503 || e.errorCode === "503_SERVICE_UNAVAILABLE" ||
+        e.code === "HOST_NOT_ALLOWED";
+}
+
+// An answer that says nothing about whether a service or collection is
+// there: no answer at all (network errors, retries used up), a server
+// error (5xx but 501 Not Implemented, which is definite: no PROPFIND
+// here) or 408. Discovery fails on it rather than take the service for
+// absent, which would remove its collections and their data on the
+// device (sync.js reconcileCollections).
+function transient(e) {
+    return !e || !e.status || e.status === 408 || (e.status >= 500 && e.status !== 501);
 }
 
 function base64(s) {
@@ -94,22 +126,63 @@ function createClient(options) {
     var request = options.request;
     var auth = "Basic " + base64((options.username || "") + ":" + (options.password || ""));
     var log = options.log || function () {};
-    var server = normalizeServer(options.serverUrl);
+    var services = null;
+    if (options.services) {
+        services = {};
+        Object.keys(options.services).forEach(function (k) { services[k] = normalizeServer(options.services[k]); });
+    }
+    var server = normalizeServer(options.serverUrl || (services && (services.carddav || services.caldav)));
 
-    function call(method, url, headers, body, hops) {
-        var h = { Authorization: auth };
+    // The password goes only where it may (checked before each request,
+    // a redirect's too):
+    // - never over plain HTTP once the account's server is HTTPS: no home
+    //   set, collection or redirect takes it to http:, and no redirect
+    //   from https: to http: is followed, whatever the server;
+    // - a preset's hosts are its checkUrl's (presets.js: its domains over
+    //   HTTPS only; plain HTTP only for a host the image itself names so);
+    // - for a server the user entered, a redirect to another host or port
+    //   is followed without the Authorization header (as curl does), and a
+    //   401 there says which server to enter instead; over plain HTTP a
+    //   redirect to another host is not followed at all.
+    var secure = new URL(server).protocol === "https:";
+    function refuseUrl(message) {
+        var e = DavError(message, 0, "400_BAD_REQUEST");
+        e.code = "HOST_NOT_ALLOWED";
+        return e;
+    }
+    // chain: a redirect's {start: the URL first asked, prev: the one that redirected}.
+    function call(method, url, headers, body, hops, chain) {
+        url = withoutUserinfo(url);
+        var u;
+        try { u = new URL(url); } catch (e) { return Promise.reject(refuseUrl("Not a server address: " + url)); }
+        if (!/^https?:$/.test(u.protocol)) return Promise.reject(refuseUrl("Not an http(s) address: " + url));
+        if (u.protocol === "http:" && (secure || (chain && (/^https:/.test(chain.start) || /^https:/.test(chain.prev)))))
+            return Promise.reject(refuseUrl("The server sent this device to " + url + ", over plain HTTP: refused, not to send the password unencrypted"));
+        if (options.checkUrl) {
+            try { options.checkUrl(url); } catch (e) { return Promise.reject(e); }
+        }
+        var otherHost = !!(chain && new URL(chain.start).host !== u.host);
+        if (otherHost && !options.checkUrl && u.protocol === "http:")
+            return Promise.reject(refuseUrl("The server sent this device to another host over plain HTTP (" + url + "): refused"));
+        var anonymous = otherHost && !options.checkUrl;
+        var h = anonymous ? {} : { Authorization: auth };
         Object.keys(headers || {}).forEach(function (k) { h[k] = headers[k]; });
         if (body !== undefined && !h["Content-Type"]) h["Content-Type"] = "application/xml; charset=utf-8";
         return request({ method: method, url: url, headers: h, body: body }).then(function (res) {
             if (res.status >= 300 && res.status < 400 && res.headers.location && (hops || 0) < 5) {
-                var next = resolve(res.headers.location, url);
+                var next = withoutUserinfo(resolve(res.headers.location, url));
                 log(method + " " + url + " -> " + res.status + " " + next);
-                return call(method, next, headers, body, (hops || 0) + 1).then(function (r) {
+                // Without the password once it has left the host the user entered.
+                return call(method, next, headers, body, (hops || 0) + 1, { start: chain ? chain.start : url, prev: url }).then(function (r) {
                     r.url = r.url || next;
                     return r;
                 });
             }
             res.url = res.url || url;
+            if (res.status === 401 && anonymous) {
+                throw DavError("The server sent this device to " + u.origin + "/, which wants the password: enter " +
+                               u.origin + "/ as the server to sign in there", 401);
+            }
             if (res.status === 401) throw DavError("Authentication failed for " + url, 401);
             return res;
         });
@@ -148,12 +221,17 @@ function createClient(options) {
     // the user typed.
     function findPrincipal(service) {
         var candidates = [];
-        var origin = new URL(server).origin;
+        var base = services ? services[service] : server;
+        if (!base) return Promise.resolve(null);
+        var origin = new URL(base).origin;
         candidates.push(origin + "/.well-known/" + service);
-        candidates.push(server);
-        var i = 0;
+        candidates.push(base);
+        var i = 0, failed = null;
         function next() {
-            if (i >= candidates.length) return Promise.resolve(null);
+            // None found: the service is absent only if every candidate
+            // said so (207 without a principal, 404, 403, 405, 501...);
+            // a server error or no answer is that error (transient()).
+            if (i >= candidates.length) return failed ? Promise.reject(failed) : Promise.resolve(null);
             var url = candidates[i++];
             return propfind(url, 0, ["d:current-user-principal", "d:resourcetype"]).then(function (list) {
                 var item = list[0];
@@ -161,8 +239,11 @@ function createClient(options) {
                 if (p) return { principal: p, context: list.url };
                 return next();
             }, function (e) {
-                if (e.status === 401) throw e;
+                // A preset's host that does not answer at all is that host's
+                // problem (not found, refused, TLS), not a missing service.
+                if (stops(e) || (services && !e.status)) throw e;
                 log("discovery: " + url + ": " + e.message);
+                if (transient(e)) failed = failed || e;
                 return next();
             });
         }
@@ -188,8 +269,7 @@ function createClient(options) {
         var components = comps ? X.children(comps, NS.CAL, "comp").map(function (c) { return c.attrs.name; })
                                : ["VEVENT", "VTODO"];
         var color = X.text(prop(item, NS.ICAL, "calendar-color"));
-        var canWrite = !privs || JSON.stringify(privs).indexOf("\"write") >= 0 ||
-            (JSON.stringify(privs).indexOf("\"all\"") >= 0);
+        var canWrite = !privs || writable(privs);
         return {
             url: item.href,
             kind: kind,
@@ -204,27 +284,59 @@ function createClient(options) {
         };
     }
 
+    // RFC 3744 5.4: may the user change the collection's members? "all",
+    // "write" (which holds the others), "write-content" (change them) or
+    // "bind" (add them). "write-properties" alone is not enough: a
+    // calendar shared read-only lets you set its colour, not its events.
+    function writable(privs) {
+        return X.children(privs, NS.DAV, "privilege").some(function (p) {
+            return p.children.some(function (c) {
+                return c.ns === NS.DAV && ["all", "write", "write-content", "bind"].indexOf(c.name) >= 0;
+            });
+        });
+    }
+
     // Everything the account needs: principal, home sets and collections.
     // A URL that is itself an address book or calendar is used as the only one.
+    // A service that could not be asked (its host failing: transient())
+    // while the other answered is named in result.unavailable
+    // ({addressbooks?, calendars?}: the error), its list left empty and
+    // not to be taken as "none on the server".
     function discover() {
         var result = { serverUrl: server, addressbooks: [], calendars: [] };
-        return propfind(server, 0, ["d:resourcetype", "d:displayname", "cs:getctag", "d:sync-token",
+        // A preset's hosts are service roots, never a collection themselves.
+        var probe = services ? Promise.resolve([]) : propfind(server, 0, ["d:resourcetype", "d:displayname", "cs:getctag", "d:sync-token",
                                     "d:supported-report-set", "cal:supported-calendar-component-set", "ical:calendar-color"])
             .then(function (list) {
                 var item = list[0], rt = item && prop(item, NS.DAV, "resourcetype");
                 if (hasChild(rt, NS.CARD, "addressbook")) result.addressbooks.push(describeCollection(item, "addressbook"));
                 if (hasChild(rt, NS.CAL, "calendar")) result.calendars.push(describeCollection(item, "calendar"));
             }, function (e) {
-                // No answer at all (host not found, refused, TLS): give up now.
-                if (e.status === 401 || !e.status) throw e;
+                // No answer at all (host not found, refused, TLS), or a
+                // server error: give up now.
+                if (stops(e) || transient(e)) throw e;
                 // Servers may refuse PROPFIND on "/" (only the well-known URIs work).
                 log("discovery: " + server + ": " + e.message);
-            })
+            });
+        return probe
             .then(function () {
                 if (result.addressbooks.length || result.calendars.length) return result;
-                return Promise.all([findPrincipal("carddav"), findPrincipal("caldav")]).then(function (found) {
+                var errors = {};
+                function asked(service) {
+                    return findPrincipal(service).catch(function (e) {
+                        if (stops(e) || !transient(e)) throw e;
+                        errors[service] = e;
+                        return null;
+                    });
+                }
+                return Promise.all([asked("carddav"), asked("caldav")]).then(function (found) {
                     var principals = found.filter(Boolean).map(function (f) { return f.principal; });
-                    if (!principals.length) throw DavError("No CardDAV or CalDAV service found at " + server, 404, "NO_DAV_SERVICE");
+                    // Neither answered: that failure, not "no service".
+                    if (!principals.length && (errors.carddav || errors.caldav)) throw errors.carddav || errors.caldav;
+                    if (!principals.length) {
+                        throw DavError("No CardDAV or CalDAV service found at " +
+                                       (services ? Object.keys(services).map(function (k) { return services[k]; }).join(" and ") : server), 404, "NO_DAV_SERVICE");
+                    }
                     // Card and cal principals are the same on most servers.
                     var unique = principals.filter(function (p, i) { return principals.indexOf(p) === i; });
                     result.principalUrl = unique[0];
@@ -245,6 +357,12 @@ function createClient(options) {
                     }).then(function (cols) {
                         result.addressbooks = cols[0];
                         result.calendars = cols[1];
+                        // One service's host failed, and the other's
+                        // principal did not name its home set either.
+                        var unavailable = {};
+                        if (errors.carddav && !result.addressbookHome) unavailable.addressbooks = errors.carddav;
+                        if (errors.caldav && !result.calendarHome) unavailable.calendars = errors.caldav;
+                        if (unavailable.addressbooks || unavailable.calendars) result.unavailable = unavailable;
                         return result;
                     });
                 });
@@ -342,6 +460,7 @@ function createClient(options) {
                 e.conflict = true;
                 throw e;
             }
+            if (res.status === 403) throw refused("PUT", href, res.body);
             if (res.status < 200 || res.status >= 300) throw DavError("PUT " + href + " failed: HTTP " + res.status, res.status);
             // Servers may leave out the ETag when they changed the data; ask for it.
             if (res.headers.etag) return { etag: unquote(res.headers.etag) };
@@ -349,6 +468,40 @@ function createClient(options) {
                 return { etag: list[0] ? unquote(X.text(prop(list[0], NS.DAV, "getetag"))) : "" };
             });
         });
+    }
+
+    // A change the server will not take (403). Two kinds, told apart by
+    // the body's DAV:error (RFC 4918 16):
+    // - the collection is read-only to this user, as a calendar shared with
+    //   them may be: DAV:need-privileges (RFC 3744 7.1.1), or a 403 that
+    //   names no precondition at all (an empty body, or not a DAV:error);
+    //   e.readOnly, and the sync engine stops sending changes there;
+    // - this one resource is refused: any other precondition, as CalDAV's
+    //   valid-calendar-data, supported-calendar-component, max-resource-size,
+    //   calendar-collection-location-ok, max-attendees-per-instance
+    //   (RFC 4791 5.3.2.1) or CardDAV's valid-address-data,
+    //   supported-address-data, max-resource-size (RFC 6352 6.3.2.1):
+    //   an upload error for that item alone (e.precondition), the
+    //   collection still writable.
+    function refused(method, href, body) {
+        var pre = precondition(body);
+        if (pre && !(pre.ns === NS.DAV && pre.name === "need-privileges")) {
+            var r = DavError(method + " " + href + ": the server refuses it (HTTP 403, " + pre.name + ")", 403, "REJECTED");
+            r.precondition = pre.name;
+            return r;
+        }
+        var e = DavError(method + " " + href + ": the server refuses changes here (HTTP 403)", 403, "READ_ONLY");
+        e.readOnly = true;
+        return e;
+    }
+
+    // The first element inside a DAV:error body (RFC 4918 16), or null.
+    function precondition(body) {
+        if (!body || !/<[^?!]/.test(body)) return null;
+        var root;
+        try { root = X.parse(String(body)); } catch (err) { return null; }
+        if (!root || root.ns !== NS.DAV || root.name !== "error") return null;
+        return root.children[0] || null;
     }
 
     function del(href, etag) {
@@ -360,6 +513,7 @@ function createClient(options) {
                 throw e;
             }
             if (res.status === 404 || res.status === 410) return { gone: true };
+            if (res.status === 403) throw refused("DELETE", href, res.body);
             if (res.status < 200 || res.status >= 300) throw DavError("DELETE " + href + " failed: HTTP " + res.status, res.status);
             return {};
         });
@@ -377,8 +531,20 @@ function normalizeServer(url) {
     if (!url) throw DavError("No server address", 0, "BAD_SERVER");
     if (!/^[a-z][a-z0-9+.\-]*:\/\//i.test(url)) url = "https://" + url;
     var u = new URL(url);
-    if (!/^https?:$/.test(u.protocol)) throw DavError("Unsupported server address: " + url, 0, "BAD_SERVER");
-    return u.href;
+    if (!/^https?:$/.test(u.protocol)) throw DavError("Unsupported server address: " + withoutUserinfo(url), 0, "BAD_SERVER");
+    return withoutUserinfo(u.href);
+}
+
+// A URL without user name and password in it: the password goes only in
+// the Authorization header, and so never into a log line or an error.
+function withoutUserinfo(url) {
+    try {
+        var u = new URL(url);
+        if (!u.username && !u.password) return u.href;
+        u.username = "";
+        u.password = "";
+        return u.href;
+    } catch (e) { return String(url).replace(/\/\/[^/@]*@/, "//"); }
 }
 
 module.exports = { createClient: createClient, normalizeServer: normalizeServer, parseMultistatus: parseMultistatus,

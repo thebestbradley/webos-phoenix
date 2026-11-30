@@ -175,7 +175,7 @@ it("Without a GPU", "The shell tells by the renderer whether a GPU draws, and pr
 
 sec("Test: as CI runs them", "CI (`.github/workflows/ci.yml`) runs these on Linux, beside the QML and C++ tests below. `./phoenix test` builds and installs nothing first.")
 it("The quick checks", "What CI checks without a build, its first job: generated docs and art against their sources, lockfiles, launch contracts, the web tests' list, the tool, PHP and `./phoenix` tests, the apps' typecheck and unit tests. Every check runs, cheapest first; a summary gives each one's result and time. Needs what `./phoenix --tests` installs.", B, WP,
-   "webos-phoenix/phoenix:39-44 · tools/ci-checks.sh:14-17,133-159",
+   "webos-phoenix/phoenix:39-44 · tools/ci-checks.sh:14-17,133-160",
    [("./phoenix test --quick", "every check (tools/ci-checks.sh)"), ("./phoenix test --quick --list", "their IDs"),
     ("./phoenix test --quick typecheck unit-tests", "only these"), ("./phoenix test --quick --fail-fast", "stop at the first failure")])
 it("Every web app test, or CI's shard of them", "The tests in `tools/web-tests.txt`, one after another, each one's time in a summary; CI runs them in four shards balanced by the times in the list. Build the apps first (`./phoenix`, or `npm run build` in `apps/` and the demos as their READMEs say) and install Playwright (`./phoenix --tests`).", B, WP,
@@ -206,8 +206,9 @@ it("Run the C++ tests", "There's nothing for `ctest` to find: run each test prog
 it("Device-readiness checks", "The static checks a device image would trip on.", B, WP, "webos-phoenix/phoenix:33-38,89-92 · tools/check-device.sh:8-15",
    ["./phoenix check-device", "./phoenix check-device --all", "./phoenix check-device --strict",
     ("./phoenix check-device --parse fairphone-fp6", "also BitBake's parse check of the named machines (Linux, not as root)", {"os": L})])
-it("Python, shell and PHP tests", "", B, WP, "webos-phoenix/tools/ci-checks.sh:145,147-155 · .github/workflows/ci.yml:81-82 · tools/test-make-utm.py:10-11",
+it("Python, shell and PHP tests", "", B, WP, "webos-phoenix/tools/ci-checks.sh:145,147-156 · .github/workflows/ci.yml:81-82 · tools/test-make-utm.py:10-11",
    ["sh tools/test-phoenix-script.sh", "python3 tools/test-devicecheck.py", "python3 tools/test-device-firmware.py", "python3 tools/test-device-profiles.py", "python3 tools/test-wam-user-agent.py",
+    ("python3 tools/test-connector-clients.py", "the connectors' registrations (clients.json) in an image and the simulator"),
     ("python3 tools/test-serve-rootfs.py", "a browser's burst of connections while tools/serve-rootfs.py is busy"),
     "python3 tools/test-make-utm.py", "python3 tools/test-install-rootfs.py", ("python3 tools/test-packageconfig-check.py", "the PACKAGECONFIG options meta-phoenix asks for"), "python3 tools/test-sounds-pcm.py",
     ("node tools/test-nova-bundle.cjs", "dev bundles: the image's manifest, the bundle maker, the device's checks"),
@@ -236,16 +237,16 @@ tests = [("accounts","Account templates as connectors install and go, Find More,
 ("editing","Edit menus, edit state, keyboard in menus and alerts"),("email","The simulated mail transports under the original Email"),("emergency","Emergency Info, restricted Phone, Accessibility"),
 ("enact-notes","The Enact Notes demos (build them first)"),("exhibition","Dock-mode exhibitions and their Settings pane"),("fediverse","Fediverse against a fake Mastodon (needs PHP)"),
 ("browser-sim","The browser in phoenix-sim: a 404 page shown, no error over it"),("filepicker","File pickers"),("files","Files"),("firstuse","First Use, every step"),("flashlight","Flashlight with the simulated torch"),("flutter-notes","The Flutter Notes demo (build it first)"),
-("hardware","Settings > Hardware and the driver catalog (needs PHP)"),("help","Help, and Just Type finding it"),("hidpi","The original apps' art at pixel ratios 2 and 3"),
+("hardware","Settings > Hardware and the driver catalog (needs PHP)"),("help","Help, and Just Type finding it"),("hidpi","The original apps' art at pixel ratios 2 and 3"),("icloud-sync","iCloud contacts and calendars against a stand-in of its servers (needs Radicale)"),
 ("index-sim","Search your phone in phoenix-sim (python3 tools/get-index-model.py first: its model and llama-server)"),("ionic-notes","The Ionic Notes demo"),("justtype","The original Just Type"),
-("keyboard","Web fields and the on-screen keyboard"),("launch-contracts","App-to-app launch buttons"),("links","Links between apps: web, mailto:, tel:, sms:"),("location","Location Services and permissions"),
+("keyboard","Web fields and the on-screen keyboard"),("launch-contracts","App-to-app launch buttons"),("links","Links between apps: web, mailto:, tel:, sms:"),("locale-sim","The system UI in the device's language in phoenix-sim: German, Arabic"),("location","Location Services and permissions"),
 ("maps","Maps, with no live servers"),("marketplace","Marketplace against the real PHP catalog"),("matrix","A Matrix account"),("media-index","The media indexer's EXIF date and place"),
 ("media","Camera, Photos, Music"),("notices","System notices: the sample feed, shown once, Phoenix announcements, popup alerts"),("notification-stacks","Notification stacks"),("notificationlab","Notification Lab"),("orientation","Apps asking for an orientation"),("passwords","Passwords (KeePass)"),
 ("phone-messaging","Calls, texts, MMS, Buddies"),("platform-client","Platform conformance against the mock"),("podcasts","Podcasts"),("runtime-device","The runtime in a WebAppMgr stand-in"),
 ("scanner","QR Scanner with the fake camera"),("screenshot","The screen-capture preview"),("security","Security policy, erase, USB drive mode"),("settings","Settings"),("sftp","SFTP drives (part needs sshd)"),
 ("sharing","DropShare, .ics subscriptions, temperature warnings"),("signin-card-sim","The Sign In card in phoenix-sim"),("signin-card","OAuth device sign-in against a fake provider"),
 ("tasks","Tasks and reminders"),("telegram","A Telegram account"),("useragent-sim","What sites are sent and pages read: the user agent and client hints in phoenix-sim"),("terminal","Terminal: the simulated shell, then /bin/sh"),("updates","Settings > Updates against the update feed (PHP)"),
-("videos","Videos"),("voicedial","Voice Dial"),("voicememos","Voice Memos"),("weather","Weather, with recorded Open-Meteo replies"),("webfiles","A web page's own files: file inputs, the File System Access API, downloads"),("instance-sim","Two simulators at once with --instance, each with its own data"),("screenshot-sim","--screenshot waits for the scene: --delay counts from it, animations on the clock"),("xmpp-server","Jabber against a real Prosody (skipped without it)"),("xmpp","Jabber against the demo server")]
+("videos","Videos"),("voicedial","Voice Dial"),("voicememos","Voice Memos"),("weather","Weather, with recorded Open-Meteo replies"),("webfiles","A web page's own files: file inputs, the File System Access API, downloads"),("instance-sim","Two simulators at once with --instance, each with its own data"),("storage-shutdown-sim","What a page stores survives phoenix-sim stopping: SIGTERM, SIGINT, SIGHUP, Device > Quit, --screenshot, --instance"),("screenshot-sim","--screenshot waits for the scene: --delay counts from it, animations on the clock"),("xmpp-server","Jabber against a real Prosody (skipped without it)"),("xmpp","Jabber against the demo server")]
 rows = [(N + "test-%s.cjs" % t, d) for t, d in tests] + [(N + "smoke-apps.cjs", "Uses each app, beyond starting it")]
 it("Web apps in Chromium", "Add `--tablet` for the tablet layout and `--out DIR` to keep the screenshots. Tests ending in `-sim` start phoenix-sim: on Linux without a display, put `xvfb-run -a -s \"-screen 0 1920x1200x24\"` in front. Search for an app to find its test.", B, WP,
    "webos-phoenix/CLAUDE.md:91-92 · tools/test-*.cjs (each file's usage line)", rows)
@@ -264,6 +265,10 @@ it("The connector developer tool", "Build the kit first.", B, AP, "webos-phoenix
     "npx phoenix-connector validate <folder or .ipk>", ("npx phoenix-connector pack <folder>", "--out DIR"), "npx phoenix-connector publish <folder or .ipk> --local", "npx phoenix-connector test <folder>"])
 it("Pack the built apps for an image", "Then set `PHOENIX_APPS_DIST = \"/path/to/apps-dist.tar.gz\"` in local.conf.", B, WP, "webos-phoenix/tools/pack-apps-dist.sh:7-19 · tools/install-rootfs.py:28",
    ["tools/pack-apps-dist.sh apps-dist.tar.gz", ("python3 tools/install-rootfs.py out/rootfs --list", "show the image's layout")])
+it("The connectors' registrations", "Their public client ids, from a file outside the checkout; never a secret (a provider that needs one: `\"relay\": true`). For an image, `PHOENIX_CONNECTOR_CLIENTS = \"/path/to/connector-clients.json\"` in local.conf.", B, WP, "webos-phoenix/tools/connector-clients.py:28-32 · meta-phoenix/recipes-phoenix/phoenix-apps/phoenix-apps_git.bb:89-104",
+   [("python3 tools/connector-clients.py connector-clients.json --check", "check the file"),
+    ("python3 tools/connector-clients.py connector-clients.json --sim", "the simulator's /etc/palm/<name>/clients.json (runtime/connector-settings/clients/)"),
+    ("python3 tools/install-rootfs.py out/rootfs --connector-clients connector-clients.json", "with the image's files, /etc/palm/<name>/clients.json")])
 
 sec("Developer tools for a device (nova)", "`nova`, after Palm's codename for webOS, is the developer command for a test device in Developer Mode (docs/DEV-PUSH.md): it pairs with a device, pushes changed system files into its developer overlay and restarts only what changed, and makes dev bundles. Node.js 22 and Python 3; nothing to build. Its key is `~/.config/nova/key`, made on first use; the devices it is paired with are in `~/.config/nova/devices.json`. Every device command takes `-d NAME|usb|sim[:INSTANCE]|ADDRESS` (without it: the only device paired, else the last used).")
 it("Run nova", "From a checkout, or put it on the PATH.", B, WP, "webos-phoenix/phoenix:39-42,98-101 · tools/nova/nova.cjs:8-9",
