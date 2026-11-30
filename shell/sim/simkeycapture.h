@@ -11,7 +11,8 @@
 // ⌃⌥ on a Mac, Ctrl+Alt elsewhere, pressed together and let go with no
 // other key, turns it on and off (UTM's and Parallels' ⌃⌥ lets go of a
 // virtual machine's keyboard). It also lets go when the simulator is no
-// longer the active app.
+// longer the active app, and when another of its windows comes up or takes
+// the focus (a dialog, a menu, the log): that window's keys are its own.
 //
 // How:
 // - macOS: an event tap (simkeycapture_mac.mm) takes the keyboard's keys
@@ -91,6 +92,7 @@ private:
     bool platformStart(Failure *failure, QString *error);
     void platformStop();
     void setActive(bool on);
+    bool ours(const QWindow *w) const;
 
     QPointer<QWindow> m_screen;
     QPointer<QWindow> m_window;

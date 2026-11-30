@@ -6,7 +6,8 @@
 // Ctrl+Alt elsewhere) pressed and let go of alone turns it on and off; with
 // another key in between (Ctrl+Alt+P), after another modifier, repeated or
 // half seen it does nothing; a start that cannot happen says why; another
-// app in front lets go. Linux: without X11 it says it cannot. The Mac's
+// app in front, or another of the simulator's windows (a dialog, a menu, one
+// taking the focus), lets go. Linux: without X11 it says it cannot. The Mac's
 // tap handing a key to the window: phoenix-sim --check-chrome.
 //
 //   QT_QPA_PLATFORM=offscreen build/simkeycapture-test
@@ -129,6 +130,56 @@ int main(int argc, char **argv)
         check(capture.isActive(), "toggle: on");
         capture.toggle();
         check(!capture.isActive(), "toggle: off");
+    }
+
+    {
+        // Another of the simulator's windows: a dialog (Location > Custom),
+        // a menu, or one that takes the focus lets go; the screen's own
+        // windows, a tooltip, or the focus coming back do not (codex on #70:
+        // X11's grab kept the dialog's keys on the screen).
+        SimKeyCapture capture(&screen, &window);
+        bool backendOn = false;
+        capture.setBackendForTest([&](bool on, SimKeyCapture::Failure *, QString *) {
+            backendOn = on;
+            return true;
+        });
+        QWindow inner(&window);
+        QWindow tip;
+        tip.setFlags(Qt::ToolTip);
+        QWindow dialog;
+        dialog.setTransientParent(&window);
+        QWindow menu;
+        menu.setFlags(Qt::Popup);
+        QWindow log;
+
+        capture.start();
+        inner.show();
+        check(capture.isActive(), "a window inside the simulator's comes up: still on");
+        tip.show();
+        check(capture.isActive(), "a tooltip comes up: still on");
+        emit app.focusWindowChanged(&screen);
+        emit app.focusWindowChanged(nullptr);
+        check(capture.isActive(), "the focus on the screen, or on no window: still on");
+        dialog.show();
+        check(!capture.isActive() && !backendOn, "a dialog comes up: lets go");
+        dialog.hide();
+
+        capture.start();
+        menu.show();
+        check(!capture.isActive() && !backendOn, "a menu comes up: lets go");
+        menu.hide();
+
+        capture.start();
+        emit app.focusWindowChanged(&log);
+        check(!capture.isActive() && !backendOn, "another window takes the focus: lets go");
+
+        // Off, another window coming up changes nothing; on again it works.
+        dialog.show();
+        check(!capture.isActive(), "off: a window coming up changes nothing");
+        dialog.hide();
+        chord(&screen);
+        check(capture.isActive(), "the chord turns it on again after");
+        capture.stop();
     }
 
     {

@@ -51,6 +51,22 @@ SimKeyCapture::SimKeyCapture(QWindow *screen, QWindow *window, QObject *parent)
         if (state != Qt::ApplicationActive)
             stop();
     });
+    // Another of the simulator's windows takes the focus (the log, a window
+    // clicked): its keys are its own. X11's grab would keep them on the
+    // screen (codex on #70).
+    connect(qApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow *focus) {
+        if (focus && !ours(focus))
+            stop();
+    });
+}
+
+// The device's screen, the window around it, and the windows inside them.
+// A dialog or menu opened from them is transient for the window, not inside
+// it: not ours.
+bool SimKeyCapture::ours(const QWindow *w) const
+{
+    return w == m_screen || w == m_window || (m_window && m_window->isAncestorOf(w, QWindow::ExcludeTransients))
+           || (m_screen && m_screen->isAncestorOf(w, QWindow::ExcludeTransients));
 }
 
 SimKeyCapture::~SimKeyCapture()
@@ -120,6 +136,16 @@ void SimKeyCapture::setActive(bool on)
 // to the device as always.
 bool SimKeyCapture::eventFilter(QObject *watched, QEvent *event)
 {
+    // Another of the simulator's windows comes up (Location > Custom's
+    // dialog, a menu; not a tooltip): capture lets go first, so the keys
+    // typed into it are its own. On X11 the grab is on the screen's window,
+    // and the dialog would never see a key; Qt's own grab for a menu would
+    // take the grab's place and leave capture on with nothing grabbed.
+    if (m_active && event->type() == QEvent::Show) {
+        auto *w = qobject_cast<QWindow *>(watched);
+        if (w && w->type() != Qt::ToolTip && !ours(w))
+            stop();
+    }
     if (watched != m_screen)
         return QObject::eventFilter(watched, event);
     // Keys let go of elsewhere are not seen: start again.
