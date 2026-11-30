@@ -603,7 +603,8 @@
      "systemmanager.query"
     ],
     "matchDevicePasscode": [
-     "systemmanager.passcode"
+     "systemmanager.passcode",
+     "systemmanager.passcode.check"
     ],
     "phoenix/learnedWords": [
      "systemmanager.keyboard"
@@ -4972,7 +4973,7 @@
     "filemanager.operation",
     "service.communication",
     "servicebus.communication",
-    "systemmanager.passcode",
+    "systemmanager.passcode.check",
     "systemmanager.query"
    ]
   },

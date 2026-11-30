@@ -5,8 +5,12 @@
 // Drives Authenticator (apps/authenticator, built into dist/) in headless
 // Chromium against the simulated services in runtime/phoenix-runtime.js:
 //
-//   passcode   without a device passcode it asks for one (Screen & Lock);
-//              once set, the vault is created with it; wrong ones are
+//   passcode   without a device passcode it asks for one (Screen & Lock)
+//              and says why it cannot set one itself; it never calls
+//              setDevicePasscode (none in its build; the bus would refuse
+//              it, tools/test-sim-permissions.cjs): the test sets the
+//              passcode from a Settings page, as a user would; once set,
+//              the vault is created with it; wrong ones are
 //              refused; a changed device passcode re-protects the vault
 //              after the previous one is typed once
 //   codes      a setup key and an otpauth:// link are added; TOTP codes
@@ -122,11 +126,22 @@ async function main() {
         });
         // Let dialogs finish sliding in.
         const shot = async (name) => { await page.waitForTimeout(400); await page.screenshot({ path: path.join(outDir, name + ".png") }); };
-        const luna = (url, params) => page.evaluate(([u, p]) => new Promise((res) => {
+        const lunaOn = (on, url, params) => on.evaluate(([u, p]) => new Promise((res) => {
             const b = new PalmServiceBridge();
             b.onservicecallback = (j) => res(JSON.parse(j));
             b.call(u, JSON.stringify(p || {}));
         }), [url, params]);
+        const luna = (url, params) => lunaOn(page, url, params);
+        // The device passcode is set where a user sets it: in Settings, which
+        // holds systemmanager.passcode (a page of its own, the same device's
+        // storage). Authenticator holds only systemmanager.passcode.check: it
+        // checks the passcode, never sets it (the lead's decision, 30 November 2026).
+        await context.route(/\/passcode-test\.html$/, (route) => route.fulfill({ contentType: "text/html",
+            body: "<!doctype html><html><head><meta charset=\"utf-8\"><script src=\"/usr/share/phoenix/runtime/phoenix-runtime.js\"></script></head><body></body></html>" }));
+        const settings = await context.newPage();
+        await settings.goto(`${origin}/usr/palm/applications/org.webosphoenix.settings/passcode-test.html`);
+        await settings.waitForFunction(() => !!window.__phoenixRuntime);
+        const setPasscode = (params) => lunaOn(settings, "luna://com.palm.systemmanager/setDevicePasscode", params);
         const tid = (id) => `[data-testid='${id}']`;
         const fill = (id, v) => page.fill(tid(id), v);
         const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
@@ -156,11 +171,20 @@ async function main() {
         await page.goto(appUrl());
         await page.waitForSelector(tid("needs-passcode"), { timeout: 10000 });
         check(true, "no device passcode: asks for one first (Screen & Lock)");
+        check(/Only Settings can set or change how your device unlocks/.test(await page.textContent(tid("needs-passcode-why"))),
+            "no device passcode: says why Authenticator cannot set one itself");
+        const bundle = fs.readdirSync(path.join(REPO, "apps/authenticator/dist/assets")).filter((f) => f.endsWith(".js"))
+            .map((f) => fs.readFileSync(path.join(REPO, "apps/authenticator/dist/assets", f), "utf8")).join("\n");
+        check(bundle.length > 0 && !bundle.includes("setDevicePasscode") && bundle.includes("matchDevicePasscode"),
+            "its build checks the device passcode (matchDevicePasscode) and has no setDevicePasscode");
+        const own = await lunaOn(page, "luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: PIN });
+        check(own.returnValue === false && /^Denied method call/.test(own.errorText || ""),
+            "setDevicePasscode from Authenticator's card: the bus refuses it (" + JSON.stringify(own) + ")");
         check(!("universalSearch" in APPINFO), "appinfo.json declares no Just Type search");
         await shot("needs-passcode");
 
         // ---- Set a PIN; the vault is made with it ----------------------------------------------
-        await luna("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: PIN });
+        await setPasscode({ lockMode: "pin", passCode: PIN });
         await page.waitForSelector(tid("lock-screen"), { timeout: 8000 });
         check(/encrypted with it/.test(await page.textContent(".au-prompt")), "first use: the device passcode protects the new vault");
         await unlock("1111");
@@ -333,7 +357,7 @@ async function main() {
         await page.evaluate(() => window.__phoenixRuntime.cardActivated(true));
 
         // ---- The device passcode changes -------------------------------------------------------------
-        const changed = await luna("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: NEW_PIN, oldPasscode: PIN });
+        const changed = await setPasscode({ lockMode: "pin", passCode: NEW_PIN, oldPasscode: PIN });
         check(changed.returnValue, "the device PIN is changed in Screen & Lock");
         await unlock(NEW_PIN);
         await page.waitForSelector(tid("passcode"));
@@ -356,7 +380,7 @@ async function main() {
         check(violations.length === 0, "CSP: no violations" + (violations.length ? ": " + violations.join("; ") : ""));
         check(errors.length === 0, "no page errors" + (errors.length ? ":\n    " + errors.slice(0, 5).join("\n    ") : ""));
         // Leave the simulated device without a PIN for other tests.
-        await luna("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "none", oldPasscode: NEW_PIN });
+        await setPasscode({ lockMode: "none", oldPasscode: NEW_PIN });
         await browser.close();
     } finally {
         server.kill();

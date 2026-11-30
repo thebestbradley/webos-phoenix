@@ -17,7 +17,7 @@
 // times when the page comes back or is touched: a vault whose time ran out
 // while hidden locks before the touch does anything.
 
-import { deviceLock, type Subscription } from "@phoenix/luna";
+import { deviceLockCheck, type Subscription } from "@phoenix/luna";
 
 export interface AutoLockOptions {
     /** Lock after this many seconds without a touch or key (0: never). */
@@ -64,7 +64,7 @@ export class AutoLock {
         document.addEventListener("visibilitychange", this.onVisibility);
         window.addEventListener(CARD_ACTIVATION_EVENT, this.onCardActivation);
         try {
-            this.sub = deviceLock.watchLocked((locked) => { if (locked) this.lock("screen"); }, () => { /* no lock service: nothing to watch */ });
+            this.sub = deviceLockCheck.watchLocked((locked) => { if (locked) this.lock("screen"); }, () => { /* no lock service: nothing to watch */ });
         } catch { this.sub = null; }
         this.armIdle();
     }
