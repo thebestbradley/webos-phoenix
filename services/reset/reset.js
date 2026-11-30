@@ -243,6 +243,16 @@ var SERVICE_WRITES = {
     "com.palm.applicationManager/removeDockModeLaunchPoint": K("an app taken out of Exhibition"),
     "com.palm.systemmanager/setDevicePasscode": K("the passcode: iOS keeps it"),
     "com.palm.systemmanager/matchDevicePasscode": A("checks the passcode"),
+    // The fingerprints (services/biometric), as the passcode: iOS's Reset
+    // All Settings keeps Touch ID's fingerprints and its unlock setting.
+    "com.webosphoenix.biometric/enroll": K("a fingerprint added, kept with the passcode, as iOS keeps Touch ID's"),
+    "com.webosphoenix.biometric/rename": K("a fingerprint's name, kept with it"),
+    "com.webosphoenix.biometric/remove": K("a fingerprint removed by the user"),
+    "com.webosphoenix.biometric/setUnlockEnabled": K("fingerprint unlock, kept with the fingerprints and the passcode"),
+    "com.webosphoenix.biometric/authorize": A("the passcode asked before the fingerprints change"),
+    "com.webosphoenix.biometric/cancelEnroll": A("stops adding a fingerprint"),
+    "com.webosphoenix.biometric/authenticate": A("a finger read"),
+    "com.webosphoenix.biometric/cancelAuthenticate": A("stops a finger read"),
     "com.palm.systemmanager/enableFpsCounter": K("a Developer Mode tool, as Developer Mode is kept"),
     "com.palm.systemmanager/enableTouchPlot": K("a Developer Mode tool, as Developer Mode is kept"),
     "com.webos.service.devmode/setDevMode": K("Developer Mode: turning it off restarts the device; kept, as a security choice"),
