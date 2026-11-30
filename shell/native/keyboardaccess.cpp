@@ -87,7 +87,6 @@ KeyboardAccess::~KeyboardAccess()
     }
 
 KA_SETTER(setSlowKeysDelay, m_slowDelay, int)
-KA_SETTER(setBounceKeys, m_bounce, bool)
 KA_SETTER(setBounceKeysDelay, m_bounceDelay, int)
 KA_SETTER(setRepeatDelay, m_repeatDelay, int)
 KA_SETTER(setRepeatInterval, m_repeatInterval, int)
@@ -109,11 +108,39 @@ void KeyboardAccess::setSlowKeys(bool on)
         return;
     m_slow = on;
     if (!on) {
-        m_slowTimer.stop();
-        m_slowKey = 0;
-        m_slowId = 0;
+        // The keys still waiting never count (nor do their releases).
+        for (HeldKey &h : m_held)
+            stopSlowTimer(h);
     }
     emit settingsChanged();
+}
+
+void KeyboardAccess::setBounceKeys(bool on)
+{
+    if (m_bounce == on)
+        return;
+    m_bounce = on;
+    m_releasedAt.clear();
+    emit settingsChanged();
+}
+
+void KeyboardAccess::stopSlowTimer(HeldKey &h)
+{
+    if (h.slowTimer)
+        killTimer(h.slowTimer);
+    h.slowTimer = 0;
+}
+
+void KeyboardAccess::noteRelease(quint32 id)
+{
+    if (!m_bounce)
+        return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (m_releasedAt.size() > 64) {
+        for (auto it = m_releasedAt.begin(); it != m_releasedAt.end();)
+            it = now - *it >= m_bounceDelay ? m_releasedAt.erase(it) : std::next(it);
+    }
+    m_releasedAt.insert(id, now);
 }
 
 void KeyboardAccess::setCustomRepeat(bool on)
@@ -522,18 +549,24 @@ int KeyboardAccess::replayHeld(QWindow *window, QKeyEvent *key, quint32 id)
     }
     if (key->type() != QEvent::KeyRelease)
         return -1;
-    const HeldKey h = m_held.take(id);
+    HeldKey h = m_held.take(id);
     switch (h.kind) {
     case HeldKey::Orphaned:
         return 1;                       // its window was sent its release
     case HeldKey::Dropped:
         return 1;                       // never typed: nor is its release
     case HeldKey::Pending:
-        // Slow keys: let go too soon, it never happened.
-        m_slowTimer.stop();
-        m_slowKey = 0;
-        m_slowId = 0;
+        // Slow keys: let go too soon, it never happened (this key only:
+        // the others held keep counting).
+        stopSlowTimer(h);
+        noteRelease(id);
         emit keyIgnored(key->key());
+        if (!h.replays && !h.modifier) {
+            // A remapped key: what it is held as is let go of (mapKey),
+            // nothing sent.
+            m_dropRelease = true;
+            return -1;
+        }
         return 1;
     default:
         break;
@@ -542,8 +575,7 @@ int KeyboardAccess::replayHeld(QWindow *window, QKeyEvent *key, quint32 id)
         return -1;                      // a modifier's release does its own
     if (id == m_repeatKey)
         stopRepeat();
-    m_lastReleasedKey = id;
-    m_lastReleaseTime = QDateTime::currentMSecsSinceEpoch();
+    noteRelease(id);
     if (h.kind == HeldKey::Passed && key->key() == h.key && key->text() == h.text)
         return 0;
     send(window, QEvent::KeyRelease, h.key, h.kind == HeldKey::Sent ? h.mods : key->modifiers(), h.text, false,
@@ -559,11 +591,7 @@ void KeyboardAccess::orphanHeldKeys(QWindow *window)
             continue;
         if (it.key() == m_repeatKey)
             stopRepeat();
-        if (h.kind == HeldKey::Pending && it.key() == m_slowId) {
-            m_slowTimer.stop();
-            m_slowKey = 0;
-            m_slowId = 0;
-        }
+        stopSlowTimer(h);
         if (h.modifier && m_modifierDown == h.key)
             m_modifierDown = 0;
         if ((h.kind == HeldKey::Passed || h.kind == HeldKey::Sent) && h.window)
@@ -644,6 +672,7 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
     // and its release and repeats are that.
     const quint32 id = keyId(key);
     m_curId = id;
+    m_dropRelease = false;
     const bool recorded = !keyboardKey && !systemKey && key->nativeScanCode() != kKeyboardKeyScanCode;
     if (recorded && (!down || key->isAutoRepeat())) {
         const int r = replayHeld(window, key, id);
@@ -677,16 +706,19 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
     m_capture = &h;
     const bool handled = mapKey(window, key);
     m_capture = outer;
-    if (!h.replays && !h.modifier)
+    if (h.slowTimer)
+        h.kind = HeldKey::Pending;
+    else if (!h.replays && !h.modifier)
         h.kind = HeldKey::Passed;   // a remapped key: its release does its own
     else if (h.captured)
         h.kind = HeldKey::Sent;
     else if (!handled)
         h.kind = HeldKey::Passed;
-    else if (m_slowKey && m_slowId == id && m_slowTimer.isActive())
-        h.kind = HeldKey::Pending;
     else
         h.kind = HeldKey::Dropped;
+    const auto old = m_held.find(id);
+    if (old != m_held.end())
+        stopSlowTimer(*old);        // (a press whose release never came)
     m_held.insert(id, h);
     return handled;
 }
@@ -804,86 +836,80 @@ bool KeyboardAccess::filterKey(QWindow *window, QKeyEvent *key)
 {
     const QEvent::Type type = key->type();
     const int code = key->key();
+    if (type == QEvent::KeyRelease && !key->isAutoRepeat() && m_dropRelease) {
+        m_dropRelease = false;
+        return true;
+    }
     if (!m_sticky && !m_latching && m_alternates.isEmpty() && !m_slow && !m_bounce && !m_customRepeat)
         return false;
 
     if (key->isAutoRepeat()) {
         // Ours replace the keyboard's; a key not (yet) counted does not repeat.
         // (A held key's: replayHeld, as its press went.)
-        if (m_customRepeat || (m_slow && m_curId == m_slowId && m_slowKey))
+        if (m_customRepeat)
             return true;
         return false;
     }
 
     if (type == QEvent::KeyPress) {
-        if (m_bounce && m_curId == m_lastReleasedKey
-            && QDateTime::currentMSecsSinceEpoch() - m_lastReleaseTime < m_bounceDelay) {
+        // Pressed again within bounceKeysDelay of its own release.
+        const auto released = m_bounce ? m_releasedAt.constFind(m_curId) : m_releasedAt.constEnd();
+        if (released != m_releasedAt.constEnd()
+            && QDateTime::currentMSecsSinceEpoch() - *released < m_bounceDelay) {
             // (Its release is dropped too: replayHeld.)
             emit keyIgnored(code);
             return true;
         }
-        if (m_slow) {
-            // Wait: it counts if still down after slowKeysDelay.
-            m_slowTimer.start(m_slowDelay, Qt::PreciseTimer, this);
-            m_slowWindow = window;
-            m_slowKey = code;
-            m_slowId = m_curId;
-            m_slowShifted = m_pressShifted;
-            m_slowMods = key->modifiers();
-            m_slowText = key->text();
-            m_slowScan = key->nativeScanCode();
-            m_slowVirtual = key->nativeVirtualKey();
-            m_slowNativeMods = key->nativeModifiers();
+        if (m_slow && m_capture) {
+            // Wait: it counts if still down after slowKeysDelay, on a timer
+            // of its own (timerEvent); let go before, it never happened
+            // (replayHeld). (A key not recorded, a system button, goes on.)
+            m_capture->slowTimer = startTimer(m_slowDelay, Qt::PreciseTimer);
+            m_capture->slowKey = code;
+            m_capture->slowText = key->text();
+            m_capture->slowMods = key->modifiers();
+            m_capture->slowShifted = m_pressShifted;
             return true;
         }
         return deliverPress(window, key);
     }
 
-    // KeyRelease
-    m_lastReleasedKey = m_curId;
-    m_lastReleaseTime = QDateTime::currentMSecsSinceEpoch();
-    if (m_slow) {
-        if (m_slowKey && m_curId == m_slowId) {
-            // Let go too soon: it never happened.
-            m_slowTimer.stop();
-            m_slowKey = 0;
-            emit keyIgnored(code);
-            return true;
-        }
-        // Held long enough: its release goes on as usual.
-    }
+    // KeyRelease (a slow key let go too soon: replayHeld)
+    noteRelease(m_curId);
     return deliverRelease(window, key);
 }
 
 void KeyboardAccess::timerEvent(QTimerEvent *event)
 {
-    if (event->timerId() == m_slowTimer.timerId()) {
-        m_slowTimer.stop();
-        const int code = m_slowKey;
-        const quint32 id = m_slowId;
-        m_slowKey = 0;
-        m_slowId = 0;
-        if (!m_slowWindow || !code)
+    // Slow keys: a key held its slowKeysDelay counts now.
+    for (auto it = m_held.begin(); it != m_held.end(); ++it) {
+        HeldKey &h = *it;
+        if (!h.slowTimer || h.slowTimer != event->timerId())
+            continue;
+        stopSlowTimer(h);
+        if (h.kind != HeldKey::Pending)
             return;
+        if (!h.window) {
+            h.kind = HeldKey::Dropped;
+            return;
+        }
         // A stand-in for the press, not spontaneous: deliverPress sends it,
         // and what it sent is what its release and repeats are.
-        QKeyEvent press(QEvent::KeyPress, code, m_slowMods, m_slowScan, m_slowVirtual, m_slowNativeMods,
-                        m_slowText, false);
-        const auto held = m_held.find(id);
+        QKeyEvent press(QEvent::KeyPress, h.slowKey, h.slowMods, h.scanCode, h.virtualKey, h.nativeMods,
+                        h.slowText, false);
         HeldKey *const outer = m_capture;
-        if (held != m_held.end() && held->kind == HeldKey::Pending)
-            m_capture = &*held;
-        m_curId = id;
-        m_pressShifted = m_slowShifted;
-        deliverPress(m_slowWindow, &press);
+        const quint32 outerId = m_curId;
+        m_capture = &h;
+        m_curId = it.key();
+        m_pressShifted = h.slowShifted;
+        deliverPress(h.window, &press);
         m_pressShifted = false;
-        if (m_capture != outer) {
-            // (A modifier's goes on doing its own on release.)
-            m_capture->kind = m_capture->captured ? HeldKey::Sent : HeldKey::Dropped;
-            if (m_capture->modifier)
-                m_capture->kind = HeldKey::Passed;
-        }
         m_capture = outer;
+        m_curId = outerId;
+        if (h.modifier || !h.replays)
+            h.kind = HeldKey::Passed;   // its release does its own
+        else
+            h.kind = h.captured ? HeldKey::Sent : HeldKey::Dropped;
         return;
     }
     if (event->timerId() == m_repeatTimer.timerId()) {

@@ -206,6 +206,14 @@ private:
         Qt::KeyboardModifiers mods;
         quint32 scanCode = 0, virtualKey = 0, nativeMods = 0;
         bool captured = false;  // send() recorded the press it sent
+        // Slow keys, while Pending: its own timer (each key held counts on
+        // its own: another key pressed or let go meanwhile changes nothing)
+        // and the press it sends once that runs out, as worked out.
+        int slowTimer = 0;
+        int slowKey = 0;
+        QString slowText;
+        Qt::KeyboardModifiers slowMods;
+        bool slowShifted = false;
     };
     // The key's identity, the same from its press to its release: its scan
     // code, or (none: a test's keys) its Qt key at its US place unshifted.
@@ -278,19 +286,15 @@ private:
     int m_modifierDown = 0;         // a modifier pressed, nothing else yet
     bool m_otherSinceModifier = false;
 
-    // Slow keys: the key waiting to count.
-    QBasicTimer m_slowTimer;
-    QPointer<QWindow> m_slowWindow;
-    int m_slowKey = 0;
-    quint32 m_slowId = 0;
-    bool m_slowShifted = false;
-    Qt::KeyboardModifiers m_slowMods;
-    QString m_slowText;
-    quint32 m_slowScan = 0, m_slowVirtual = 0, m_slowNativeMods = 0;
+    // Slow keys: the keys waiting to count are m_held's Pending ones.
+    bool m_dropRelease = false;     // a remapped key's release, never counted
 
-    // Bounce keys.
-    quint32 m_lastReleasedKey = 0;  // by keyId
-    qint64 m_lastReleaseTime = 0;
+    // Bounce keys: when each key was last let go, by keyId (each its
+    // own: another key let go meanwhile does not end its time).
+    QHash<quint32, qint64> m_releasedAt;
+    void noteRelease(quint32 id);
+    // Slow keys: stops a Pending key's timer.
+    void stopSlowTimer(HeldKey &h);
 
     // Repeat.
     QBasicTimer m_repeatTimer;

@@ -80,6 +80,9 @@ Item {
             sink.forceActiveFocus();
         }
         function cleanup() {
+            access.slowKeys = false;
+            access.bounceKeys = false;
+            access.stickyKeys = false;
             access.customRepeat = false;
             access.latchingModifiers = 0;
             access.alternates = ({});
@@ -325,6 +328,165 @@ Item {
             useScan = false;
             other.destroy();
             other = null;
+            report(cells, bad);
+        }
+        // ---- The accessibility rules (slow keys, bounce keys, sticky keys,
+        // KeyboardAccess's repeat), alone and together, with two and three
+        // keys held at once and let go in any order, each held past the slow
+        // keys delay or not. Each key's press types once if it counts (held
+        // past slowKeysDelay with slow keys; with bounce keys, not pressed
+        // again within bounceKeysDelay of its own release) and never
+        // otherwise; every press typed gets one release; nothing stays held
+        // or waiting to type.
+        readonly property int slowDelay: 60
+        readonly property int bounceDelay: 200
+        readonly property var a11ySets: [
+            ["slow"], ["bounce"], ["sticky"], ["repeat"],
+            ["slow", "bounce"], ["slow", "sticky"], ["slow", "repeat"], ["bounce", "sticky"],
+            ["bounce", "repeat"], ["sticky", "repeat"], ["slow", "bounce", "sticky", "repeat"],
+        ]
+        // Keys a, b, c down (+) and up (-); T: a wait past the slow keys
+        // delay (well inside bounce keys'); W: past bounce keys'.
+        readonly property var overlapOrders: [
+            "a+ b+ a- b-",
+            "a+ b+ T a- b-",
+            "a+ b+ a- T b-",
+            "a+ T b+ a- b-",
+            "a+ b+ T b- a-",
+            "a+ b+ b- T a-",
+            "a+ b+ c+ b- T a- c-",
+            "a+ b+ c+ T c- a- b-",
+            "a+ b+ a- c+ T b- c-",
+            "a+ T b+ T c+ a- b- T c-",
+            "a+ a- a+ T a-",
+            "a+ T a- a+ T a-",
+            "a+ T a- W a+ T a-",
+            "a+ T a- b+ T b-",
+            "a+ a- b+ b- a+ T a-",
+        ]
+        readonly property var physical: ({ a: "a", b: "w", c: "1" })
+
+        // The key of a, b, c a delivered Qt key is (shifted or not).
+        function physOf(k) {
+            for (var n in physical) {
+                var c = physical[n];
+                var i = usBase.indexOf(c);
+                if (k === c.toUpperCase().charCodeAt(0) || (i >= 0 && k === usShift.charCodeAt(i)))
+                    return n;
+            }
+            return null;
+        }
+
+        function runA11y(opts, order, prefix) {
+            function on(o) { return opts.indexOf(o) >= 0; }
+            access.layout = "auto";
+            access.latchingModifiers = 0;
+            access.alternates = ({});
+            access.symKey = 0;
+            access.slowKeysDelay = slowDelay;
+            access.slowKeys = on("slow");
+            access.bounceKeysDelay = bounceDelay;
+            access.bounceKeys = on("bounce");
+            if (on("bounce"))
+                wait(bounceDelay + 50);         // the last cell's releases are past
+            access.stickyKeys = on("sticky");
+            access.repeatDelay = 40;
+            access.repeatInterval = 25;
+            access.customRepeat = on("repeat");
+            access.clearModifiers();
+            held = { alt: false, shift: false, ctrl: false };
+            target = sink;
+            useScan = true;
+            sink.log = [];
+            var where = [opts.join("+"), prefix || "-", order].join(" | ") + ": ";
+            var presses = [];
+            var open = {};
+            var lastRel = {};
+            var bad = [];
+            var steps = ((prefix ? prefix + " " : "") + order).split(" ");
+            steps.forEach(function (s) {
+                if (s === "T" || s === "W") {
+                    wait(s === "T" ? slowDelay * 2.5 : bounceDelay + 150);
+                    for (var o in open)
+                        open[o].long = true;
+                    return;
+                }
+                if (s === "latch" || s === "lock") {
+                    for (var t = 0; t < (s === "lock" ? 2 : 1); ++t) {
+                        if (t && on("bounce"))
+                            wait(bounceDelay + 150);
+                        mod(true, "shift");
+                        if (on("slow"))
+                            wait(slowDelay * 2.5);
+                        mod(false, "shift");
+                    }
+                    return;
+                }
+                var n = s[0];
+                var p;
+                if (s[1] === "+") {
+                    p = { n: n, from: sink.log.length, long: false,
+                          bounced: on("bounce") && lastRel[n] !== undefined && Date.now() - lastRel[n] < bounceDelay };
+                    open[n] = p;
+                    key(true, physical[n]);
+                } else {
+                    p = open[n];
+                    delete open[n];
+                    key(false, physical[n]);
+                    p.to = sink.log.length;
+                    if (!p.bounced)
+                        lastRel[n] = Date.now();
+                    presses.push(p);
+                }
+            });
+            wait(slowDelay * 2.5);              // nothing left waiting types now
+            var counted = presses.map(function () { return 0; });
+            sink.log.forEach(function (e, i) {
+                if (!e.p || e.r)
+                    return;
+                var n = physOf(e.k);
+                if (!n)
+                    return;                     // a modifier
+                var j = -1;
+                for (var q = 0; q < presses.length; ++q)
+                    if (presses[q].n === n && i >= presses[q].from && i < presses[q].to) { j = q; break; }
+                if (j < 0)
+                    bad.push(where + "typed " + n + " while not held");
+                else
+                    ++counted[j];
+            });
+            presses.forEach(function (p, j) {
+                var expect = p.bounced ? 0 : (on("slow") && !p.long ? 0 : 1);
+                if (counted[j] !== expect)
+                    bad.push(where + "press " + (j + 1) + " (" + p.n + (p.long ? ", held long" : "")
+                             + (p.bounced ? ", bounced" : "") + ") typed " + counted[j] + " times, not " + expect);
+            });
+            bad = bad.concat(check(sink.log, where));
+            if (access.keysDown !== 0)
+                bad.push(where + "keysDown " + access.keysDown);
+            access.clearModifiers();
+            if (access.heldModifiers !== 0)
+                bad.push(where + "heldModifiers " + access.heldModifiers);
+            access.slowKeys = false;
+            access.bounceKeys = false;
+            access.stickyKeys = false;
+            access.customRepeat = false;
+            useScan = false;
+            return bad;
+        }
+
+        function test_matrixAccessibility() {
+            var bad = [];
+            var cells = 0;
+            a11ySets.forEach(function (opts) {
+                var prefixes = opts.indexOf("sticky") >= 0 ? ["latch", "lock"] : [""];
+                prefixes.forEach(function (prefix) {
+                    overlapOrders.forEach(function (order) {
+                        cell(bad, runA11y(opts, order, prefix));
+                        ++cells;
+                    });
+                });
+            });
             report(cells, bad);
         }
     }
