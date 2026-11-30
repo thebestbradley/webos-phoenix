@@ -8643,7 +8643,7 @@
             {"level":"settings","uri":"luna://com.webos.service.connectionmanager/setstate","params":{"offlineMode":"disabled"}},
             {"level":"settings","uri":"luna://com.webos.service.wifi/setstate","params":{"state":"enabled"}},
             {"level":"settings","uri":"luna://com.webos.service.bluetooth2/adapter/setState","params":{"powered":false}},
-            {"level":"settings","uri":"luna://org.webosphoenix.clipboard/setSettings","params":{"enabled":true,"keyboardKey":true,"maxItems":100,"keepFor":"week","clearOnLock":false,"sensitive":"mask","detectSecrets":true,"excludedApps":[]}},
+            {"level":"settings","uri":"luna://org.webosphoenix.clipboard/setSettings","params":{"enabled":true,"keyboardKey":true,"maxItems":100,"keepFor":"week","clearOnLock":false,"sensitive":"mask","detectSecrets":true,"excludedApps":[],"prune":false}},
             {"level":"settings","uri":"luna://org.webosphoenix.trackers/setEnabled","params":{"enabled":true}},
             {"level":"settings","uri":"luna://org.webosphoenix.trackers/setSensitivity","params":{"sensitivity":"medium"}},
             {"level":"settings","uri":"luna://org.webosphoenix.trackers/setScanMode","params":{"mode":"balanced"}},
@@ -20210,7 +20210,9 @@
     //   addCategory {name} -> {category}, renameCategory {id, name},
     //   deleteCategory {id} (its clips stay, in no category),
     //   reorderCategories {ids}
-    //   getSettings {subscribe?} -> {settings}, setSettings {...some keys} -> {settings}
+    //   getSettings {subscribe?} -> {settings}, setSettings {...some keys, prune?} -> {settings}
+    //       (prune: false, Reset All Settings: the clips stay; the limits apply
+    //       to the clips copied from then on)
     //
     // Clip: {id, type: "text" | "link" | "image", text?, title?, image? (a
     // data: URL or a path), source (app id), time, pinned, category,
@@ -20320,11 +20322,17 @@
             return out;
         }
         // Expiry and the size limit, for the history only.
+        // Settings put back without touching the clips (setSettings {prune:
+        // false}: Reset All Settings, which keeps the user's data): the new
+        // limits apply to the clips copied from then on, and the older ones
+        // stay until the user changes a setting or clears them.
+        var PRUNE_FROM_KEY = "clipboard:pruneFrom";
         function prune(limit) {
             var s = settings(), now = Date.now(), keep = KEEP[s.keepFor], max = limit !== undefined ? limit : s.maxItems;
+            var from = store.get(PRUNE_FROM_KEY, 0) || 0;
             var n = 0, gone = 0;
             allClips().forEach(function (c) {
-                if (saved(c)) return;
+                if (saved(c) || (c.time || 0) < from) return;
                 if ((keep && now - (c.time || 0) > keep) || ++n > max) {
                     store.remove(CLIP + c.id);
                     gone++;
@@ -20637,6 +20645,12 @@
                 if (bad) return reply(fail(-1, bad));
                 store.set(SETTINGS_KEY, cur);
                 var s = settings();
+                if (p.prune === false) {
+                    store.set(PRUNE_FROM_KEY, Date.now());
+                    changed();
+                    return reply(ok({ settings: s }));
+                }
+                store.remove(PRUNE_FROM_KEY);
                 if (!s.enabled) {
                     // Off: the history goes (saved clips stay).
                     allClips().forEach(function (c) { if (!saved(c)) store.remove(CLIP + c.id); });

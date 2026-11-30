@@ -337,7 +337,7 @@ describe("org.webosphoenix.service.reset: what each level clears and keeps", () 
         expect(d.state.certificates.trustChanged).toBe(false);
         // The clipboard's settings (its clips are data, kept), tracker detection, automatic updates, the hardware report.
         expect(d.state.clipboard).toEqual({ enabled: true, keyboardKey: true, maxItems: 100, keepFor: "week", clearOnLock: false,
-                                            sensitive: "mask", detectSecrets: true, excludedApps: [] });
+                                            sensitive: "mask", detectSecrets: true, excludedApps: [], prune: false });
         expect(d.state.trackers).toEqual({ enabled: true, sensitivity: "medium", mode: "balanced" });
         expect(d.state.updates).toEqual({ autoDownload: true, channel: "beta" });
         expect(d.state.hardware).toEqual({ reportEnabled: false });
@@ -354,6 +354,35 @@ describe("org.webosphoenix.service.reset: what each level clears and keeps", () 
         await d.run("resetLocationPrivacy");
         expect(d.state.handlers).toEqual({ gps: true, network: true });
         expect(d.state.radios).toEqual({ wifi: false, bluetooth: true, offline: true });
+    });
+
+    it("keeps the clipboard's clips: 105 of them, on the device's own clipboard service (codex review 4735318084)", async () => {
+        const host = require("../clipboard/host.js");
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reset-clip-"));
+        try {
+            const clip = host.createHost({ runtimePath: path.join(__dirname, "../../runtime/phoenix-runtime.js"),
+                                           storeFile: path.join(dir, "store.json"), busCall: (u: string, p: Any, cb: (r: Any) => void) => cb({ returnValue: true }) });
+            const ask = (m: string, p: Any = {}) => new Promise<Any>((resolve) => clip.call(m, p, "org.webosphoenix.settings", resolve, false));
+            await ask("setSettings", { maxItems: 200, keepFor: "forever" });
+            for (let i = 0; i < 105; i++) await ask("add", { text: "clip " + i });
+            const count = async () => ((await ask("history", { limit: 1000 })).clips || []).length;
+            expect(await count()).toBe(105);
+            const state = fresh();
+            const bus = fakeBus(state);
+            const core = reset.createReset({
+                call: (uri: string, p: Any) => uri.startsWith("luna://org.webosphoenix.clipboard/")
+                    ? ask(uri.split("/").pop()!, p) : bus.call(uri, p),
+                groupsOf: () => [reset.GROUP], flag: { write: () => {} }, now: () => Date.now(), token: () => "t",
+            });
+            const first = await core.methods.resetSettings({}, SETTINGS);
+            const r = await core.methods.resetSettings({ token: first.token }, SETTINGS);
+            expect(r).toMatchObject({ returnValue: true, skipped: [] });
+            expect(await count()).toBe(105);
+            expect((await ask("getSettings")).settings).toMatchObject({ maxItems: 100, keepFor: "week" });
+            clip.flush();
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
     });
 
     it("a service the device does not have is skipped and named; the rest is done", async () => {

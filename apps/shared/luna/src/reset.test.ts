@@ -202,3 +202,54 @@ describe("Reset All Settings in the simulator: the services' settings", () => {
         expect((await luna("luna://org.webosphoenix.trackers/getStatus")).sensitivity).toBe("medium");
     });
 });
+
+describe("Reset All Settings keeps the user's data (codex review 4735318084)", () => {
+    it("105 clips, a certificate the user added, an ignored tracker, a Bluetooth pairing, the hotspot's name and password", async () => {
+        const rt = (window as unknown as { __phoenixRuntime: Any }).__phoenixRuntime;
+        const C = "luna://org.webosphoenix.clipboard/";
+        const clips = async () => ((await luna(C + "history", { limit: 1000 })).clips ?? []).length;
+        // The clipboard: the user keeps 200; 105 copies.
+        await luna(C + "setSettings", { maxItems: 200, keepFor: "forever" });
+        for (let i = 0; i < 105; i++) await luna(C + "add", { text: `clip ${i}`, source: "org.webosphoenix.settings" });
+        expect(await clips()).toBe(105);
+        // A certificate the user added (Settings > Certificates), from the USB drive.
+        const keys = require(resolve(REPO, "services/nova/lib/keys.js"));
+        const { generateKeyPairSync } = require("node:crypto");
+        const pem = keys.selfSigned(generateKeyPairSync("ed25519").privateKey, "Reset Test CA");
+        await luna("luna://org.webosphoenix.filemanager/write", { path: "/media/internal/Downloads/test-ca.pem", data: pem, overwrite: true });
+        const added = await luna("luna://com.palm.certificatemanager/addcertificate", { certificateFilename: "/media/internal/Downloads/test-ca.pem" });
+        expect(added.returnValue, JSON.stringify(added)).toBe(true);
+        const userCerts = async () => JSON.stringify(await luna("luna://com.palm.certificatemanager/listcertificates")).match(/user-\d+/g) ?? [];
+        const before = await userCerts();
+        expect(before.length).toBeGreaterThan(0);
+        // Bluetooth on, a device paired, an AirTag that followed, ignored.
+        await luna("luna://com.webos.service.bluetooth2/adapter/setState", { powered: true });
+        await luna("luna://com.webos.service.bluetooth2/adapter/pair", { address: "00:1d:fe:10:20:01" });
+        await new Promise((r) => setTimeout(r, 1300));
+        rt.applyHostStatus({ simTracker: { follow: 1, kind: "airtag", at: Date.now() } }, { writer: true });
+        const tr = await luna("luna://org.webosphoenix.trackers/getStatus");
+        const tag = (tr.trackers ?? [])[0];
+        expect(tag?.id).toBeTruthy();
+        await luna("luna://org.webosphoenix.trackers/ignore", { id: tag.id });
+        // The hotspot: a name and a password the user chose.
+        await luna("luna://org.webosphoenix.tethering/setWifi", { ssid: "My Hotspot", passphrase: "a long secret", security: "wpa2", enabled: true });
+
+        await deviceReset.run("resetSettings", await deviceReset.confirmation("resetSettings"));
+
+        expect(await clips()).toBe(105);
+        expect(await userCerts()).toEqual(before);
+        const paired = await luna("luna://com.webos.service.bluetooth2/adapter/getStatus");
+        expect(JSON.stringify(paired)).toBeTruthy();
+        expect(JSON.parse(localStorage.getItem("phoenix:settings:state") ?? "{}").bluetooth.paired).toContain("00:1d:fe:10:20:01");
+        expect(((await luna("luna://org.webosphoenix.trackers/getStatus")).trackers ?? []).find((t: Any) => t.id === tag.id)?.ignored).toBe(true);
+        const hot = await luna("luna://org.webosphoenix.tethering/getStatus");
+        expect(hot.wifi).toMatchObject({ enabled: false, ssid: "My Hotspot", passphrase: "a long secret" });
+        // The settings are back (100, a week), for the clips saved from now on: the old ones stay.
+        expect((await luna(C + "getSettings")).settings).toMatchObject({ maxItems: 100, keepFor: "week" });
+        await luna(C + "add", { text: "after the reset", source: "org.webosphoenix.settings" });
+        expect(await clips()).toBe(106);
+        // A setting the user changes afterwards applies to every clip, as before.
+        await luna(C + "setSettings", { maxItems: 50 });
+        expect(await clips()).toBe(50);
+    });
+});
