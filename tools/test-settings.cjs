@@ -558,6 +558,23 @@ async function main() {
         await page.waitForTimeout(200);
         check(last().keyboardAccess.customRepeat === false, "back to the keyboard's own repeat");
         await shot("accessibility-keyboard");
+        // ---- Accessibility > Vision: text size, bold text and high contrast reach the shell ----
+        check(last().textSize === 100 && last().boldText === false && last().highContrast === false,
+              `the shell's text at its own size, regular, normal contrast by default (${last().textSize}, ${last().boldText}, ${last().highContrast})`);
+        await page.click("[data-testid='a11y-textSize']");
+        await page.click("role=option[name='Largest']");
+        await page.click("[data-testid='a11y-boldText']");
+        await page.click("[data-testid='a11y-highContrast']");
+        await page.waitForTimeout(200);
+        check(last().textSize === 150 && last().boldText === true && last().highContrast === true,
+              `Largest, Bold text and High contrast reach the shell (${last().textSize}, ${last().boldText}, ${last().highContrast})`);
+        check(await page.evaluate(() => document.documentElement.classList.contains("phoenix-bold-text")), "and bold text this page");
+        await page.click("[data-testid='a11y-textSize']");
+        await page.click("role=option[name='Default']");
+        await page.click("[data-testid='a11y-boldText']");
+        await page.click("[data-testid='a11y-highContrast']");
+        await page.waitForTimeout(200);
+        check(last().textSize === 100 && last().boldText === false && last().highContrast === false, "and back");
         // ---- Just Type: com.palm.universalsearch, what Just Type reads ------------------
         const usList = () => svc("luna://com.palm.universalsearch/getUniversalSearchList", {});
         await open("justtype");
@@ -812,6 +829,20 @@ async function main() {
             await open(p);
             await shot(p);
         }
+        // ---- No pane is wider than the screen ------------------------------------------
+        // A row's value never pushes the row off the screen: Text Assist's
+        // "Automatic (phone: black, tablet: TouchPad)" made the whole pane
+        // scroll sideways at 320 px (.pui-row-end did not shrink).
+        await page.goto(base);
+        await page.waitForSelector("[data-testid='hub-wifi']");
+        const panes = await page.$$eval("[data-testid^='hub-']", (es) => es.map((e) => e.dataset.testid.slice(4)));
+        const wide = [];
+        for (const p of panes) {
+            await open(p);
+            const w = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+            if (w > 0) wide.push(`${p} (+${w}px)`);
+        }
+        check(panes.length > 20 && wide.length === 0, `every pane (${panes.length}) fits the screen's width` + (wide.length ? ": " + wide.join(", ") : ""));
         await page.goto(base);
         await page.waitForSelector("[data-testid='hub-wifi']");
         await shot("hub");

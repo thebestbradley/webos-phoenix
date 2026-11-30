@@ -210,6 +210,45 @@ Pages talk to the shell (launch another app, show a banner) through
 `phoenixHost.postToHost(type, payload)`. In phoenix-sim that arrives as a
 console message with the `__phoenix__` prefix.
 
+### Bus permissions
+
+In the simulator the runtime checks every Luna call as ls-hubd does on a
+device, so a missing permission shows there first ([SIM-PARITY.md, "Bus
+permissions"](SIM-PARITY.md#bus-permissions)). The caller is the app whose
+card the page is in (a frame in another app's card calls as that app: the
+connectors' sign-in pages in Accounts' card call with Accounts' groups, as
+WebAppMgr gives a card's frames the card's bridge), or the Phoenix service
+running in the page (`nodeServiceLuna(name)`). A call is refused when:
+
+- the caller holds none of the ACG groups the provider's api file gives the
+  method (an app's `requiredPermissions`, or `compat/app-permissions.json`
+  for the original apps; a service's `*.perm.json`), or no api group names
+  the method: `{returnValue: false, errorCode: -1, errorText: "Denied method
+  call \"<method>\" for category \"<category>\""}`, luna-service2's answer
+  (`src/libluna-service2/transport.c:1840-1845`, `callmap.c:540-590`);
+- a service calls one its role's `outbound` list does not name: `"Not
+  permitted to send to <service>."` (`callmap.c:940-949`).
+
+The files are read through one table, `tools/devicecheck/bus-permissions.json`
+(`tools/gen-bus-permissions.py` writes it from the static checker's model,
+`tools/devicecheck/luna.py`; the quick checks fail when it is out of date),
+served at `/usr/share/phoenix/sim/bus-permissions.json` and not installed on
+a device. A service without api files in it (the simulator's own, what a
+device answers in the page) is not checked; an app installed since has what
+everyone has and its `appinfo.json`'s `requiredPermissions`. The few
+refusals let through for now are in `tools/devicecheck/sim-bus-allowlist.json`,
+each with why.
+
+Every refusal is a console warning, `[phoenix-runtime] bus: refused <caller>
+-> <url> (needs one of <groups>)`, once per caller and URL. A developer whose
+app is not ready can make the simulator only warn: `PHOENIX_BUS_PERMISSIONS=log`
+in the environment of `phoenix-sim` or `tools/serve-rootfs.py` ("would refuse"
+in the warning). `PHOENIX_BUS_LOG=FILE` also has `tools/serve-rootfs.py` write
+every refusal the pages report to FILE, one JSON line each, which is how a
+whole web test run is searched for them (`PHOENIX_BUS_PERMISSIONS=log
+PHOENIX_BUS_LOG=/tmp/bus.log ./phoenix test --web`). `tools/test-sim-permissions.cjs`
+tests it.
+
 ### Scene transitions
 
 Mojo apps had the card do their scene changes, and so can any page:
@@ -1228,7 +1267,7 @@ same request and reply shapes:
 | Sounds | `com.webos.service.audio` `master/getVolume`, `master/setVolume`, `master/muteVolume`, `getInputVolume` / `setInputVolume` (`streamType` `pringtones`, `palerts`, `pfeedback`, `pmedia`), `playFeedback`, `playSound`, `controlPlayback`; system service `ringtone`, `alerttone`, `notificationtone` (`{name, fullPath}`: Open webOS's alert.wav and notification.wav or any ringtone; the shell plays them for alerts, alarms and reminders, and for notifications, that name no sound of their own, as LunaSysMgr's `AlertWindow` and `BannerMessageHandler` did), `systemSounds`, `x_palm_virtualkeyboard_prefs` (`TapSounds`: Keyboard clicks), `ringtone/listRingtones` | `audiod-pro` `src/modules/masterVolumeManager`, `audioPolicyManager`, `systemSoundsManager`; `luna-sysmgr` `conf/defaultPreferences.txt`, `Src/base/settings/Preferences.cpp` |
 | Text Assist | system service `get/setPreferences`: `x_palm_virtualkeyboard_prefs` (`WordSuggestions`, `AutoCorrect`, `SwipeTyping`, `spaces2period`, `ForgetWords`, `keyboards`), `keyboardShortcuts`, `keyboardNumberRow` (Phoenix: the number row, `true`, `false` or unset, `null`: the form factor's own, on for the tablet keyboard, which had one, off for the phone's, the owner, 12 October 2026; one choice for both form factors once set; systemStatus `tweaks.numberRow`, `null` when unset), `x_palm_virtualkeyboard_settings` `"keyboard size"` (the tablet keyboard's size, -2 to 1, XS to L, 0 the default, where `VirtualKeyboardPreferences.cpp:178-197` kept it beside the keyboard in use; Settings > Text Assist > Keyboard size on tablet layouts writes it, and so does the keyboard's hide key held, the shell's host status `keyboardSize`; every writer of the preference keeps the other keys; systemStatus `keyboardSize`), `keyboardStyle` (Phoenix: the keys' look, `"auto"` = black on a phone and the TouchPad's on a tablet, `"black"`, `"touchpad"`; systemStatus `tweaks.keyboardStyle`), and `x_palm_textinput` (`shortcutChecking` `"autoCorrect"` / `"off"`; Phoenix adds `shortcuts: [{shortcut, text}]`, the user's text replacements). The runtime gives the shell's keyboard `systemStatus` `textAssist` (`suggestions`, `autoCorrect`, `swipe`, `spaces2period`, `forgetWords`, `shortcuts` as `{typed: text}`, `shortcutsOn`); the space bar puts a shortcut's text in (`TextAssist.js` `shortcut()`), in any keyboard language, and backspace puts the shortcut back. Personal Dictionary (Phoenix): `x_palm_textinput.userWords` (the words added) and `removedWords` (`{word: ms}`, learned words deleted, which the keyboard drops once) reach the keyboard as `textAssist.userWords` / `removedWords`; the shell reports the words it learned that its list lacks as host status `learnedWords` (getSystemStatus `learnedWords`), and its "Add" after an undone correction as `dictionaryWordAdded`, which the writer page adds to `userWords` | `luna-sysmgr` `conf/defaultPreferences.txt` (`x_palm_textinput`), `Src/ime/VirtualKeyboardPreferences.cpp` |
 | Date & Time | system service `get/setPreferences` (`timeFormat`, `useNetworkTime`, `useNetworkTimeZone`, `timeZone`), `getPreferenceValues {key: "timeZone"}`, `time/getSystemTime`, `time/setSystemTime {utc}` | `luna-sysservice` `Src/TimePrefsHandler.cpp` |
-| Language & Region | `com.webos.settingsservice` `get/setSystemSettings {keys: ["localeInfo"]}` (`locales.UI`, `locales.FMT`; the runtime gives `locales.UI` to every page as `PalmSystem.locale`, `<html lang>` and `<html dir>`, live; see [phoenix-runtime.js](#phoenix-runtimejs)) | `settingsservice` |
+| Language & Region | `com.webos.settingsservice` `get/setSystemSettings {keys: ["localeInfo"]}` (`locales.UI`, `locales.FMT`; the runtime gives `locales.UI` to every page as `PalmSystem.locale`, `<html lang>` and `<html dir>`, live; see [phoenix-runtime.js](#phoenix-runtimejs)); the shell hears it as systemStatus `localeInfo` and follows it live: its strings, dates and times (GAPS L1) | `settingsservice` |
 | Device Info | system service `deviceInfo/query`, `osInfo/query`; `com.palm.power` `batteryStatusQuery` (legacy); `com.palm.telephony` `platformQuery` (IMEI/MEID, carrier), `subscriberIdQuery` (`msisdn`: the phone number), `simStatusQuery`, `networkStatusQuery`; settings service `resetSystemSettings`; `org.webosphoenix.service.reset` `eraseUserData` (apps' data and settings; the user's files on the USB drive are kept, as legacy webOS's "Erase Apps & Data") and `fullErase` (everything, files too) (Phoenix, simulator only so far); "Help and tips" and "Run setup again" launch Help and First Use (`{rerun: true}`) | `luna-sysservice` `Src/DeviceInfoService.cpp`, `OsInfoService.cpp` |
 | Backup | `org.webosphoenix.service.backup` `getStatus`, `configure`, `backupNow`, `listBackups`, `inspect`, `restore`, `deleteBackup` | see [Backup](#backup) |
 | Accessibility | system service `get/setPreferences` `accessibility {reduceMotion, highContrast, monoAudio, captions, textSize}` (Phoenix key; the runtime puts `textSize`, a percentage, on every page's root font size and high contrast on its `<html>`, on a device too through a `getPreferences` subscription) | `luna-sysservice` `Src/PrefsFactory.cpp` (stores any key) |
@@ -1809,8 +1848,15 @@ starting waits until the page has loaded and read its own launch params
 `SysMgrWebBridge.cpp:133-139`): Clock opened while one of its alarms was
 due opens its card, then rings. One that came due while the simulator was
 not running fires when it starts. An activity started with no
-schedule or trigger runs at once, on the page that created it ("Sync now");
-one with an interval schedule is kept but never fires. Tests move the clock on with
+schedule or trigger runs at once, on the page that created it ("Sync now").
+An interval schedule (`{interval, precise?, relative?, skip?, start?,
+end?}`) runs as OSE's activitymanager runs it: the intervals it allows (5m
+to 12h of a fixed set, or whole days, unless `precise`), at the next point
+of its grid (a plain interval's random night-time base, a precise one's
+start, a relative one's last finish), at once if it slipped (not with
+`skip`), and again after each `complete`, with or without `restart`, until
+its `end` (`runtime/phoenix-runtime.js`, "Interval schedules", with the
+source lines). Tests move the clock on with
 `__phoenixRuntime.activities.fireDue(at)`; `activities.list()` shows what is
 scheduled.
 
@@ -2741,8 +2787,10 @@ real accounts service does (onCreate and onEnabled after createAccount,
 onEnabled on capability changes, onCredentialsChanged, onEnabled(false) and
 onDelete before deleteAccount) and registers the kinds. "Sync now"
 (Contacts and Calendar) is an activity with no schedule, which the activity
-manager runs at once. Interval schedules do not run: sync happens when the account is created or enabled,
-and on "Sync now". One sync runs at a time per account across all pages.
+manager runs at once. A connector's periodic sync (its interval activity)
+runs at its time, as on a device; sync also happens when the account is
+created or enabled, and on "Sync now". One sync runs at a time per account
+across all pages.
 
 HTTP needs a way past the browser's same-origin rule: pages served over HTTP
 (`tools/serve-rootfs.py`, the tests) send requests through the server's
@@ -3572,8 +3620,8 @@ stands in for luna-sysservice's and the shell's participants (the shell
 tells the pages its layout, `applyHostStatus {launcherLayout}`, and gets a
 restored one back as a `launcherLayout` host message); the temporary
 folder is in memory, the USB drive is the file manager's, and the settings
-are in the shared store. The interval activity does not run there (no
-background process).
+are in the shared store. The daily activity runs at its time while the
+simulator runs, as the activity manager runs interval schedules.
 
 On a device still to do: the shell's `com.palm.sysMgrDataBackup` service;
 `"sync": true` on the core apps' kind files (meta-phoenix); the ACGs that

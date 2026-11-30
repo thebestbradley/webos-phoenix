@@ -233,7 +233,17 @@ Item {
                 // time, before the system UI's page reports them: the boot
                 // animation (its style, its pace) starts with the first frame.
                 tweaks: root.savedTweaks()
+                // The language and region as last reported (system/localeInfo),
+                // as LunaSysMgr read localeInfo at boot (LocalePreferences.cpp:236-299):
+                // the shell starts in the device's language.
+                localeInfo: root.savedLocaleInfo()
                 reduceMotion: typeof simSettings !== "undefined" && !!simSettings && simSettings.value("accessibility/reduceMotion") === "1"
+                // ... and Text size, Bold text and High contrast, so the
+                // first frame's text is already the right size and colour.
+                textSize: typeof simSettings !== "undefined" && !!simSettings && Number(simSettings.value("accessibility/textSize")) > 0
+                          ? Number(simSettings.value("accessibility/textSize")) : 100
+                boldText: typeof simSettings !== "undefined" && !!simSettings && simSettings.value("accessibility/boldText") === "1"
+                highContrast: typeof simSettings !== "undefined" && !!simSettings && simSettings.value("accessibility/highContrast") === "1"
             }
         }
 
@@ -629,6 +639,18 @@ Item {
         }
     }
 
+    // localeInfo as last reported (system/localeInfo), or null (en-US).
+    function savedLocaleInfo() {
+        if (typeof simSettings === "undefined" || !simSettings)
+            return null;
+        try {
+            var info = JSON.parse(simSettings.value("system/localeInfo") || "null");
+            return info && typeof info === "object" ? info : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
     // Settings > Advanced as last reported (system/tweaks), or {} (the defaults).
     function savedTweaks() {
         if (typeof simSettings === "undefined" || !simSettings)
@@ -696,6 +718,14 @@ Item {
                 simSettings.setValue("system/tweaks", JSON.stringify(s.tweaks));
             if (s.reduceMotion !== undefined && typeof simSettings !== "undefined")
                 simSettings.setValue("accessibility/reduceMotion", s.reduceMotion ? "1" : "0");
+            if (typeof s.textSize === "number" && typeof simSettings !== "undefined")
+                simSettings.setValue("accessibility/textSize", String(Math.round(s.textSize)));
+            if (s.boldText !== undefined && typeof simSettings !== "undefined")
+                simSettings.setValue("accessibility/boldText", s.boldText ? "1" : "0");
+            if (s.highContrast !== undefined && typeof simSettings !== "undefined")
+                simSettings.setValue("accessibility/highContrast", s.highContrast ? "1" : "0");
+            if (s.localeInfo && typeof simSettings !== "undefined")
+                simSettings.setValue("system/localeInfo", JSON.stringify(s.localeInfo));
         }
     }
     Connections {
@@ -1908,6 +1938,13 @@ Item {
         }
     }
 
+    // The start-up's scene is made (the demo scene, --launch's apps, First
+    // Use): --screenshot counts its --delay from here, and from the frame
+    // after it, not from the start (main.cpp), so a slow first frame (a
+    // software rasteriser compiling its shaders) does not take the
+    // picture before the scene is there.
+    property bool sceneReady: false
+
     // Build a demo scene, as if the user had been using the phone for a bit.
     Component.onCompleted: {
         // The catalog's state, for every page as it loads.
@@ -1989,6 +2026,7 @@ Item {
                     sceneAirPods.start();
                 }
                 root.startOnTouchstone();
+                root.sceneReady = true;
             });
             return;
         }
@@ -2002,6 +2040,7 @@ Item {
             Qt.callLater(function() {
                 if (!shell.startFirstUse())
                     buildScene();
+                root.sceneReady = true;
             });
             return;
         }
@@ -2009,6 +2048,7 @@ Item {
         Qt.callLater(function() {
             buildScene();
             root.startOnTouchstone();
+            root.sceneReady = true;
         });
     }
 

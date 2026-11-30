@@ -9,6 +9,7 @@ import QtQuick
 import Phoenix.Native
 import "LauncherLayout.js" as LauncherLayout
 import "KeyboardShortcuts.js" as KeyboardShortcuts
+import "LocaleFormat.js" as LocaleFormat
 
 FocusScope {
     id: shell
@@ -83,6 +84,31 @@ FocusScope {
 
     focus: true
 
+    // ---- The device's language (localeInfo.locales.UI) ---------------------------
+    // The shell's qsTr() strings in it, changed at once (ShellTranslator), as
+    // LunaSysMgr's LOCALIZED() strings followed localeInfo (luna-sysmgr-common
+    // Localization.cpp:57-106, LocalePreferences.cpp:550-651). Dates and
+    // times follow localeInfo's region (LocaleFormat.formatTag) where they are
+    // drawn.
+    readonly property string uiLocale: LocaleFormat.uiTag(system ? system.localeInfo : null)
+    // Written right to left (Arabic, Hebrew, ...): the shell's layout is
+    // kept, text runs and aligns right to left (docs/spec/GAPS.md L1).
+    readonly property bool rightToLeft: LocaleFormat.isRightToLeft(uiLocale)
+    ShellTranslator {
+        id: translator
+        language: shell.uiLocale
+    }
+    readonly property string translation: translator.loadedLanguage
+    // As luna-surfacemanager logs it (SystemSettings.qml "Localization: UI
+    // Locale changed"), LunaSysMgr too (LocalePreferences.cpp:296-299).
+    onUiLocaleChanged: _logLocale()
+    onTranslationChanged: _logLocale()
+    function _logLocale() {
+        console.info("Localization: UI locale " + uiLocale + ", formats "
+                     + LocaleFormat.formatTag(system ? system.localeInfo : null)
+                     + ", translation " + (translation || "none (English)") + (rightToLeft ? ", right to left" : ""));
+    }
+
     Binding { target: Theme; property: "tablet"; value: shell.tablet }
     // The device has a Home button its maker uses instead of the gesture
     // bar (a device's /etc/phoenix/device.json, phoenix-sim --home-button):
@@ -130,6 +156,11 @@ FocusScope {
     Binding { target: Theme; property: "hardwareHomeButton"; value: shell.hardwareHomeButton }
     // Settings > Accessibility > Reduce motion.
     Binding { target: Theme; property: "reduceMotion"; value: !!(shell.system && shell.system.reduceMotion) }
+    // ... Text size, Bold text and High contrast: the shell's text and
+    // colours (Theme.textSize, boldText, highContrast), as the web apps'.
+    Binding { target: Theme; property: "textSize"; value: shell.system && typeof shell.system.textSize === "number" ? shell.system.textSize : 100 }
+    Binding { target: Theme; property: "boldText"; value: !!(shell.system && shell.system.boldText) }
+    Binding { target: Theme; property: "highContrast"; value: !!(shell.system && shell.system.highContrast) }
     // Settings > Advanced (docs/M6-PLAN.md F4; the system's tweaks, see
     // SimSystemStatus.tweaks): tweak(name) is the setting, or its default.
     readonly property var tweaks: shell.system && shell.system.tweaks ? shell.system.tweaks : ({})
@@ -1332,7 +1363,11 @@ FocusScope {
     // A modal card that did not take it goes, faded, as for the minimize
     // gesture (minimizeActiveWindow with m_addingModalWindow,
     // CardWindowManager.cpp:1151-1164).
+    // In First Use, as for the swipe up, only to switch to an app it opened:
+    // its own card stays (LunaSysMgr's minimal UI had no card view).
     function _backUnhandled(uid) {
+        if (firstUse && cards.count < 2)
+            return;
         if (cards.maximized && !cards.minimizing && cards.activeUid === uid && !launcher.open && !justType.open)
             cards.minimize();
     }
@@ -3434,7 +3469,7 @@ FocusScope {
                                 text: deleteDialog.titleText
                                 color: "#FFFFFF"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: Theme.px(18)
+                                font.pixelSize: Theme.fontPx(18)
                                 font.bold: true
                             }
                             Text {
@@ -3444,7 +3479,7 @@ FocusScope {
                                 text: deleteDialog.messageText
                                 color: "#FFFFFF"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: Theme.px(14)
+                                font.pixelSize: Theme.fontPx(14)
                                 font.bold: true
                             }
                             Column {
@@ -3614,6 +3649,13 @@ FocusScope {
                     // Typing opened the panel (type to unlock): the screen
                     // comes on to show it, off or dimmed.
                     onWakeRequested: backlight.turnOn()
+                    // Each banner said as the lock screen shows it (its
+                    // privacy settings); the notification bar says nothing
+                    // while locked.
+                    Connections {
+                        target: notes
+                        function onBannerStarted() { lockScreen.announceBanner(); }
+                    }
                 }
 
                 // Over the lock screen, under the status bar and the alerts. The
@@ -3654,6 +3696,7 @@ FocusScope {
                 puckId: shell.system && shell.system.puckId ? shell.system.puckId : ""
                 fixedTime: shell.system && shell.system.fixedTime ? shell.system.fixedTime : null
                 twelveHourClock: !(shell.system && shell.system.twentyFourHour)
+                formatLocale: LocaleFormat.formatTag(shell.system ? shell.system.localeInfo : null)
             }
 
             // The volume keys' indicator, centred in the positive space;
@@ -4199,7 +4242,8 @@ FocusScope {
             textFormat: Text.StyledText
             color: Theme.text
             font.family: Theme.fontFamily
-            font.pixelSize: Theme.px(15)
+            font.weight: Theme.textWeight
+            font.pixelSize: Theme.fontPx(15)
             text: {
                 var locked = shell.keyboardAccess.lockedModifiers;
                 return stickyChip.names(stickyChip.mods).map(function (n, i) {

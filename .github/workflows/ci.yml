@@ -219,9 +219,11 @@ jobs:
 
       # ffmpeg: the web tests ran with it in the one-job CI (the feedback
       # sounds' check installed it first); Voice Memos converts with it.
+      # prosody: tools/test-xmpp-server.cjs's real XMPP server (it fails
+      # under CI without it, rather than skip).
       - uses: ./.github/actions/setup
         with:
-          apt: ffmpeg
+          apt: ffmpeg prosody
           apps-built: 'true'
           playwright: 'true'
 
@@ -358,9 +360,26 @@ jobs:
         timeout-minutes: 15
         run: xvfb-run -a -s "-screen 0 1920x1200x24" node tools/test-useragent-sim.cjs --out app-tests/useragent-sim
 
+      # The browser's own page view: a 404 page is shown, with no error
+      # over it; a server that is not there still says so.
+      - name: The browser in the simulator
+        timeout-minutes: 10
+        run: xvfb-run -a -s "-screen 0 1920x1200x24" node tools/test-browser-sim.cjs --out app-tests/browser-sim
+
       # Two simulators at once, each its own device (--instance).
       - name: Two simulators at once
         run: xvfb-run -a -s "-screen 0 1920x1200x24" node tools/test-instance-sim.cjs --out app-tests/instance-sim
+
+      # What a page stores survives the simulator stopping: SIGTERM, SIGINT,
+      # SIGHUP, Device > Quit, --screenshot, and --instance, each a clean exit.
+      - name: The simulator keeps the pages' storage when it is stopped
+        timeout-minutes: 10
+        run: xvfb-run -a -s "-screen 0 1920x1200x24" node tools/test-storage-shutdown-sim.cjs
+
+      # --screenshot waits for the scene: --delay from the start-up scene on
+      # the screen, animations on the clock (a busy machine too).
+      - name: Screenshots wait for the scene
+        run: xvfb-run -a -s "-screen 0 1920x1200x24" node tools/test-screenshot-sim.cjs --out app-tests/screenshot-sim
 
       # The activity manager with each app a page of its own: an alarm rings
       # at its minute with the Clock closed, once; activities due together
