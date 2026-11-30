@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { call } from "./bridge";
+import type { LunaReply } from "./types";
 
 type PageView = HTMLObjectElement & {
     eventListener: Record<string, (...a: unknown[]) => void>;
@@ -116,11 +117,11 @@ describe("a private card's downloads", () => {
     it("are not in the stored download list, and are in this page's", async () => {
         vi.stubGlobal("fetch", () => Promise.reject(new Error("offline")));
         const r = await call("luna://com.palm.downloadmanager/download",
-                             { target: "http://private.example/private-file.pdf", phoenixPrivate: true }) as { ticket: number };
+                             { target: "http://private.example/private-file.pdf", phoenixPrivate: true }) as LunaReply & { ticket: number };
         expect(r.ticket).toBeGreaterThan(0);
         await new Promise((res) => setTimeout(res, 50));
         expect(disk()).not.toContain("private-file");
-        const h = await call("luna://com.palm.downloadmanager/getAllHistory", {}) as { items: { url: string; state: string }[] };
+        const h = await call("luna://com.palm.downloadmanager/getAllHistory", {}) as LunaReply & { items: { url: string; state: string }[] };
         expect(h.items.map((i) => i.url)).toContain("http://private.example/private-file.pdf");
 
         await call("luna://com.palm.downloadmanager/download", { target: "http://normal.example/normal-file.pdf" });
@@ -128,7 +129,7 @@ describe("a private card's downloads", () => {
         expect(disk()).toContain("normal-file");
 
         await call("luna://com.palm.downloadmanager/clearHistory", {});
-        const after = await call("luna://com.palm.downloadmanager/getAllHistory", {}) as { items: unknown[] };
+        const after = await call("luna://com.palm.downloadmanager/getAllHistory", {}) as LunaReply & { items: unknown[] };
         expect(after.items).toEqual([]);
     });
 });
