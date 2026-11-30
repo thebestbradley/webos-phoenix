@@ -13,6 +13,10 @@
 //     name, at most 5, none once the passcode is turned off
 //   - the approval sheet: a finger approves, Cancel refuses, the passcode
 //     approves in its place, and the app hears only yes or no
+//   - the sheet is modal: it has the keyboard (and gives it back), Back
+//     and Esc cancel, the gestures wait, a password is typed on the
+//     virtual keyboard above it (or a hardware keyboard), it waits out a
+//     lock, turns with the UI, and two approvals in a row each work
 // Run: qmltestrunner -import qml -input tests
 
 import QtQuick
@@ -220,6 +224,15 @@ Item {
         system: SimSystemStatus { id: status }
     }
 
+    // An app's field under the approval sheet (as a card's page would be).
+    TextInput {
+        id: appField
+        x: 10
+        y: 60
+        width: 200
+        height: 20
+    }
+
     SignalSpy { id: unlocked; target: shell.lockScreen; signalName: "unlockRequested" }
 
     TestCase {
@@ -291,14 +304,26 @@ Item {
         function cleanup() {
             panel.shown = false;
             shell.unlock();
+            shell.virtualKeyboard = false;
+            status.hardwareKeyboard = false;
+            if (status.deviceOrientation !== "up") {
+                status.deviceOrientation = "up";
+                tryCompare(shell, "uiOrientation", "up", 3000);
+                tryVerify(function () { return !shell.rotator.rotating; }, 3000);
+            }
+            appField.text = "";
+            appField.focus = false;
             // An approval a failed test left waiting would make every later
             // ask BUSY (one per app): refused here, so a failure stays its
             // own test's.
-            if (bio.prompt) {
+            // (Two in a row: each.)
+            for (var i = 0; i < 3 && bio.prompt; ++i) {
                 tryVerify(function () { return sheet.shown; });
+                var t = bio.prompt.token;
                 sheet.cancel();
-                tryVerify(function () { return !bio.prompt; });
+                tryVerify(function () { return !bio.prompt || bio.prompt.token !== t; });
             }
+            verify(!bio.prompt);
             settle();
         }
 
@@ -589,9 +614,9 @@ Item {
             tryVerify(function () { return sheet.shown; });
             tryCompare(sheet, "opacity", 1);
         }
-        function ask(reason) {
+        function ask(reason, appId) {
             var out = { answer: null };
-            root.core.methods.authenticate({ reason: reason }, "org.webosphoenix.passwords").then(function (r) { out.answer = r; });
+            root.core.methods.authenticate({ reason: reason }, appId || "org.webosphoenix.passwords").then(function (r) { out.answer = r; });
             return out;
         }
         function test_sheetApprovesWithAFinger() {
@@ -702,6 +727,223 @@ Item {
             tryVerify(function () { return a.answer !== null; });
             compare(a.answer.approved, true);
         }
+        // ---- The sheet is modal: the keyboard, Back, the IME, the lock ---------------
+
+        // Codex on #163: in fingerprint mode the app underneath kept the
+        // keyboard; typing and Enter reached the field the sheet hid.
+        function test_sheetTakesTheKeyboard() {
+            enrollOne();
+            shell.unlock();
+            appField.forceActiveFocus();
+            verify(appField.activeFocus);
+            var a = ask("Copy the password");
+            sheetUp();
+            tryVerify(function () { return reader.active && reader.active.mode === "verify"; });
+            verify(!appField.activeFocus, "the app's field lost the keyboard");
+            keyClick("x");
+            keyClick(Qt.Key_Return);
+            compare(appField.text, "", "nothing typed into the app under the sheet");
+            compare(a.answer, null);
+            // Esc cancels, as on the lock screen's panel.
+            keyClick(Qt.Key_Escape);
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, false);
+            tryVerify(function () { return !sheet.shown; });
+            tryVerify(function () { return appField.activeFocus; }, 1000, "the field has the keyboard back");
+            keyClick("y");
+            compare(appField.text, "y");
+        }
+        // Its two buttons with the keyboard: Tab rings Use PIN, then
+        // Cancel; Enter presses the ringed one.
+        function test_sheetButtonsWithTheKeyboard() {
+            enrollOne();
+            shell.unlock();
+            var a = ask("Copy the password");
+            sheetUp();
+            tryVerify(function () { return sheet.hasKeys(); });
+            keyClick(Qt.Key_Tab);
+            verify(findChild(sheet, "biometricUsePasscode").keyFocused);
+            keyClick(Qt.Key_Tab);
+            verify(findChild(sheet, "biometricCancel").keyFocused);
+            verify(!findChild(sheet, "biometricUsePasscode").keyFocused);
+            keyClick(Qt.Key_Tab);
+            keyClick(Qt.Key_Return);
+            tryVerify(function () { return sheet.panel.shown; }, 1000, "Use PIN");
+            keyClick(Qt.Key_Escape);
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, false);
+        }
+        // Back (the gesture, or the Back key) cancels, in either mode, and
+        // nothing under the sheet hears it.
+        function test_sheetBackCancels() {
+            enrollOne();
+            shell.unlock();
+            var a = ask("Copy the password");
+            sheetUp();
+            shell.gestureBack();
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, false);
+            var b = ask("Copy the password");
+            sheetUp();
+            mouseClick(findChild(sheet, "biometricUsePasscode"));
+            tryVerify(function () { return sheet.panel.shown; });
+            keyClick(Qt.Key_Back);
+            tryVerify(function () { return b.answer !== null; });
+            compare(b.answer.approved, false);
+        }
+        // The swipe up, a tap on the gesture bar and Just Type's key wait
+        // too: no card view or launcher under the sheet.
+        function test_sheetGesturesWait() {
+            enrollOne();
+            shell.unlock();
+            var a = ask("Copy the password");
+            sheetUp();
+            var launcherOpen = shell.launcherOpen;
+            shell.gestureUp();
+            shell.gestureTap();
+            shell.searchKey();
+            settle();
+            compare(shell.launcherOpen, launcherOpen);
+            compare(shell.justTypeOpen, false);
+            verify(sheet.shown);
+            compare(a.answer, null);
+            sheet.cancel();
+            tryVerify(function () { return a.answer !== null; });
+        }
+        // Codex on #163: the password fallback typed only on the shell's
+        // virtual keyboard, which neither took the panel for its client nor
+        // stood above the sheet: on a touchscreen alone it could not be done.
+        function test_sheetPasswordOnTheVirtualKeyboard() {
+            lockService.lockMode = "password";
+            lockService.passcode = "abcd";
+            enrollOne();
+            shell.unlock();
+            shell.virtualKeyboard = true;
+            appField.forceActiveFocus();
+            tryCompare(shell, "keyboardOpen", true, 2000);
+            var a = ask("Copy the password");
+            sheetUp();
+            mouseClick(findChild(sheet, "biometricUsePasscode"));
+            tryVerify(function () { return sheet.panel.shown && !sheet.panel.isPINEntry; });
+            tryVerify(function () { return shell.imeClient !== null && shell.imeClient.item === sheet.panel; }, 2000,
+                      "the panel is the keyboard's client");
+            tryCompare(shell, "keyboardOpen", true, 2000);
+            var kb = shell.keyboard;
+            tryVerify(function () { return kb.visible && kb.keyRect("a") !== null; }, 2000);
+            tryCompare(shell.notifications, "negativeSpace", kb.keyboardHeight, 2000);
+            // The keyboard is drawn over the sheet's blocker, and its keys take the taps.
+            var r = kb.keyRect("a");
+            var p = kb.mapToItem(root, r.x + r.width / 2, r.y + r.height / 2);
+            verify(p.y < root.height, "on screen");
+            ["a", "b", "c", "d"].forEach(function (k) {
+                var q = kb.keyRect(k);
+                mouseClick(kb, q.x + q.width / 2, q.y + q.height / 2);
+                wait(20);
+            });
+            compare(sheet.panel.enteredText, "abcd");
+            compare(appField.text, "", "not the app's field");
+            var e = kb.keyRect("Enter");
+            mouseClick(kb, e.x + e.width / 2, e.y + e.height / 2);
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, true);
+            tryVerify(function () { return appField.activeFocus; }, 1000);
+            tryVerify(function () { return shell.imeClient !== null && shell.imeClient.item === appField; }, 2000,
+                      "the app's field has the keyboard back");
+        }
+        // A hardware keyboard attached while the password is asked: the
+        // virtual keyboard goes and the keys type into the panel; detached,
+        // it is back.
+        function test_sheetHardwareKeyboardComesAndGoes() {
+            lockService.lockMode = "password";
+            lockService.passcode = "abcd";
+            enrollOne();
+            shell.unlock();
+            shell.virtualKeyboard = true;
+            var a = ask("Copy the password");
+            sheetUp();
+            sheet.usePasscode();
+            tryCompare(shell, "keyboardOpen", true, 2000);
+            status.hardwareKeyboard = true;
+            tryCompare(shell, "keyboardOpen", false, 2000);
+            verify(shell.imeClient !== null && shell.imeClient.item === sheet.panel);
+            keyClick("a");
+            keyClick("b");
+            compare(sheet.panel.enteredText, "ab");
+            status.hardwareKeyboard = false;
+            tryCompare(shell, "keyboardOpen", true, 2000);
+            keyClick("c");
+            keyClick("d");
+            keyClick(Qt.Key_Return);
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, true);
+        }
+        // The screen locks while the sheet is up: the lock screen takes the
+        // keyboard; unlocked, the sheet has it again (not the app), and
+        // the app's field gets it back once it is answered.
+        function test_sheetLockWhileShown() {
+            enrollOne();
+            shell.unlock();
+            appField.forceActiveFocus();
+            var a = ask("Copy the password");
+            sheetUp();
+            shell.lock();
+            tryVerify(function () { return !sheet.shown; });
+            verify(!appField.activeFocus);
+            shell.unlock();
+            sheetUp();
+            verify(!appField.activeFocus, "the sheet, not the app, has the keyboard");
+            keyClick("x");
+            compare(appField.text, "");
+            keyClick(Qt.Key_Escape);
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, false);
+            tryVerify(function () { return appField.activeFocus; }, 1000);
+        }
+        // Turned on its side, the sheet turns with the UI and fills it.
+        function test_sheetTurnsWithTheUi() {
+            enrollOne();
+            shell.unlock();
+            status.deviceOrientation = "right";
+            tryCompare(shell, "uiOrientation", "right", 3000);
+            tryVerify(function () { return !shell.rotator.rotating; }, 3000);
+            var a = ask("Copy the password");
+            sheetUp();
+            var ui = shell.uiRoot;
+            compare(sheet.width, ui.width);
+            compare(sheet.height, ui.height);
+            var o = sheet.mapToItem(ui, 0, 0);
+            compare(o.x, 0);
+            compare(o.y, 0);
+            sheet.cancel();
+            tryVerify(function () { return a.answer !== null; });
+        }
+        // Two approvals in a row (two apps): the second has the keyboard
+        // too, its panel empty, and the field gets it back after both.
+        function test_sheetTwoApprovalsInARow() {
+            enrollOne();
+            shell.unlock();
+            appField.forceActiveFocus();
+            var a = ask("Copy the password");
+            var b = ask("Open the note", "org.webosphoenix.notes");
+            sheetUp();
+            mouseClick(findChild(sheet, "biometricUsePasscode"));
+            tryVerify(function () { return sheet.panel.shown; });
+            "1111".split("").forEach(function (d) { keyClick(d); });
+            tryCompare(sheet.panel, "title", "PIN Incorrect");
+            "2580".split("").forEach(function (d) { keyClick(d); });
+            tryVerify(function () { return a.answer !== null; });
+            compare(a.answer.approved, true);
+            tryVerify(function () { return sheet.shown && String(sheet.prompt.appId) === "org.webosphoenix.notes"; });
+            compare(sheet.mode, "finger");
+            verify(!appField.activeFocus);
+            keyClick("x");
+            compare(appField.text, "");
+            keyClick(Qt.Key_Escape);
+            tryVerify(function () { return b.answer !== null; });
+            compare(b.answer.approved, false);
+            tryVerify(function () { return appField.activeFocus; }, 1000);
+        }
+
         function test_noPasscodeNothingToApproveWith() {
             lockService.lockMode = "none";
             var a = ask("Copy the password");
