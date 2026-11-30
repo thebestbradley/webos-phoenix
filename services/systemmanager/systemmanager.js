@@ -189,7 +189,7 @@ function passcodeError(code, mode) {
 function createSystemManager(deps) {
     var watchers = { lockMode: [], lock: [], dock: [], system: [] };
     var shell = { deviceLocked: true, dockMode: false, orientation: { ui: "up", device: "up" }, ime: { visible: false },
-                  learnedWords: [], formFactor: "" };
+                  learnedWords: [], formFactor: "", gestureArea: false, keysAndSwitch: {} };
     var startupPrefs = {};
 
     function load() {
@@ -341,7 +341,8 @@ function createSystemManager(deps) {
         getDockModeStatus: function () { return Promise.resolve(ok({ enabled: shell.dockMode })); },
         getSystemStatus: function () {
             return Promise.resolve(ok({ ime: { visible: shell.ime.visible }, orientation: { ui: shell.orientation.ui, device: shell.orientation.device },
-                                        learnedWords: shell.learnedWords.slice(), formFactor: shell.formFactor }));
+                                        gestureArea: shell.gestureArea, learnedWords: shell.learnedWords.slice(), formFactor: shell.formFactor,
+                                        keysAndSwitch: Object.assign({}, shell.keysAndSwitch) }));
         },
         // The shell's state: {deviceLocked, dockMode, orientation: {ui,
         // device}, ime: {visible}, formFactor: "phone" | "tablet" (its
@@ -376,6 +377,26 @@ function createSystemManager(deps) {
             if ((p.formFactor === "phone" || p.formFactor === "tablet" || p.formFactor === "desktop") && p.formFactor !== shell.formFactor) {
                 shell.formFactor = p.formFactor;
                 changed.system = true;
+            }
+            // The device has a gesture area (Settings > Screen & Lock offers
+            // Advanced gestures by it), as the simulator's runtime keeps it.
+            if (typeof p.gestureArea === "boolean" && p.gestureArea !== shell.gestureArea) {
+                shell.gestureArea = p.gestureArea;
+                changed.system = true;
+            }
+            // The Communicator's keys and switch, from the shell's device.json
+            // (Settings > Screen & Lock > Keys and Switch), and what the kill
+            // switch holds on now (held: "dnd", "airplane", "": Settings shows
+            // those toggles held; DeviceKeys.held), as the simulator's runtime
+            // keeps them (Codex on #163: held was dropped here).
+            if (p.keysAndSwitch && typeof p.keysAndSwitch === "object") {
+                var dk = {};
+                ["promptKey", "clicksKey", "killSwitch"].forEach(function (k) { dk[k] = p.keysAndSwitch[k] === true; });
+                dk.held = p.keysAndSwitch.held === "dnd" || p.keysAndSwitch.held === "airplane" ? p.keysAndSwitch.held : "";
+                if (JSON.stringify(dk) !== JSON.stringify(shell.keysAndSwitch)) {
+                    shell.keysAndSwitch = dk;
+                    changed.system = true;
+                }
             }
             if (changed.lock) methods.getLockStatus().then(function (r) { notify("lock", r); });
             if (changed.dock) methods.getDockModeStatus().then(function (r) { notify("dock", r); });

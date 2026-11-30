@@ -238,6 +238,36 @@ QtObject {
     // (its tests); not yet run on a device. M1 keeps the preferences in the
     // system service (enableALS; com.palm.display's onWhenConnected).
     property string ringerSwitch: "up"
+    // The Clicks Communicator's kill switch ("on" when phoenix-devices
+    // reports "killswitch" down, "off" up; "" until it answers, or on a
+    // device whose device.json has none). The shell's DeviceKeys applies
+    // it once the preferences are in (deviceKeysReady): deviceKeys (Settings
+    // > Screen & Lock > Keys and Switch), killSwitchApplied (what it did
+    // last) and killSwitchPrior (the setting it turned on, as it was
+    // before: "on", "off", "" none; put back when it goes off), both kept
+    // across a restart as system preferences.
+    property string killSwitch: ""
+    property var deviceKeys: ({})
+    property bool deviceKeysReady: false
+    property string killSwitchApplied: ""
+    onKillSwitchAppliedChanged: _savePref("killSwitchApplied", killSwitchApplied)
+    property string killSwitchPrior: ""
+    onKillSwitchPriorChanged: _savePref("killSwitchPrior", killSwitchPrior)
+    // Reset All Settings while the kill switch holds its job: the reset
+    // makes that setting's default (Do Not Disturb off, airplane mode off)
+    // the state from before the switch, so the switch off gives the
+    // reset's state (services/reset/reset.js on a device, the runtime's
+    // reset in the simulator, the same rule). Taken only while the switch
+    // holds Do Not Disturb or airplane mode (killSwitchApplied) and only
+    // "on" or "off": otherwise the record is the shell's own (DeviceKeys),
+    // and an echo of its own earlier write must not bring one back. What
+    // it holds stays held (DeviceKeys._hold); killSwitchApplied is not
+    // touched.
+    function killSwitchPriorReported(prior) {
+        if ((killSwitchApplied === "dnd" || killSwitchApplied === "airplane") && (prior === "on" || prior === "off")
+                && killSwitchPrior !== prior)
+            killSwitchPrior = prior;
+    }
     property string headset: "none"
     property int lightLevel: -1
     property int lightRegion: 0
@@ -259,6 +289,8 @@ QtObject {
             // {key, state}: a switch, or a headset in or out.
             if (r.key === "ringer" && (r.state === "up" || r.state === "down"))
                 status.ringerSwitch = r.state;
+            if (r.key === "killswitch" && (r.state === "up" || r.state === "down"))
+                status.killSwitch = r.state === "down" ? "on" : "off";
             if (r.key === "headset" || r.key === "headset-mic") {
                 if (r.state === "down")
                     status.headset = r.key;
@@ -270,6 +302,7 @@ QtObject {
             call("luna://com.palm.keys", "/switches/status", JSON.stringify({ subscribe: true }));
             call("luna://com.palm.keys", "/headset/status", JSON.stringify({ subscribe: true }));
             call("luna://com.palm.keys", "/switches/status", JSON.stringify({ get: "ringer" }));
+            call("luna://com.palm.keys", "/switches/status", JSON.stringify({ get: "killswitch" }));
             call("luna://com.palm.keys", "/switches/status", JSON.stringify({ get: "headset" }));
             call("luna://com.palm.keys", "/switches/status", JSON.stringify({ get: "headset-mic" }));
             call("luna://com.palm.ambientLightSensor", "/control/status", JSON.stringify({ subscribe: true }));
@@ -565,7 +598,8 @@ QtObject {
         var prefKeys = LsmStatus.tweakKeys.concat(["rotationLock", "airplaneMode", "muteSound", "ringtone", "alerttone",
                                                    "notificationtone", "systemSounds", "x_palm_virtualkeyboard_prefs",
                                                    "timeFormat", "showAlertsWhenLocked", "show3GForEvdo", "accessibility",
-                                                   "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight"]);
+                                                   "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight",
+                                                   "deviceKeys", "killSwitchApplied", "killSwitchPrior"]);
         _call("luna://com.webos.service.systemservice/getPreferences", { keys: prefKeys }, function(r) {
             if (!r || r.returnValue === false)
                 return;
@@ -597,6 +631,22 @@ QtObject {
                 status.show3GForEvdo = r.show3GForEvdo;
             if ("LEDThrobberEnabled" in r || "BlinkNotifications" in r || "blinkNotifications" in r || "notificationLight" in r)
                 status.notificationLight = LsmStatus.notificationLight(status.notificationLight, r);
+            if (r.deviceKeys && typeof r.deviceKeys === "object")
+                status.deviceKeys = r.deviceKeys;
+            if (typeof r.killSwitchApplied === "string" && !status.deviceKeysReady)
+                status.killSwitchApplied = r.killSwitchApplied;
+            // At start, the shell's record; later, what Reset All Settings
+            // wrote (killSwitchPriorReported).
+            if (typeof r.killSwitchPrior === "string") {
+                if (!status.deviceKeysReady)
+                    status.killSwitchPrior = r.killSwitchPrior;
+                else
+                    status.killSwitchPriorReported(r.killSwitchPrior);
+            }
+            // After this reply is applied, so that what DeviceKeys then
+            // does (killSwitchApplied, killSwitchPrior, muted, airplaneMode) is saved.
+            if (!status.deviceKeysReady)
+                Qt.callLater(function () { status.deviceKeysReady = true; });
         }, true);
         _brightnessSubscribe();
         _call("luna://com.webos.settingsservice/getSystemSettings", { keys: ["localeInfo"] }, function(r) {

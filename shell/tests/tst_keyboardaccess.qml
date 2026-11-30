@@ -29,6 +29,16 @@ Item {
         Keys.onReleased: (e) => { if (!e.isAutoRepeat) released.push(e.key); }
     }
 
+    // A simulator shortcut with the Communicator's Orange (Alt) in it
+    // (phoenix-sim's Ctrl+Alt+digit entries; sim.qml simActions).
+    Shortcut {
+        id: chordShortcut
+        property int fired: 0
+        sequence: "Ctrl+Alt+1"
+        context: Qt.ApplicationShortcut
+        onActivated: fired++
+    }
+
     TestCase {
         name: "KeyboardAccess"
         when: windowShown
@@ -241,6 +251,30 @@ Item {
             // Control does not latch (only the ones named).
             keyClick(Qt.Key_Control);
             compare(access.latchedModifiers, 0);
+        }
+
+        // A key that a shortcut takes is another key since the modifier
+        // went down: Ctrl+Alt+1 (a phoenix-sim shortcut) left Orange
+        // latched, as Qt sends the 1 to the shortcut and never as a key
+        // press, so Alt looked pressed and let go on its own.
+        function test_shortcutDoesNotLatch() {
+            access.latchingModifiers = Qt.ShiftModifier | Qt.AltModifier;
+            chordShortcut.fired = 0;
+            keyPress(Qt.Key_Control);
+            keyPress(Qt.Key_Alt, Qt.ControlModifier);
+            keyClick(Qt.Key_1, Qt.ControlModifier | Qt.AltModifier);
+            keyRelease(Qt.Key_Alt, Qt.ControlModifier);
+            keyRelease(Qt.Key_Control);
+            compare(chordShortcut.fired, 1, "the shortcut ran");
+            compare(access.latchedModifiers, 0, "Orange not latched");
+            keyClick(Qt.Key_W);
+            compare(field.text, "w");
+            // On its own it still latches.
+            keyClick(Qt.Key_Alt);
+            compare(access.latchedModifiers, Qt.AltModifier);
+            keyClick(Qt.Key_Alt);
+            keyClick(Qt.Key_Alt);
+            compare(access.lockedModifiers, 0);
         }
 
         // A latched or locked Shift is a held one for every key, not only

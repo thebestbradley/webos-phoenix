@@ -65,6 +65,12 @@
         "followDnd": false,
         "chargedColor": "green"
     },
+    "deviceKeys": {
+        "clicksKey": {
+            "kind": "flashlight"
+        },
+        "killSwitch": "dnd"
+    },
     "screenTimeout": 60,
     "lockTimeout": 0,
     "enableALS": true,

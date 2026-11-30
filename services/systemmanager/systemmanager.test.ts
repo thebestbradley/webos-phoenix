@@ -188,8 +188,8 @@ describe("the shell's state, for the apps", () => {
                      "com.webos.surfacemanager");
         await new Promise((r) => setTimeout(r, 0));
         expect(locks).toEqual([{ returnValue: true, locked: false }]);
-        expect(systems.at(-1)).toEqual({ returnValue: true, ime: { visible: true }, orientation: { ui: "left", device: "left" }, learnedWords: [],
-                                         formFactor: "" });
+        expect(systems.at(-1)).toEqual({ returnValue: true, ime: { visible: true }, orientation: { ui: "left", device: "left" }, gestureArea: false,
+                                         learnedWords: [], formFactor: "", keysAndSwitch: {} });
         expect((await w.call("getDockModeStatus")).enabled).toBe(false);
         // The same again: no news.
         await w.call("phoenix/report", { deviceLocked: false }, "com.webos.surfacemanager");
@@ -205,6 +205,24 @@ describe("the shell's state, for the apps", () => {
         await new Promise((r) => setTimeout(r, 0));
         expect(systems.length).toBe(before);
         expect((await w.call("getSystemStatus")).formFactor).toBe("tablet");
+        // The Communicator's keys and switch (Settings > Screen & Lock > Keys
+        // and Switch): booleans only, and what the kill switch holds
+        // ("dnd", "airplane" or ""), a change to it alone heard.
+        await w.call("phoenix/report", { keysAndSwitch: { promptKey: true, clicksKey: true, killSwitch: true, extra: true } },
+                     "com.webos.surfacemanager");
+        expect((await w.call("getSystemStatus")).keysAndSwitch).toEqual({ promptKey: true, clicksKey: true, killSwitch: true, held: "" });
+        const n = systems.length;
+        await w.call("phoenix/report", { keysAndSwitch: { promptKey: true, clicksKey: true, killSwitch: true, held: "airplane" } },
+                     "com.webos.surfacemanager");
+        await new Promise((r) => setTimeout(r, 0));
+        expect(systems.length).toBe(n + 1);
+        expect(systems.at(-1).keysAndSwitch.held).toBe("airplane");
+        await w.call("phoenix/report", { keysAndSwitch: { promptKey: true, clicksKey: true, killSwitch: true, held: "camera" } },
+                     "com.webos.surfacemanager");
+        expect((await w.call("getSystemStatus")).keysAndSwitch.held).toBe("");
+        // The gesture area (Settings > Screen & Lock > Advanced gestures).
+        await w.call("phoenix/report", { gestureArea: true }, "com.webos.surfacemanager");
+        expect((await w.call("getSystemStatus")).gestureArea).toBe(true);
     });
 });
 

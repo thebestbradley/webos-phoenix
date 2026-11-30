@@ -177,6 +177,23 @@ export interface NotificationLightPrefs {
     chargedColor?: "green" | "off";
 }
 
+/** The Clicks Key's shortcut (Settings > Screen & Lock > Keys and Switch; the shell's DeviceKeys.qml). */
+export type ClicksKeyShortcut =
+    | { kind: "flashlight" }
+    | { kind: "none" }
+    | { kind: "app"; appId: string; title?: string }
+    /** A Just Type action (a Quick Action): its app, launched with its launch parameter empty. */
+    | { kind: "action"; appId: string; params?: Record<string, unknown>; title?: string };
+
+/** The kill switch's job while it is on. */
+export type KillSwitchFunction = "dnd" | "airplane" | "light";
+
+/** Phoenix: the Clicks Communicator's keys and switch (docs/CLICKS-COMMUNICATOR.md, 4). */
+export interface DeviceKeysPrefs {
+    clicksKey?: ClicksKeyShortcut;
+    killSwitch?: KillSwitchFunction;
+}
+
 export interface SystemPreferences {
     timeFormat?: "HH12" | "HH24";
     useNetworkTime?: boolean;
@@ -208,6 +225,8 @@ export interface SystemPreferences {
     blinkNotifications?: boolean;
     /** Phoenix: the notification light (Settings > Screen & Lock > Notification light; the shell's NotificationLight.js). */
     notificationLight?: NotificationLightPrefs;
+    /** Phoenix: the Clicks Key's shortcut and the kill switch's job (DeviceKeysPrefs). */
+    deviceKeys?: DeviceKeysPrefs;
     /** Phoenix: a notification's sound again every `minutes` until it is seen; apps set false are left out. */
     notificationRepeat?: { enabled?: boolean; minutes?: number; apps?: Record<string, boolean> };
     /** Phoenix: seconds until the screen turns off. */
@@ -435,6 +454,9 @@ export interface SystemStatus {
     learnedWords?: string[];
     /** Phoenix: the shell's layout, "phone" or "tablet" ("" until the shell says; "desktop": the docked desktop mode to come). */
     formFactor?: "phone" | "tablet" | "desktop" | "";
+    /** Phoenix: the device's Clicks Communicator keys and switch, as the shell says (its device.json). */
+    /** held: what the kill switch holds on now ("dnd": muted, "airplane"; "" nothing); while set it wins, and its controls show it held. */
+    keysAndSwitch?: { promptKey?: boolean; clicksKey?: boolean; killSwitch?: boolean; held?: "dnd" | "airplane" | "" };
 }
 
 // ---- The map -----------------------------------------------------------------------

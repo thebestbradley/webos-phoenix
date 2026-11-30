@@ -141,8 +141,18 @@ var METHODS = ["levels", "describe"].concat(LEVELS.map(function (l) { return l.m
 // apps/shared/luna/src/preferences-reset.test.ts fails when a writer (an
 // app, the shell, a service) sets a key that is in neither list.
 var DEFAULT_PREFERENCES = require("./default-preferences.json");
+// The kill switch's record (killSwitchApplied, killSwitchPrior: what the
+// shell did for the switch's position and the setting as it was before) is
+// the hardware's state, not a setting: the shell reads it at start
+// (LsmSystemStatus.qml), so a reset under it would leave the next boot out
+// of step with the switch. Its job (deviceKeys) is a setting and is reset.
+// One exception: with the switch holding Do Not Disturb or airplane mode,
+// the prior becomes the reset's default for that setting (KILL_SWITCH_JOBS;
+// resetPreferences), so the switch off gives the reset's state; the shell
+// takes it from the preference while the switch holds
+// (killSwitchPriorReported). killSwitchApplied stays as it is.
 var KEPT_PREFERENCES = ["locale", "region", "timeZone", "useNetworkTimeZone", "wallpaper", "dockwallpaper",
-                        "firstUse", "firstUseComplete", "emergencyInfo"];
+                        "firstUse", "firstUseComplete", "emergencyInfo", "killSwitchApplied", "killSwitchPrior"];
 // The keyboards the user added, in their order, are kept too, as iOS's
 // Reset All Settings keeps Settings > General > Keyboard > Keyboards; only
 // an erase clears them (the owner, 30 November 2026: "Reset does not clear
@@ -153,6 +163,9 @@ var KEPT_PREFERENCES = ["locale", "region", "timeZone", "useNetworkTimeZone", "w
 // x_palm_virtualkeyboard_settings (the one in use, the size) go back to their
 // defaults, the first keyboard of the list then in use.
 var KEPT_KEYBOARD_PREFS = ["keyboards", "installed"];
+// The kill switch's jobs that hold a setting, and its preference
+// (DeviceKeys.qml: Do Not Disturb is the ringer silent, muteSound).
+var KILL_SWITCH_JOBS = { dnd: "muteSound", airplane: "airplaneMode" };
 // The settings service's keys Phoenix writes: brightness is reset (its
 // description is Phoenix's, meta-phoenix phoenix-settingsservice-conf); the
 // language (localeInfo) and the units (Language & Region) are kept.
@@ -461,9 +474,16 @@ function createReset(deps) {
     }
     function resetPreferences(skipped) {
         var keys = Object.keys(DEFAULT_PREFERENCES).filter(function (k) { return KEPT_PREFERENCES.indexOf(k) < 0; });
-        return ask("luna://com.webos.service.systemservice/getPreferences", { keys: keys }).then(function (r) {
+        return ask("luna://com.webos.service.systemservice/getPreferences", { keys: keys.concat(["killSwitchApplied"]) }).then(function (r) {
             if (!needed(r, "preferences", skipped)) return;
             var set = {};
+            // The switch on, holding its job's setting: what it puts back
+            // when it goes off is the reset's default for that setting (the
+            // owner's decision, 30 November 2026), not the state from
+            // before the reset. Its held effect stays while it is on (the
+            // shell's DeviceKeys holds it); killSwitchApplied is kept.
+            if (Object.prototype.hasOwnProperty.call(KILL_SWITCH_JOBS, r.killSwitchApplied))
+                set.killSwitchPrior = DEFAULT_PREFERENCES[KILL_SWITCH_JOBS[r.killSwitchApplied]] ? "on" : "off";
             keys.forEach(function (k) {
                 var d = clone(DEFAULT_PREFERENCES[k]);
                 // Text Assist's options go back; its shortcuts are kept.

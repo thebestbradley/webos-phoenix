@@ -519,8 +519,13 @@ FocusScope {
     // The Assistant's view over the screen (AssistantOverlay; docs/
     // M6-PLAN.md F3): held launcher button. Not over the lock screen nor in
     // First Use; nothing when the assistant is off (Settings > Assistant).
-    function openAssistant(listen) {
-        if (locked || firstUse || dockMode)
+    // wanted (optional): asked again once the Assistant's settings are in,
+    // the open going ahead only if it still says so (the Prompt Key's
+    // press, _promptKeyDown).
+    function openAssistant(listen, wanted) {
+        // (Nor under the apps' approval sheet, which has the keyboard: the
+        // Prompt Key reaches here past it.)
+        if (locked || firstUse || dockMode || biometricSheet.shown)
             return;
         var show = function () {
             justType.open = false;
@@ -536,10 +541,19 @@ FocusScope {
         src.lunaCall("luna://org.webosphoenix.assistant/getSettings", {}, function (r) {
             if (r && r.returnValue !== false && r.settings && r.settings.enabled === false)
                 return;
+            // Asked while the screen locked, the approval sheet came up,
+            // or the press that asked was let go or pressed again: what it
+            // asked for no longer stands (Codex on #163).
+            if (shell.locked || shell.firstUse || shell.dockMode || biometricSheet.shown)
+                return;
+            if (wanted && !wanted())
+                return;
             show();
         });
     }
     function closeAssistant() {
+        // Closed before it opened: the Prompt Key's open waiting goes too.
+        _promptWaiting = 0;
         if (!assistantView.open)
             return;
         assistantView.open = false;
@@ -651,6 +665,94 @@ FocusScope {
             return info && info.icon ? String(info.icon) : "";
         }
         onProgramChanged: shell._showLight()
+        // The kill switch set to the light (DeviceKeys.lightOff).
+        suppressed: deviceKeys.lightOff
+    }
+
+    // ---- The Clicks Communicator's keys and switch (docs/CLICKS-COMMUNICATOR.md, 4) ----
+    // DeviceKeys.qml: the Prompt Key (push to talk to the Assistant), the
+    // Clicks Key (the user's shortcut) and the kill switch (Do Not
+    // Disturb, airplane mode or the light), where device.json has them.
+    // promptKey(down) and clicksKey() are the keys (the simulator's
+    // Device menu presses them too).
+    readonly property alias deviceKeys: deviceKeys
+    DeviceKeys {
+        id: deviceKeys
+        objectName: "deviceKeys"
+        system: shell.system
+        hasPromptKey: DeviceConfig.hasPromptKey
+        hasClicksKey: DeviceConfig.hasClicksKey
+        hasKillSwitch: DeviceConfig.hasKillSwitch
+        promptScanCode: DeviceConfig.hasPromptKey ? DeviceConfig.promptKey.scanCode : 0
+        clicksScanCode: DeviceConfig.hasClicksKey ? DeviceConfig.clicksKey.scanCode : 0
+        onPromptPressed: shell._promptKeyDown()
+        onPromptHeld: assistantView.pushToTalk = true
+        onPromptReleased: (held) => shell._promptKeyUp(held)
+        onClicksPressed: (shortcut) => shell._clicksShortcut(shortcut)
+    }
+    function promptKey(down) { deviceKeys.promptKey(down); }
+    function clicksKey() { deviceKeys.clicksKey(); }
+    // The Prompt Key down: the screen on, then the Assistant listening, as
+    // the held launcher button opens it (openAssistant: not over the lock
+    // screen, in First Use or dock mode, nor with the Assistant off), from
+    // the bottom of the screen, where the key is. Already open: listening
+    // again.
+    function _promptKeyDown() {
+        backlight.turnOn();
+        backlight.activity();
+        if (assistantView.open) {
+            if (!assistantView.listening)
+                assistantView.listen();
+            return;
+        }
+        assistantView.pushToTalk = false;
+        assistantView.origin = Qt.point(assistantView.width / 2, assistantView.height);
+        // The settings are asked first (openAssistant), and the answer
+        // can come after the key is up. Each press waits on its own: the
+        // answer opens the Assistant only for the latest press, and not
+        // once a hold was let go (what was said during it went unheard;
+        // opening then recorded after the key, until the speaker stopped:
+        // Codex on #163). A tap still opens it, listening until the
+        // speaker stops, as a tap does (DeviceKeys).
+        var press = ++_promptPress;
+        _promptWaiting = press;
+        openAssistant(true, function () {
+            var go = shell._promptWaiting === press;
+            if (go)
+                shell._promptWaiting = 0;
+            return go;
+        });
+    }
+    property int _promptPress: 0
+    property int _promptWaiting: 0      // the press whose open waits, 0 none
+    // Let go (or the key lost, DeviceKeys.keysLost): a hold ends the
+    // recording, or, the Assistant not open yet, its open.
+    function _promptKeyUp(held) {
+        if (!held)
+            return;
+        _promptWaiting = 0;
+        assistantView.endPushToTalk();
+    }
+    // The Clicks Key's shortcut: the flashlight at once, whatever the
+    // screen (torchd's toggle, as the Flashlight app and the system menu's
+    // row use it); an app or a Just Type action with the screen on and
+    // unlocked (otherwise the screen comes on, and the lock screen is what
+    // shows), as the launcher opens an app.
+    function _clicksShortcut(s) {
+        if (s.kind === "flashlight") {
+            if (source && typeof source.lunaCall === "function")
+                source.lunaCall("luna://org.webosports.service.torch/toggle", {}, function () {});
+            return;
+        }
+        backlight.turnOn();
+        backlight.activity();
+        // Under the apps' approval sheet everything waits for its answer.
+        if (locked || firstUse || biometricSheet.shown)
+            return;
+        if (s.kind === "app")
+            openApp(s.appId);
+        else if (s.kind === "action")
+            launch(s.appId, s.params, appRelaunch);
     }
     function _showLight() {
         if (source && typeof source.notificationLight === "function")
@@ -674,6 +776,13 @@ FocusScope {
         onWakeRequested: backlight.turnOn()
         passKeys: [Qt.Key_Home, Qt.Key_F3, Qt.Key_PowerOff, Qt.Key_VolumeUp, Qt.Key_VolumeDown, Qt.Key_F10, Qt.Key_F11]
                   .concat(lockKeys.enabled ? lockScreen.keyboardKeys : [])
+        // The Communicator's Prompt Key and Clicks Key (DeviceKeys), known
+        // only by their scan codes: they act with the screen off, as Power
+        // does (the Prompt Key wakes it, the Clicks Key's flashlight
+        // leaves it dark). Passed here, where the asleep policy lives,
+        // rather than by putting DeviceKeys' filter ahead of this one: the
+        // order of application event filters is only their creation order.
+        passScanCodes: deviceKeys.scanCodes
         onActivity: backlight.activity()
         tapRadius: Theme.tapRadius
         onTapped: (pos) => {
@@ -4153,6 +4262,7 @@ FocusScope {
                 anchors.fill: parent
                 system: shell.system
                 source: shell.source
+                killSwitchHeld: deviceKeys.held
                 // Dock mode's menu is the restricted one (DockModeMenuManager.cpp:142).
                 restricted: shell.dockMode
                 // The positive space, plus 10 (SystemMenu.cpp:945-953).

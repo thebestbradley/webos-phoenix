@@ -279,10 +279,12 @@ static void testHardware()
     put(acc + "/in_accel_z_raw", "0\n");
     CHECK(!Accelerometer(root, "iio:device0").available(), "accelerometer: device.json's device, when it is not one: none");
 
-    put(root + "/device.json", "{\"backlight\":\"panel0\",\"ringerSwitch\":{\"type\":\"EV_SW\",\"code\":14,\"silentValue\":1}}");
+    put(root + "/device.json", "{\"backlight\":\"panel0\",\"ringerSwitch\":{\"type\":\"EV_SW\",\"code\":14,\"silentValue\":1},"
+                               "\"killSwitch\":{\"type\":\"EV_SW\",\"code\":15,\"onValue\":0}}");
     const DeviceConfig c = DeviceConfig::load(root + "/device.json");
     CHECK(c.backlight == "panel0" && c.ringerType == EV_SW && c.ringerCode == SW_MUTE_DEVICE && c.ringerSilentValue == 1,
           "device.json: the backlight and the ringer switch");
+    CHECK(c.killSwitchType == EV_SW && c.killSwitchCode == 15 && c.killSwitchOnValue == 0, "device.json: the kill switch");
     const DeviceConfig none = DeviceConfig::load(root + "/missing.json");
     CHECK(!none.loaded && none.ringerCode == -1, "device.json: missing, no ringer switch (it cannot be found by looking)");
 
@@ -348,6 +350,8 @@ static void testService()
     DeviceConfig config;
     config.ringerType = EV_SW;
     config.ringerCode = SW_MUTE_DEVICE;
+    config.killSwitchType = EV_SW;
+    config.killSwitchCode = SW_RFKILL_ALL;
     DeviceService svc(h, hw, config);
     CHECK(svc.attach(&err), "service: registers its categories");
 
@@ -445,6 +449,12 @@ static void testService()
           "keys: the headset button's click, then the headset in and with its microphone on /headset");
     CHECK(join(replyField(switches, "key")) == "ringer,power" && svc.switchState("ringer") == "down",
           "keys: the ringer switch (silent) and Power on /switches");
+    svc.inputEvent({ EV_SW, SW_RFKILL_ALL, 1 });
+    CHECK(replyField(switches, "key").back() == "killswitch" && replyField(switches, "state").back() == "down"
+              && svc.switchState("killswitch") == "down",
+          "keys: the kill switch on is killswitch down on /switches");
+    svc.inputEvent({ EV_SW, SW_RFKILL_ALL, 0 });
+    CHECK(svc.switchState("killswitch") == "up", "keys: and off, up");
     CHECK(svc.headsetTimerMs() == HeadsetButton::DoublePressMs, "keys: waiting for a double click");
     svc.headsetTimeout();
     r = ls2stub::call(h.keys, "/switches/status", "{\"get\":\"headset-mic\"}", "com.palm.app.music");

@@ -39,6 +39,9 @@ Item {
     property bool open: false
     // The restricted menu of dock mode (SystemMenu::m_restricted).
     property bool restricted: false
+    // What the Communicator's kill switch holds now (DeviceKeys.held:
+    // "dnd", "airplane", "" nothing): its row shows it held.
+    property string killSwitchHeld: ""
     signal closeRequested
     // Open an app (the preferences rows): Shell.launch.
     signal launchRequested(string appId, var params)
@@ -1174,17 +1177,24 @@ Item {
                         id: airplane
                         objectName: "systemMenuAirplane"
                         readonly property bool on: !!menu.sys && menu.sys.airplaneMode
-                        readonly property string label: menu.airplaneModeInProgress
+                        // Held on by the Communicator's kill switch
+                        // (DeviceKeys.held): shown so, not selectable.
+                        readonly property bool held: menu.killSwitchHeld === "airplane"
+                        readonly property string label: held ? qsTr("Airplane Mode on by the Switch")
+                            : menu.airplaneModeInProgress
                             ? (on ? qsTr("Turning off Airplane Mode") : qsTr("Turning on Airplane Mode"))
                             : (on ? qsTr("Turn off Airplane Mode") : qsTr("Turn on Airplane Mode"))
                         // Restricted: not selectable (SystemMenu.cpp:231-235).
-                        selectable: !menu.restricted && !menu.airplaneModeInProgress
+                        selectable: !menu.restricted && !menu.airplaneModeInProgress && !held
                         onAction: {
+                            if (held)
+                                return;
                             menu.sys.airplaneMode = !menu.sys.airplaneMode;
                             menu.closeAfter(Theme.systemMenuToggleCloseDelay);
                         }
                         spokenState: on ? qsTr("On") : qsTr("Off")
                         Label {
+                            objectName: "systemMenuAirplaneLabel"
                             text: airplane.label
                             color: airplane.selectable ? Theme.systemMenuText : Theme.systemMenuTextDim
                         }
@@ -1234,14 +1244,23 @@ Item {
                             value: !!menu.sys && menu.sys.muted
                             restoreMode: Binding.RestoreNone
                         }
-                        readonly property string label: muted ? qsTr("Unmute Sound") : qsTr("Mute Sound")
+                        // Held by the kill switch (DeviceKeys.held).
+                        readonly property bool held: menu.killSwitchHeld === "dnd"
+                        selectable: !held
+                        readonly property string label: held ? qsTr("Muted by the Switch") : muted ? qsTr("Unmute Sound") : qsTr("Mute Sound")
                         onAction: {
+                            if (held)
+                                return;
                             delayUpdate = true;
                             menu.sys.muted = !menu.sys.muted;
                             menu.closeAfter(Theme.systemMenuToggleCloseDelay);
                         }
                         spokenState: muted ? qsTr("On") : qsTr("Off")
-                        Label { text: mute.label }
+                        Label {
+                            objectName: "systemMenuMuteLabel"
+                            text: mute.label
+                            color: mute.selectable ? Theme.systemMenuText : Theme.systemMenuTextDim
+                        }
                         Icon {
                             source: Theme.asset(mute.muted ? "statusBar/icon-mute-off.png" : "statusBar/icon-mute.png")
                         }

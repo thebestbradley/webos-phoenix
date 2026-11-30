@@ -44,17 +44,20 @@ QtObject {
     property string displayState: "on"
     // The light sensor's region (Display.lightRegion; 4 outdoors).
     property int lightRegion: 0
-    // The kill switch's "turn off the light" (lane 4, docs/CLICKS-COMMUNICATOR.md
-    // 4): while true the light stays off, whatever is pending. The one hook
-    // for it; nothing sets it yet.
+    // The kill switch's "turn off the light" (docs/CLICKS-COMMUNICATOR.md
+    // 4): while true the light stays off, whatever is pending. The shell
+    // binds it to DeviceKeys.lightOff.
     property bool suppressed: false
     // appId -> its icon's file or URL, for the colour it takes from it.
     property var iconFor: null
 
     readonly property var settings: Light.settings(system ? system.notificationLight : null)
-    // Do Not Disturb: the ringer switch silent (webOS's mute switch; the
-    // Assistant's "do not disturb" turns it, commands.js TOGGLE_RUN.dnd).
-    readonly property bool doNotDisturb: !!system && system.ringerSwitch === "down"
+    // Do Not Disturb: the ringer silent, by the ringer switch (webOS's mute
+    // switch; the Assistant's "do not disturb" turns it, commands.js
+    // TOGGLE_RUN.dnd) or by Mute Sound, which sent the same Key_Ringer down
+    // (SystemMenu.cpp:900-915; the TouchPad had no switch), as the
+    // Communicator's kill switch set to Do Not Disturb does (DeviceKeys.qml).
+    readonly property bool doNotDisturb: !!system && (system.ringerSwitch === "down" || system.muted === true)
     property date now: new Date()
     readonly property bool quiet: Light.inQuietHours(settings.quietHours, now)
                                   || (settings.followDnd && doNotDisturb)

@@ -327,6 +327,11 @@ function needsConfirm(cmd) { return cmd.risk === "send" || cmd.risk === "delete"
 // ---- Helpers ------------------------------------------------------------------------------------
 
 function ok(r) { return r && r.returnValue !== false; }
+// The Communicator's kill switch holds this on (the services refuse to
+// undo airplane mode or the mute while it is set: HELD_BY_SWITCH).
+function heldBySwitch(e) {
+    return !!(e && e.reply && e.reply.errorCode === "HELD_BY_SWITCH");
+}
 function lunaCall(env, uri, params) {
     return env.luna.call(uri, params || {}).then(function (r) {
         if (!ok(r)) {
@@ -1865,6 +1870,8 @@ function runInner(cmd, args, env) {
         return target.then(function (on) {
             return fn(env, on).then(function (r) { return { text: setting === "dnd" ? say.dnd(on) : setting === "vpn" && on && r && r.profile ? say.vpnOn(r.profile) : say.toggled(setting, on) }; },
                 function (e) {
+                    if (heldBySwitch(e))
+                        return { text: say.heldBySwitch(setting), failed: true };
                     // Settings knows what is missing (the hotspot's password, a VPN profile).
                     var page = { hotspot: "hotspot", vpn: "vpn" }[setting];
                     if (!page) throw e;
@@ -1895,12 +1902,16 @@ function runInner(cmd, args, env) {
             var st = r.volumeStatus || r, v = Number(st.volume) || 0;
             if (args.action === "status") return { text: say.volume(v, !!st.muted) };
             if (args.action === "mute" || args.action === "unmute")
-                return lunaCall(env, AUDIO + "master/muteVolume", { mute: args.action === "mute" }).then(function () { return { text: say.muted(args.action === "mute") }; });
+                return lunaCall(env, AUDIO + "master/muteVolume", { mute: args.action === "mute" }).then(function () { return { text: say.muted(args.action === "mute") }; },
+                    function (e) { if (heldBySwitch(e)) return { text: say.heldBySwitch("mute"), failed: true }; throw e; });
             var nv = args.action === "set" ? Number(args.level) : v + (args.action === "up" ? 10 : -10);
             nv = Math.max(0, Math.min(100, Math.round(nv)));
+            var stillMuted = false;
             return lunaCall(env, AUDIO + "master/setVolume", { volume: nv }).then(function () {
-                return st.muted ? lunaCall(env, AUDIO + "master/muteVolume", { mute: false }) : null;
-            }).then(function () { return { text: say.volume(nv, false) }; });
+                // (Held muted by the switch: the volume set, the sound still off.)
+                return st.muted ? lunaCall(env, AUDIO + "master/muteVolume", { mute: false })
+                    .catch(function (e) { if (!heldBySwitch(e)) throw e; stillMuted = true; }) : null;
+            }).then(function () { return { text: stillMuted ? say.volume(nv, true) + " " + say.heldBySwitch("mute") : say.volume(nv, false) }; });
         });
     case "brightness":
         return lunaCall(env, "luna://com.palm.display/control/getProperty", { properties: ["maximumBrightness"] }).then(function (r) {

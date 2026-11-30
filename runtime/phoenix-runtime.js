@@ -1445,6 +1445,16 @@
     function fail(code, text) {
         return { returnValue: false, errorCode: code, errorText: text };
     }
+    // What the Communicator's kill switch holds on now, as the shell said
+    // (keysAndSwitch.held: "dnd", "airplane", ""): while it is set the
+    // switch wins, and a call that would undo it is refused (DeviceKeys).
+    function killSwitchHeld() {
+        var k = store.get("keysAndSwitch", {}) || {};
+        return k.held === "dnd" || k.held === "airplane" ? k.held : "";
+    }
+    function heldBySwitch() {
+        return fail("HELD_BY_SWITCH", "On because of the kill switch");
+    }
 
     // services["com.palm.db"]["/find"] = function (params, reply, ctx) { ... }
     // reply(response) may be called more than once for subscriptions.
@@ -2360,6 +2370,12 @@
         blinkNotifications: true,
         notificationLight: { patterns: {}, appColors: {}, quietHours: { enabled: false, start: "22:00", end: "07:00" },
                              followDnd: false, chargedColor: "green" },
+        // The Clicks Communicator's keys and switch (docs/CLICKS-COMMUNICATOR.md
+        // 4; Settings > Screen & Lock > Keys and Switch; the shell's
+        // DeviceKeys.qml): the Clicks Key's shortcut ({kind: "flashlight" |
+        // "app" | "action" | "none", appId, params, title}) and the kill
+        // switch's job ("dnd", "airplane" or "light").
+        deviceKeys: { clicksKey: { kind: "flashlight" }, killSwitch: "dnd" },
         // Screen & Lock: seconds until the screen turns off (Phoenix's key
         // for the original's com.palm.display timeout), and how long it
         // stays locked before the PIN or password is asked for ("Lock
@@ -7738,6 +7754,8 @@
                     enabled: p.LEDThrobberEnabled !== false,
                     blink: p.BlinkNotifications !== false
                 }),
+                // The Clicks Communicator's keys and switch (DeviceKeys.qml).
+                deviceKeys: p.deviceKeys || {},
                 // What the volume keys adjust, as audiod's scenarios
                 // (NativeAlertManager::actOnChanged): the shell's volume
                 // indicator draws the phone, ringtone or music picture.
@@ -8135,6 +8153,8 @@
             "/getstatus": function (p, reply, ctx) { watch(p, reply, ctx, cmStatus); },
             "/getStatus": function (p, reply, ctx) { watch(p, reply, ctx, cmStatus); },
             "/setstate": function (p, reply) {
+                if (p.offlineMode === "disabled" && killSwitchHeld() === "airplane")
+                    return reply(heldBySwitch());
                 var s = load();
                 if (p.offlineMode) setOffline(s, p.offlineMode === "enabled");
                 if (p.wifi) setWifi(s, p.wifi === "enabled");
@@ -8330,6 +8350,8 @@
                 reply(ok({ volume: s.audio.volume, soundOutput: p.soundOutput || "alsa" }));
             },
             "/master/muteVolume": function (p, reply) {
+                if (!p.mute && killSwitchHeld() === "dnd")
+                    return reply(heldBySwitch());
                 var s = load();
                 s.audio.muted = !!p.mute;
                 save(s);
@@ -8532,6 +8554,8 @@
             }
         };
         sys["/setPreferences"] = function (p, reply, ctx) {
+            if ("airplaneMode" in p && !p.airplaneMode && killSwitchHeld() === "airplane")
+                return reply(heldBySwitch());
             baseSetPreferences(p, reply, ctx);
             // The airplaneMode preference turns the radios off and on, as
             // LunaSysMgr did when it changed (Preferences
@@ -8544,7 +8568,7 @@
                     save(st);
                 }
             }
-            if (["rotationLock", "wallpaper", "timeFormat", "showAlertsWhenLocked", "lockScreenPreviews", "notificationRepeat", "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight", "screenTimeout", "lockTimeout", "enableALS", "sysUiEnableNextPrevGestures", "appRelaunch", "keyboardShortcuts", "systemSounds", "ringtone", "alerttone",
+            if (["rotationLock", "wallpaper", "timeFormat", "showAlertsWhenLocked", "lockScreenPreviews", "notificationRepeat", "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight", "deviceKeys", "screenTimeout", "lockTimeout", "enableALS", "sysUiEnableNextPrevGestures", "appRelaunch", "keyboardShortcuts", "systemSounds", "ringtone", "alerttone",
                  "notificationtone", "x_palm_virtualkeyboard_prefs", "x_palm_virtualkeyboard_settings", "x_palm_textinput", "accessibility", "hardwareKeyboard",
                  "dockwallpaper", "dockModeSoundPref", "exhibition", "browserContentBlocker", "browserUserAgent",
                  "networkProxy", "devModeUnlocked"].concat(TWEAK_KEYS).some(function (k) { return k in p; })) {
@@ -8861,7 +8885,7 @@
                     // Assist shows the keyboard's options by it.
                     return ok({ ime: { visible: !!store.get("imeVisible", false) }, orientation: { ui: o.ui || "up", device: o.device || "up" },
                                 gestureArea: !!store.get("gestureArea", false), learnedWords: store.get("learnedWords", []),
-                                formFactor: store.get("formFactor", "") });
+                                formFactor: store.get("formFactor", ""), keysAndSwitch: store.get("keysAndSwitch", {}) });
                 });
             },
             "/getDeviceLockMode": function (p, reply, ctx) {
@@ -9222,6 +9246,16 @@
                 changed.x_palm_textinput = kept.x_palm_textinput;
             }
             store.set("prefs", kept);
+            // The kill switch on, holding Do Not Disturb or airplane mode
+            // (keysAndSwitch.held): what it puts back when it goes off
+            // becomes the reset's default for that setting, not the state
+            // from before the reset (the shell's killSwitchPrior: sim.qml,
+            // SimSystemStatus.killSwitchPriorReported; the device's reset
+            // service writes the preference, services/reset/reset.js). Its
+            // held effect stays: the services refuse to undo it.
+            var held = killSwitchHeld();
+            if (held)
+                changed.killSwitchPrior = defaultPrefs[held === "dnd" ? "muteSound" : "airplaneMode"] ? "on" : "off";
             if (Object.keys(changed).length) {
                 applyMotion();
                 prefWatchers.forEach(function (w) { w(changed); });
@@ -9860,6 +9894,15 @@
             // the adaptive simulator's window resized.
             if (st.screen && toJson(st.screen) !== toJson(store.get("screen", null))) {
                 store.set("screen", { width: st.screen.width, height: st.screen.height });
+                changed();
+            }
+            // The Communicator's keys and switch (getSystemStatus keysAndSwitch).
+            if (st.keysAndSwitch && typeof st.keysAndSwitch === "object" && toJson(st.keysAndSwitch) !== toJson(store.get("keysAndSwitch", {}))) {
+                // held: what the kill switch holds on now ("dnd", "airplane",
+                // ""): the services below refuse to undo it (DeviceKeys.held).
+                store.set("keysAndSwitch", { promptKey: st.keysAndSwitch.promptKey === true, clicksKey: st.keysAndSwitch.clicksKey === true,
+                                             killSwitch: st.keysAndSwitch.killSwitch === true,
+                                             held: st.keysAndSwitch.held === "dnd" || st.keysAndSwitch.held === "airplane" ? st.keysAndSwitch.held : "" });
                 changed();
             }
             // The device has a gesture area (getSystemStatus gestureArea).

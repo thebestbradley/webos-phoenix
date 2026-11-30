@@ -87,6 +87,21 @@ Item {
     property bool open: false
     // Start listening as it opens (a hold that came with the microphone in mind).
     property bool listenOnOpen: false
+    // Push to talk (the Clicks Communicator's Prompt Key held,
+    // DeviceKeys.qml): while true the microphone records until it is let go
+    // (endPushToTalk), not until the speaker stops (autoStop).
+    property bool pushToTalk: false
+    onPushToTalkChanged: {
+        if (listening && dictation && dictation.owner === _owner)
+            dictation.autoStop = !pushToTalk;
+    }
+    // Let go: what was said is transcribed and asked, as when the speaker
+    // stops.
+    function endPushToTalk() {
+        pushToTalk = false;
+        if (listening && dictation && dictation.owner === _owner && dictation.listening)
+            dictation.stop();
+    }
     // Where it grows from and goes back to: the held launcher button, in
     // this item's coordinates (the shell sets it); else the bottom's middle.
     property point origin: Qt.point(width / 2, height)
@@ -315,6 +330,7 @@ Item {
             if (threadId !== "")
                 _call("followUpLeave", { threadId: threadId });
             _wake = "";
+            pushToTalk = false;
             _entering = false;
             wakeTimer.stop();
             // It leaves: a leap, and it bursts into embers (the panel
@@ -903,7 +919,7 @@ Item {
         _turnLoudness = 0;
         dictation.owner = _owner;
         dictation.prompt = _vocabulary;
-        dictation.autoStop = true;
+        dictation.autoStop = !pushToTalk;
         dictation.start();
         listening = dictation.listening;
         status = listening ? qsTr("Listening…") : qsTr("The microphone is not available.");

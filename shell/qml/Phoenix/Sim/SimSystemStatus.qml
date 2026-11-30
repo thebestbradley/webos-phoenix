@@ -251,6 +251,34 @@ QtObject {
     // The ringer switch: "up" sound on, "down" silent (Ctrl+Shift+R); a
     // headset: "none", "headset" or "headset-mic" (Ctrl+Shift+H).
     property string ringerSwitch: "up"
+    // The Clicks Communicator's kill switch: "on", "off" (Device > Kill
+    // Switch, Ctrl+F12; sim.qml keeps it for the next start, as a switch
+    // stays where it was left). What the shell's DeviceKeys did with it
+    // last (killSwitchApplied: "", "dnd", "airplane", "light") and the
+    // setting it turned on as it was before (killSwitchPrior: "on", "off",
+    // "" none; put back when it goes off), and the
+    // preferences (deviceKeys; deviceKeysReady once the system UI's page
+    // has reported them).
+    property string killSwitch: "off"
+    property string killSwitchApplied: ""
+    property string killSwitchPrior: ""
+    // Reset All Settings while the kill switch holds its job: the reset
+    // makes that setting's default (Do Not Disturb off, airplane mode off)
+    // the state from before the switch, so the switch off gives the
+    // reset's state (services/reset/reset.js on a device, the runtime's
+    // reset in the simulator, the same rule). Taken only while the switch
+    // holds Do Not Disturb or airplane mode (killSwitchApplied) and only
+    // "on" or "off": otherwise the record is the shell's own (DeviceKeys),
+    // and an echo of its own earlier write must not bring one back. What
+    // it holds stays held (DeviceKeys._hold); killSwitchApplied is not
+    // touched.
+    function killSwitchPriorReported(prior) {
+        if ((killSwitchApplied === "dnd" || killSwitchApplied === "airplane") && (prior === "on" || prior === "off")
+                && killSwitchPrior !== prior)
+            killSwitchPrior = prior;
+    }
+    property var deviceKeys: ({})
+    property bool deviceKeysReady: false
     property string headset: "none"
     // Fixed time for reproducible screenshots; null = live clock.
     property var fixedTime: null
@@ -463,7 +491,7 @@ QtObject {
     // (0-100), rotationLocked, muted, timeFormat, localeInfo, showAlertsWhenLocked,
     // screenTimeout, lockTimeout, advancedGestures, appRelaunch, keyboardShortcuts,
     // volume, streams, systemSounds, tapSounds, textAssist, keyboards,
-    // keyboard, keyboardSize, ringtone, alerttone,
+    // keyboard, keyboardSize, ringtone, alerttone, deviceKeys,
     // notificationtone, callForwarding, reduceMotion, textSize, boldText, highContrast, keyboardAccess, tweaks, browser, proxy,
     // vpnProfiles, exhibitionApps, devMode, devModeUnlocked, dockModeSound, exhibition {enabled,
     // startAfter, nightMode, nightStart, nightEnd}, dockWallpaperUrl,
@@ -511,6 +539,10 @@ QtObject {
             notificationRepeat = s.notificationRepeat;
         if (s.notificationLight !== undefined && s.notificationLight !== null)
             notificationLight = s.notificationLight;
+        if (s.deviceKeys !== undefined && s.deviceKeys !== null) {
+            deviceKeys = s.deviceKeys;
+            deviceKeysReady = true;
+        }
         if (s.screenTimeout !== undefined)
             screenTimeout = s.screenTimeout;
         if (s.lockTimeout !== undefined)

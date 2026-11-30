@@ -665,6 +665,7 @@ bool DeviceService::onSwitchesStatus(LSHandle *sh, LSMessage *msg, void *ctx)
 std::string DeviceService::switchState(const std::string &name) const
 {
     if (name == "ringer") return m_ringer;
+    if (name == "killswitch") return m_killSwitch;
     // No slider: closed, as the emulator reported (InputManager.cpp:779-781).
     if (name == "slider") return "down";
     if (name == "headset") return m_headsetJack;
@@ -675,7 +676,7 @@ std::string DeviceService::switchState(const std::string &name) const
 
 void DeviceService::setSwitch(const std::string &name, const std::string &state, const std::string &category)
 {
-    std::string *slot = name == "ringer" ? &m_ringer : name == "headset" ? &m_headsetJack
+    std::string *slot = name == "ringer" ? &m_ringer : name == "killswitch" ? &m_killSwitch : name == "headset" ? &m_headsetJack
                       : name == "headset-mic" ? &m_headsetMic : name == "power" ? &m_power : nullptr;
     if (slot && *slot == state && name != "power")
         return;
@@ -729,6 +730,18 @@ void DeviceService::readSwitches()
                 setSwitch("ringer", v == m_config.ringerSilentValue ? "down" : "up", "/switches");
         }
     }
+    // The kill switch's position at start (and each time an input device
+    // comes): a state, not a press, so the shell applies it at boot. None
+    // to read: off.
+    if (m_config.killSwitchCode >= 0) {
+        if (!m_hw.input->hasCode(m_config.killSwitchType, m_config.killSwitchCode)) {
+            setSwitch("killswitch", "up", "/switches");
+        } else {
+            const int v = m_hw.input->switchState(m_config.killSwitchType, m_config.killSwitchCode);
+            if (v >= 0)
+                setSwitch("killswitch", v == m_config.killSwitchOnValue ? "down" : "up", "/switches");
+        }
+    }
 }
 
 void DeviceService::inputEvent(const InputDevices::Event &e)
@@ -744,6 +757,10 @@ void DeviceService::inputEvents(const std::vector<InputDevices::Event> &events)
         // The ringer switch, wherever the device has it.
         if (m_config.ringerCode >= 0 && e.type == m_config.ringerType && e.code == m_config.ringerCode) {
             setSwitch("ringer", e.value == m_config.ringerSilentValue ? "down" : "up", "/switches");
+            continue;
+        }
+        if (m_config.killSwitchCode >= 0 && e.type == m_config.killSwitchType && e.code == m_config.killSwitchCode) {
+            setSwitch("killswitch", e.value == m_config.killSwitchOnValue ? "down" : "up", "/switches");
             continue;
         }
         if (e.type == EV_SW && (e.code == SW_HEADPHONE_INSERT || e.code == SW_MICROPHONE_INSERT)) {

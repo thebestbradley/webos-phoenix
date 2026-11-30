@@ -14,6 +14,7 @@ import QtQuick
 import QtTest
 import WebOSServices 1.0
 import Phoenix.Lsm
+import Phoenix.Shell
 
 Item {
     id: root
@@ -657,9 +658,44 @@ Item {
     SignalSpy { id: jtSpy; target: windows; signalName: "justTypeDismissed" }
     SignalSpy { id: layoutSpy; target: windows; signalName: "launcherLayoutRestored" }
 
+    // The shell's kill switch over the device's status (Shell.qml makes it so).
+    Component {
+        id: deviceKeysComponent
+        DeviceKeys { system: status; hasKillSwitch: true }
+    }
+
     TestCase {
         name: "LsmSystemStatus"
         when: windowShown
+
+        // Reset All Settings while the kill switch holds Do Not Disturb: the
+        // reset service writes Do Not Disturb's default and, the switch
+        // holding it, the prior to match (services/reset/reset.js); the
+        // preferences' subscription brings both. Held while the switch is
+        // on; off, the reset's state (Do Not Disturb off), not the one
+        // from before the reset.
+        function test_killSwitchAndResetAllSettings() {
+            FakeBus.replyAll("com.webos.service.systemservice", "/getPreferences",
+                             { returnValue: true, muteSound: true, deviceKeys: { killSwitch: "dnd" } });
+            tryVerify(function () { return status.deviceKeysReady; });
+            createTemporaryObject(deviceKeysComponent, root);
+            status.killSwitch = "off";
+            wait(0);
+            status.killSwitch = "on";
+            compare(status.killSwitchApplied, "dnd");
+            compare(status.killSwitchPrior, "on", "Do Not Disturb was on before the switch");
+            FakeBus.replyAll("com.webos.service.systemservice", "/getPreferences",
+                             { returnValue: true, muteSound: false, killSwitchPrior: "off" });
+            tryCompare(status, "muted", true, 1000, "held while the switch is on");
+            compare(status.killSwitchPrior, "off", "the reset's default");
+            compare(status.killSwitchApplied, "dnd");
+            status.killSwitch = "off";
+            compare(status.muted, false, "off: the reset's state");
+            // An echo, the switch off: not taken.
+            FakeBus.replyAll("com.webos.service.systemservice", "/getPreferences", { returnValue: true, killSwitchPrior: "on" });
+            compare(status.killSwitchPrior, "");
+            status.killSwitch = "";
+        }
 
         function test_wifi() {
             FakeBus.replyAll("com.webos.service.wifi", "/getstatus", { returnValue: true, status: "serviceEnabled" });

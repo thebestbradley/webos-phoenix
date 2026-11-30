@@ -13,7 +13,8 @@
             "buttons": ["power", "volumeUp", "volumeDown"],
             "keyboard": { "width": 66, "height": 30 },
             "light": { "edge": "right", "at": 0.2 },
-            "notes": "No corner radius or camera cutout is published: square corners and no cutout assumed (unverified). keyboard: the hardware keyboard under the screen, in mm, an estimate from Clicks' photographs, for the simulator's drawing only. light: where the simulator draws the Signal Light, on the right side a fifth of the way down (Clicks shows it on the side; the exact place is an estimate). Its LED's name is not known until units ship (device.json notificationLight.led \"\"). The key surface's evdev name and the Orange and Sym keys are not known until units ship (docs/CLICKS-COMMUNICATOR.md, 1)."
+            "switch": { "edge": "left", "at": 0.2 },
+            "notes": "No corner radius or camera cutout is published: square corners and no cutout assumed (unverified). keyboard: the hardware keyboard under the screen, in mm, an estimate from Clicks' photographs, for the simulator's drawing only. light: where the simulator draws the Signal Light, on the right side a fifth of the way down (Clicks shows it on the side; the exact place is an estimate). Its LED's name is not known until units ship (device.json notificationLight.led \"\"). The key surface's evdev name and the Orange and Sym keys are not known until units ship (docs/CLICKS-COMMUNICATOR.md, 1). switch: where the simulator draws the kill switch, on the left side a fifth of the way down (an estimate; Clicks has not shown where it is). The Prompt Key's, Clicks Key's and switch's input codes are the ones the shell expects (device.json promptKey, clicksKey, killSwitch; docs/CLICKS-COMMUNICATOR.md, 4) until units ship."
         },
         {
             "id": "minimal-phone-2",
@@ -26,7 +27,7 @@
             "memoryMiB": 8192,
             "buttons": ["power", "volumeUp", "volumeDown"],
             "keyboard": { "width": 64, "height": 30 },
-            "notes": "Memory: 8 GB; 12 GB in the founders' (Kickstarter and pre-order) edition and the 512 GB model. No corner radius or camera cutout is published: square corners and no cutout assumed (unverified). The maker says the keyboard is touch-capacitive (\"It can also detect touch\", minimalcompany.com), but not how it reaches the system, so keySurface is left unset; the fingerprint reader and the notification light are unconfirmed too. keyboard: its size in mm, an estimate from the 122.6 mm body, for the simulator's drawing only."
+            "notes": "Memory: 8 GB; 12 GB in the founders' (Kickstarter and pre-order) edition and the 512 GB model. No corner radius or camera cutout is published: square corners and no cutout assumed (unverified). The maker says the keyboard is touch-capacitive (\"It can also detect touch\", minimalcompany.com), but not how it reaches the system, so keySurface is left unset; the fingerprint reader and the notification light are unconfirmed too, and no Prompt Key, Clicks Key or kill switch is published for it (none in its device.json). keyboard: its size in mm, an estimate from the 122.6 mm body, for the simulator's drawing only."
         },
         {
             "id": "fairphone-fp6",
