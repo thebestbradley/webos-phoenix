@@ -93,6 +93,24 @@ async function main() {
         const prefs = async (keys) => luna(page, SYS + "getPreferences", { keys });
         const wifi = async () => ((await luna(page, "luna://com.webos.service.wifi/getprofilelist", {})).profileList || [])
             .map((p) => p.wifiProfile.ssid);
+        // The fingers com.webosphoenix.biometric lists, asked as Settings.
+        const fingers = async () => ((await page.evaluate(() => new Promise((res) => {
+            window.__phoenixRuntime.dispatch("luna://com.webosphoenix.biometric/getStatus", {}, res,
+                                              { cancelled: () => false, caller: "org.webosphoenix.settings" });
+        }))).fingers || []);
+        // The prints the simulator's reader holds ("biometric:reader").
+        const readerPrints = () => page.evaluate(() => (JSON.parse(localStorage.getItem("phoenix:biometric:reader") || "{}").templates || []));
+        // One finger enrolled, as the reader and the service store it after
+        // an enrolment (runtime/phoenix-runtime.js "Fingerprint";
+        // services/biometric/biometric.js enroll).
+        const plantFinger = () => page.evaluate(() => {
+            localStorage.setItem("phoenix:biometric:reader", JSON.stringify({ templates: ["t1"], next: 2 }));
+            const s = JSON.parse(localStorage.getItem("phoenix:biometric:state") || "null")
+                || { nextId: 1, unlockEnabled: true, failures: 0, required: null, passcodeBoot: "", lastPasscodeAt: 0, pendingRemoval: [] };
+            s.fingers = [{ id: "f" + s.nextId, name: "Finger 1", ref: "t1" }];
+            s.nextId++;
+            localStorage.setItem("phoenix:biometric:state", JSON.stringify(s));
+        });
         const open = async () => {
             await page.goto(SETTINGS);
             await page.waitForSelector("[data-testid='reset-resetSettings']");
@@ -154,6 +172,10 @@ async function main() {
 
         // With a PIN: asked, and only the right one resets everything.
         await luna(page, "luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: "2468" });
+        // A finger enrolled: what the simulator's reader (the stand-in for
+        // the sensor's own storage) and the fingerprint service keep.
+        await plantFinger();
+        check((await fingers()).length === 1, "a fingerprint enrolled");
         await open();
         await run("resetSettings", "1111");
         await page.waitForSelector("text=That PIN is not correct.");
@@ -168,6 +190,8 @@ async function main() {
               "Reset All Settings with the PIN: the settings' defaults; the region and the shortcuts kept (" + JSON.stringify(p) + ")");
         const lock = await luna(page, "luna://com.palm.systemmanager/getDeviceLockMode", {});
         check(lock.lockMode === "pin", "... and the PIN kept, as iOS keeps the passcode");
+        check((await fingers()).length === 1 && (await readerPrints()).length === 1,
+              "... and the fingerprint kept, as iOS keeps Touch ID's");
         await shot("4-settings-done");
 
         // An erase asks twice; Cancel at the second leaves everything.
@@ -190,6 +214,23 @@ async function main() {
         const levels = await luna(other, R + "levels", {});
         check(levels.returnValue === false, "... and cannot list the levels either (phoenix.reset.query)");
         await other.close();
+
+        // Both erases remove the fingerprints, as an erase removes Touch
+        // ID's: the service's fingers and the reader's prints. Each
+        // confirmed on the bus as Settings does (the page's two questions
+        // are above); in a browser the restart is the next page load.
+        for (const level of ["eraseUserData", "fullErase"]) {
+            await open();
+            await plantFinger();
+            check((await fingers()).length === 1, level + ": a fingerprint enrolled before it");
+            const ask = await luna(page, R + level, {});
+            const done = await luna(page, R + level, { token: ask.token });
+            check(done.returnValue === true && done.restarting === true, level + ": done, restarting (" + JSON.stringify(done) + ")");
+            await open();
+            const left = await fingers(), prints = await readerPrints();
+            check(left.length === 0 && prints.length === 0,
+                  level + ": no enrolled finger left, in the service or the reader (" + JSON.stringify({ left, prints }) + ")");
+        }
 
         check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.slice(0, 3).join(" | ") : ""));
     } finally {

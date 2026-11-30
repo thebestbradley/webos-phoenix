@@ -127,6 +127,11 @@
 //                            messages go to it and its events back to the
 //                            window (runtime: "Binary TCP: the host's
 //                            relay"); null with --no-tcp-relay
+//   fingerprintMode, fingerprintTouch(kind), fingerprintLift()
+//                            the simulator's fake fingerprint reader: the
+//                            page that armed it ("fingerprint" host messages,
+//                            the runtime's com.webosphoenix.biometric) hears
+//                            the touches (sim.qml's Device > Fingerprint)
 //   dictation                the shell's Dictation (Shell.dictation; null
 //                            when it cannot record): "dictation" host
 //                            messages ({op: start | stop | cancel, prompt,
@@ -1006,6 +1011,8 @@ Item {
             // A connector's TCP connection (the drives' SFTP), in the window it runs in.
             if (_simTcp() && uid !== "")
                 _simTcp().request(uid, payload || {});
+        } else if (type === "fingerprint") {
+            _fingerprintRequest(appId, uid, payload || {});
         } else if (type === "dictation") {
             if (uid !== "")
                 _dictationRequest(uid, payload || {});
@@ -2175,8 +2182,9 @@ Item {
             + " { cancelled: function () { return done; }, onCancel: null }); return true; })()");
     }
 
-    // A subscription ({subscribe: true}): callback hears every reply.
-    function lunaSubscribe(uri, params, callback) {
+    // A call as an app makes it (ctx.caller): the simulator's own tests of
+    // what an app asks the system (Device > Fingerprint > Ask for Approval).
+    function lunaCallAs(caller, uri, params, callback) {
         var page = _headless["com.palm.systemui"] || _webPages()[0];
         if (!page) {
             callback(null);
@@ -2184,11 +2192,50 @@ Item {
         }
         var id = _nextLunaCall++;
         _lunaCallbacks[id] = callback;
+        _lunaSend(page, id, "(function () { var id = " + id + ", done = false;"
+            + " if (!window.__phoenixRuntime) return false;"
+            + " function back(r) { if (done) return; done = true; phoenixHost.postToHost('lunaReply', { id: id, reply: r }); }"
+            + " __phoenixRuntime.dispatch(" + JSON.stringify(uri) + ", " + JSON.stringify(params || {}) + ", back,"
+            + " { cancelled: function () { return done; }, onCancel: null, caller: " + JSON.stringify(String(caller)) + " }); return true; })()");
+    }
+
+    // A subscription ({subscribe: true}): callback hears every reply.
+    // Returns {cancel()}: the callback is dropped and the runtime's call
+    // ends (its ctx.cancelled() true, its onCancel run), as cancelling an
+    // LS2 call does on a device (Codex on #163: every fingerprint read kept
+    // its subscription open for the shell's life). null when no page.
+    property var _lunaSubs: ({})
+    function lunaSubscriptionCount() { return Object.keys(_lunaSubs).length; }
+    function lunaSubscribe(uri, params, callback) {
+        var page = _headless["com.palm.systemui"] || _webPages()[0];
+        if (!page) {
+            callback(null);
+            return null;
+        }
+        var id = _nextLunaCall++;
+        _lunaCallbacks[id] = callback;
+        var subs = _lunaSubs;
+        subs[id] = page;
+        _lunaSubs = subs;
         _lunaSend(page, id, "(function () { var id = " + id + ";"
             + " if (!window.__phoenixRuntime) return false;"
-            + " function back(r) { phoenixHost.postToHost('lunaReply', { id: id, reply: r, keep: true }); }"
-            + " __phoenixRuntime.dispatch(" + JSON.stringify(uri) + ", " + JSON.stringify(params || {}) + ", back,"
-            + " { cancelled: function () { return false; }, onCancel: null }); return true; })()");
+            + " var ctx = { done: false, cancelled: function () { return ctx.done; }, onCancel: null };"
+            + " (window.__phoenixSubs = window.__phoenixSubs || {})[id] = ctx;"
+            + " function back(r) { if (!ctx.done) phoenixHost.postToHost('lunaReply', { id: id, reply: r, keep: true }); }"
+            + " __phoenixRuntime.dispatch(" + JSON.stringify(uri) + ", " + JSON.stringify(params || {}) + ", back, ctx); return true; })()");
+        return {
+            cancel: function () {
+                if (!source._lunaSubs[id])
+                    return;
+                var t = source._lunaSubs;
+                delete t[id];
+                source._lunaSubs = t;
+                delete source._lunaCallbacks[id];
+                if (page.runScript)
+                    page.runScript("(function () { var c = window.__phoenixSubs && __phoenixSubs[" + id + "]; if (!c) return;"
+                                   + " c.done = true; delete __phoenixSubs[" + id + "]; if (c.onCancel) c.onCancel(); })()");
+            }
+        };
     }
 
     // Run a call's script in the page: it returns true once the runtime has
@@ -2215,6 +2262,11 @@ Item {
             }
             var cb = _lunaCallbacks[id];
             delete _lunaCallbacks[id];
+            if (_lunaSubs[id]) {
+                var t = _lunaSubs;
+                delete t[id];
+                _lunaSubs = t;
+            }
             if (cb)
                 cb(null);
         });
@@ -2891,6 +2943,46 @@ Item {
         var i = cardIndex(uid);
         if (i >= 0)
             cards.setProperty(i, "groupId", groupId);
+    }
+
+    // ---- The fingerprint reader (the runtime's com.webosphoenix.biometric) ----------
+    // The simulator's fake reader: the page whose service is reading it
+    // (the system UI's for the lock screen and the approval sheet,
+    // Settings' while it enrols) arms it with "fingerprint" {op: "arm",
+    // mode: "enroll" | "verify"}; sim.qml's Device > Fingerprint touches it
+    // (fingerprintTouch) and lifts the finger (fingerprintLift), which that
+    // page hears (__phoenixRuntime.fingerprintEvent). Unarmed, a touch does
+    // nothing, as a sensor no one reads.
+    property string fingerprintMode: ""
+    // The finger is on the sensor (the space bar's mark shows it).
+    property bool fingerprintDown: false
+    property var _fingerprintPage: null
+    function _fingerprintRequest(appId, uid, p) {
+        var page = uid !== "" ? _windows[uid] : (_headless[appId] || (appId === justTypeAppId ? _justType : null));
+        if (p.op === "arm") {
+            _fingerprintPage = page;
+            fingerprintMode = p.mode === "enroll" ? "enroll" : "verify";
+        } else if (p.op === "disarm" && _fingerprintPage === page) {
+            _fingerprintPage = null;
+            fingerprintMode = "";
+        }
+    }
+    function _fingerprintSend(ev) {
+        var page = _fingerprintPage;
+        if (page && page.runScript)
+            page.runScript("window.__phoenixRuntime && __phoenixRuntime.fingerprintEvent && __phoenixRuntime.fingerprintEvent("
+                           + JSON.stringify(ev) + ")");
+        return !!page;
+    }
+    // kind: "enrolled" (a finger the reader has) or "unknown". True when a
+    // page was reading it.
+    function fingerprintTouch(kind) {
+        fingerprintDown = true;
+        return _fingerprintSend({ touch: kind === "enrolled" ? "enrolled" : "unknown" });
+    }
+    function fingerprintLift() {
+        fingerprintDown = false;
+        return _fingerprintSend({ lift: true });
     }
 
     // ---- Dictation for the apps (org.webosphoenix.dictation) ------------------------

@@ -15,6 +15,9 @@ DefaultDependencies=no
 After=data.mount systemd-remount-fs.service
 Before=phoenix-data-prepare.service var.mount home.mount media.mount var-lib-phoenix.mount local-fs.target
 Before=ls-hubd.service webapp-mgr.service surface-manager.service phoenix-overlay.service
+# fprintd (D-Bus activated) holds the enrolled prints the erase removes
+# (/var/lib/fprint, erase-at-boot.sh).
+Before=fprintd.service
 ConditionPathExists=|/data/phoenix/reset/pending
 ConditionPathExists=|/var/lib/phoenix/reset/pending
 

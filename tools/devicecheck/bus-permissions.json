@@ -3333,6 +3333,57 @@
     ]
    }
   },
+  "com.webosphoenix.biometric": {
+   "methods": {
+    "authenticate": [
+     "biometric.authenticate"
+    ],
+    "authorize": [
+     "biometric.manage"
+    ],
+    "cancelAuthenticate": [
+     "biometric.authenticate"
+    ],
+    "cancelEnroll": [
+     "biometric.manage"
+    ],
+    "enroll": [
+     "biometric.manage"
+    ],
+    "getStatus": [
+     "biometric.manage",
+     "biometric.shell"
+    ],
+    "phoenix/answer": [
+     "biometric.shell"
+    ],
+    "phoenix/cancelVerify": [
+     "biometric.shell"
+    ],
+    "phoenix/lockdown": [
+     "biometric.passcode",
+     "biometric.shell"
+    ],
+    "phoenix/passcode": [
+     "biometric.passcode"
+    ],
+    "phoenix/prompts": [
+     "biometric.shell"
+    ],
+    "phoenix/verify": [
+     "biometric.shell"
+    ],
+    "remove": [
+     "biometric.manage"
+    ],
+    "rename": [
+     "biometric.manage"
+    ],
+    "setUnlockEnabled": [
+     "biometric.manage"
+    ]
+   }
+  },
   "org.webosphoenix.assistant": {
    "methods": {
     "announce": [
@@ -5135,6 +5186,7 @@
    "groups": [
     "application.launcher",
     "application.operation",
+    "biometric.authenticate",
     "filemanager.operation",
     "service.communication",
     "servicebus.communication",
@@ -5231,6 +5283,8 @@
     "audio.operation",
     "audio.query",
     "backup.management",
+    "biometric.authenticate",
+    "biometric.manage",
     "bluetooth.management",
     "bluetooth.operation",
     "bluetooth.query",
@@ -5456,6 +5510,7 @@
   },
   "com.palm.systemmanager": {
    "groups": [
+    "biometric.passcode",
     "database.operation",
     "phoenix.reset.management",
     "service.communication",
@@ -5465,6 +5520,7 @@
    "outbound": [
     "com.palm.db",
     "com.webos.service.systemservice",
+    "com.webosphoenix.biometric",
     "org.webosphoenix.service.reset"
    ]
   },
@@ -5519,6 +5575,8 @@
     "audio.operation",
     "audio.previlagequery",
     "audio.query",
+    "biometric.manage",
+    "biometric.shell",
     "bluetooth.management",
     "bluetooth.query",
     "boot.query",
@@ -5569,6 +5627,17 @@
     "vpn.management",
     "wifi.management",
     "wifi.query"
+   ]
+  },
+  "com.webosphoenix.biometric": {
+   "groups": [
+    "service.communication",
+    "servicebus.communication",
+    "systemmanager.passcode",
+    "systemmanager.query"
+   ],
+   "outbound": [
+    "com.palm.systemmanager"
    ]
   },
   "org.webosphoenix.assistant": {

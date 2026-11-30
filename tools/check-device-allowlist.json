@@ -6,6 +6,10 @@
   "(<checker>:<kind>:<key>, as the checkers print them); fnmatch wildcards are allowed but name each gap",
   "where you can, so a new one still fails."
  ],
+ "image:require:com.webosphoenix.biometric:dbus-next": {
+  "owner": "platform (the fingerprint service's D-Bus client for fprintd)",
+  "row": "X8"
+ },
  "image:missing-path:/etc/phoenix/transcriber.json": {
   "owner": "optional configuration (defaults apply)",
   "row": "F9"

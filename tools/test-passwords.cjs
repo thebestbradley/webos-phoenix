@@ -9,6 +9,11 @@
 //   entries    a group, an entry with a generated password and a TOTP key;
 //              the code shown matches RFC 6238 computed here
 //   copy       the password reaches the clipboard and is cleared again
+//   approval   with a device passcode, showing or copying a password asks
+//              the system's sheet first (com.webosphoenix.biometric
+//              authenticate, as the shell answers it): no reveals it not,
+//              yes does, once per entry opened; the app hears only
+//              {returnValue, approved}
 //   at rest    no entry text, password or master password anywhere in the
 //              simulated device's storage (db8, files, preferences), and no
 //              Just Type search in appinfo.json
@@ -212,6 +217,9 @@ async function main() {
         check(expected.includes(shownCode), `entry: the TOTP code is right (RFC 6238: ${shownCode})`);
         check(Number(await page.getAttribute(tid("totp-ring"), "data-remaining")) <= 30, "entry: the countdown ring shows the seconds left");
         await page.click(tid("field-password-show"));
+        // (Once the approval answers: no device passcode here, nothing to ask.)
+        await page.waitForFunction((pw) => document.querySelector("[data-testid='field-password-value']").textContent === pw, password,
+                                   { timeout: 5000 }).catch(() => {});
         check((await page.textContent(tid("field-password-value"))) === password, "entry: Show reveals the password");
         await shot("entry");
         await page.click(tid("field-password-show"));
@@ -222,6 +230,171 @@ async function main() {
         check((await page.evaluate(() => navigator.clipboard.readText())) === password, "copy: the password is on the clipboard");
         check(/clears in \d+ s/.test(await page.textContent(tid("toast"))), "copy: the toast says when the clipboard clears");
         await shot("copied");
+
+        // ---- The approval (docs/CLICKS-COMMUNICATOR.md, 3) ----------------------------------------------
+        // With a device passcode, Show asks the shell's sheet first; this
+        // test answers as the shell (the system UI's page, its caller).
+        const asShell = (method, params) => page.evaluate(([m, p]) => new Promise((res) => {
+            window.__phoenixRuntime.dispatch("luna://com.webosphoenix.biometric/" + m, p, res,
+                                              { cancelled: () => false, caller: "com.palm.systemui" });
+        }), [method, params]);
+        const promptNow = async () => (await asShell("phoenix/prompts", {})).prompt;
+        const waitForPrompt = async () => {
+            for (let i = 0; i < 100; i++) {
+                if (await promptNow()) return;
+                await page.waitForTimeout(50);
+            }
+            throw new Error("no approval was asked for");
+        };
+        // The PIN is Settings' to set (Screen & Lock): the Passwords app holds
+        // no systemmanager.passcode, and the hub refuses it the call
+        // (runtime/phoenix-runtime.js, "Bus permissions"), so the test sets
+        // it as Settings, which holds the group (its appinfo.json).
+        const asSettings = (method, params) => page.evaluate(([m, p]) => new Promise((res) => {
+            window.__phoenixRuntime.dispatch("luna://com.palm.systemmanager/" + m, p, res,
+                                              { cancelled: () => false, caller: "org.webosphoenix.settings" });
+        }), [method, params]);
+        check((await luna("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: "2580" })).returnValue === false,
+            "approval: Passwords itself cannot set the device PIN (no systemmanager.passcode)");
+        check((await asSettings("setDevicePasscode", { lockMode: "pin", passCode: "2580" })).returnValue === true,
+            "approval: a device PIN set (by Settings)");
+        await page.keyboard.press("Escape");
+        await page.click(tid("entry-Mailbox"));
+        await page.click(tid("field-password-show"));
+        await waitForPrompt();
+        const asked = await promptNow();
+        check(asked.appId === APP && asked.reason === "Show the password for Mailbox",
+            "approval: Show asks the sheet, \"Use fingerprint for Passwords\" with its reason (" + asked.reason + ")");
+        check(asked.fingerprint === false, "approval: no reader here, so the sheet asks for the passcode");
+        check((await page.textContent(tid("field-password-value"))).startsWith("••••"), "approval: nothing shown while it waits");
+        check((await asShell("phoenix/answer", { token: asked.token, approved: false })).returnValue === true, "approval: the shell answers no");
+        await page.waitForSelector(tid("entry-denied"));
+        check((await page.textContent(tid("field-password-value"))).startsWith("••••"), "approval: no, and the password stays hidden");
+        await page.click(tid("field-password-show"));
+        await waitForPrompt();
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: true });
+        await page.waitForFunction((pw) => document.querySelector("[data-testid='field-password-value']").textContent === pw, password);
+        check(true, "approval: yes, and the password is shown");
+        await page.click(tid("field-password-show"));
+        await page.click(tid("field-password-copy"));
+        await page.waitForSelector(tid("copied"));
+        check(!(await promptNow()), "approval: once per entry opened (Copy did not ask again)");
+        // The editor's Show reveals the stored password too (Codex on #162):
+        // it asks the same, a no keeps it masked; a password the user
+        // replaced there is theirs and shows without asking.
+        await page.click(tid("edit-entry"));
+        await page.waitForSelector(tid("entry-editor"));
+        await page.click(tid("edit-show"));
+        await waitForPrompt();
+        check((await promptNow()).reason === "Show the password for Mailbox", "approval: the editor's Show asks the sheet");
+        check((await page.getAttribute(tid("edit-password"), "type")) === "password", "approval: the editor's password stays masked while it waits");
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: false });
+        await page.waitForSelector(tid("edit-denied"));
+        check((await page.getAttribute(tid("edit-password"), "type")) === "password", "approval: no, and the editor's password stays masked");
+        await page.click(tid("edit-show"));
+        await waitForPrompt();
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: true });
+        await page.waitForFunction(() => document.querySelector("[data-testid='edit-password']").getAttribute("type") === "text");
+        check((await page.inputValue(tid("edit-password"))) === password, "approval: yes, and the editor shows it");
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(tid("entry-detail"));
+        // Codex on #162: cleared, then Undo brought the stored password back,
+        // and Show showed it without asking. Any Show of an existing entry
+        // asks, whatever was typed: cleared and undone, or retyped.
+        await page.click(tid("edit-entry"));
+        await page.waitForSelector(tid("entry-editor"));
+        await page.fill(tid("edit-password"), "");
+        await page.focus(tid("edit-password"));
+        await page.keyboard.press("Control+z");
+        check((await page.inputValue(tid("edit-password"))) === password, "approval: Undo brings the stored password back into the field");
+        await page.click(tid("edit-show"));
+        await page.waitForTimeout(300);
+        check(!!(await promptNow()), "approval: cleared and undone, Show still asks");
+        check((await page.getAttribute(tid("edit-password"), "type")) === "password", "approval: cleared and undone, it stays masked while it waits");
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: false });
+        await page.waitForSelector(tid("edit-denied"));
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(tid("entry-detail"));
+        await page.click(tid("edit-entry"));
+        await page.waitForSelector(tid("entry-editor"));
+        await page.fill(tid("edit-password"), "");
+        await page.fill(tid("edit-password"), password);
+        await page.click(tid("edit-show"));
+        await page.waitForTimeout(300);
+        check(!!(await promptNow()), "approval: a retyped password asks too");
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: true });
+        await page.waitForFunction(() => document.querySelector("[data-testid='edit-password']").getAttribute("type") === "text");
+        await page.click(tid("edit-show"));
+        await page.click(tid("edit-show"));
+        check(!(await promptNow()) && (await page.getAttribute(tid("edit-password"), "type")) === "text",
+            "approval: once per editor opened (Show again did not ask)");
+        await page.keyboard.press("Escape");
+        await page.waitForSelector(tid("entry-detail"));
+        // The app hears only the answer.
+        const reply = page.evaluate(() => new Promise((res) => {
+            const b = new PalmServiceBridge();
+            b.onservicecallback = (j) => res(JSON.parse(j));
+            b.call("luna://com.webosphoenix.biometric/authenticate", JSON.stringify({ reason: "A test" }));
+        }));
+        await waitForPrompt();
+        await asShell("phoenix/answer", { token: (await promptNow()).token, approved: true });
+        check(JSON.stringify(await reply) === JSON.stringify({ returnValue: true, approved: true }), "approval: the app hears {returnValue, approved} alone");
+        // An app cannot answer itself: phoenix/answer is in biometric.shell
+        // alone (services/biometric/sysbus/com.webosphoenix.biometric.api.json),
+        // which Passwords does not hold, so the hub refuses the call before
+        // the service sees it (the service's own DENIED: biometric.test.ts).
+        const selfAnswer = await luna("luna://com.webosphoenix.biometric/phoenix/answer", { token: "x", approved: true });
+        check(selfAnswer.returnValue === false && selfAnswer.errorText === 'Denied method call "answer" for category "/phoenix"',
+            "approval: an app cannot answer for the shell (" + selfAnswer.errorText + ")");
+
+        // Codex on #162: a Copy or Show waiting for the sheet when the vault
+        // locks must do nothing when approved later, and the sheet must not
+        // keep asking about it. Each way the vault locks: the screen, idle.
+        const reopen = async () => {
+            if (await page.isVisible(tid("lock-notice")).catch(() => false) || await page.isVisible(tid("master-password")).catch(() => false)) {
+                await page.fill(tid("master-password"), MASTER);
+                await page.click(tid("unlock"));
+                await page.waitForSelector(tid("group-Email"), { timeout: 20000 });
+            } else {
+                await page.keyboard.press("Escape");
+            }
+            if (await page.isVisible(tid("group-Email"))) await page.click(tid("group-Email"));
+            await page.click(tid("entry-Mailbox"));
+            await page.waitForSelector(tid("entry-detail"));
+        };
+        const lockScreen = async () => {
+            await page.evaluate(() => window.__phoenixRuntime.applyHostStatus({ deviceLocked: true }));
+            await page.waitForSelector(tid("lock-notice"), { timeout: 5000 });
+            await page.evaluate(() => window.__phoenixRuntime.applyHostStatus({ deviceLocked: false }));
+        };
+        const lockIdle = async () => {
+            // An hour later, then a touch: AutoLock finds the idle time passed.
+            await page.evaluate(() => {
+                const real = Date.now;
+                Date.now = () => real() + 3600 * 1000;
+                window.dispatchEvent(new Event("pointerdown"));
+                Date.now = real;
+            });
+            await page.waitForSelector(tid("lock-notice"), { timeout: 5000 });
+        };
+        for (const [what, lockIt] of [["the screen locks", lockScreen], ["it is idle", lockIdle]]) {
+            for (const action of ["copy", "show"]) {
+                await reopen();
+                await page.evaluate(() => navigator.clipboard.writeText("sentinel"));
+                await page.click(tid(action === "copy" ? "field-password-copy" : "field-password-show"));
+                await waitForPrompt();
+                const token = (await promptNow()).token;
+                await lockIt();
+                check(!(await promptNow()), `approval: ${action}, then ${what}: the sheet stops asking`);
+                await asShell("phoenix/answer", { token, approved: true });
+                await page.waitForTimeout(500);
+                check((await page.evaluate(() => navigator.clipboard.readText())) === "sentinel" && !(await page.content()).includes(password),
+                    `approval: ${action}, then ${what}: approved later, nothing is copied or shown`);
+            }
+        }
+        await reopen();
+        check((await asSettings("setDevicePasscode", { lockMode: "none", oldPasscode: "2580" })).returnValue === true,
+            "approval: the device PIN removed (by Settings)");
 
         // ---- Nothing in clear at rest -----------------------------------------------------------------
         await page.keyboard.press("Escape");

@@ -1,0 +1,4 @@
+{
+    "com.webosphoenix.biometric": ["systemmanager.query", "systemmanager.passcode"],
+    "com.webos.surfacemanager": ["biometric.shell", "biometric.manage"]
+}

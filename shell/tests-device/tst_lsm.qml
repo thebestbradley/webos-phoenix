@@ -110,6 +110,29 @@ Item {
             compare(windows.cards.count, 0);
         }
 
+        // Codex on #163: a subscription's callback stayed in the bus's
+        // tables for the shell's life. Cancelled through its handle: gone
+        // from them, and cancelled on the bus (Service.cancel), so the
+        // service hears it; its later replies reach no one.
+        function test_subscriptionsCanBeCancelled() {
+            var before = windows.lunaSubscriptionCount();
+            var heard = [];
+            var h = windows.lunaSubscribe("luna://com.webosphoenix.biometric/phoenix/verify", { session: "unlock", subscribe: true },
+                                          function (r) { heard.push(r); });
+            verify(h && typeof h.cancel === "function", "a handle");
+            compare(windows.lunaSubscriptionCount(), before + 1);
+            var c = FakeBus.last("com.webosphoenix.biometric", "/phoenix/verify");
+            FakeBus.reply("com.webosphoenix.biometric", "/phoenix/verify", { returnValue: true, event: "started" });
+            compare(heard.length, 1);
+            h.cancel();
+            compare(windows.lunaSubscriptionCount(), before);
+            verify(FakeBus.cancelled.indexOf(c.token) >= 0, "cancelled on the bus");
+            FakeBus.reply("com.webosphoenix.biometric", "/phoenix/verify", { returnValue: true, event: "match" });
+            compare(heard.length, 1, "nothing after the cancel");
+            h.cancel();
+            compare(FakeBus.cancelled.filter(function (t) { return t === c.token; }).length, 1, "once");
+        }
+
         function test_back() {
             var assistant = wam("org.webosphoenix.assistant");
             var a = windows._adopt(assistant);

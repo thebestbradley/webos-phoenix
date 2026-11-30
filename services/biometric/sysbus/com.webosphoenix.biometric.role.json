@@ -1,0 +1,12 @@
+{
+    "appId": "com.webosphoenix.biometric",
+    "type": "regular",
+    "trustLevel": "oem",
+    "allowedNames": ["com.webosphoenix.biometric"],
+    "permissions": [
+        {
+            "service": "com.webosphoenix.biometric",
+            "outbound": ["com.palm.systemmanager"]
+        }
+    ]
+}

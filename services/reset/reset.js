@@ -58,7 +58,11 @@
 // is /data/phoenix/reset/pending on the A/B layout) and restart; at the next
 // boot phoenix-reset.service (erase-at-boot.sh, before /var, /home and
 // /media are mounted) clears the data and starts the system clean, into
-// First Use. Nothing of the system is touched: the root slots, RAUC's state
+// First Use. The enrolled fingerprints go with both erases, as an iPhone's
+// erase takes Touch ID's (and Reset All Settings keeps them, above):
+// com.webosphoenix.biometric's names and ids in /var/lib/phoenix/biometric,
+// fprintd's prints in /var/lib/fprint (erase-at-boot.sh). Nothing of the
+// system is touched: the root slots, RAUC's state
 // (/data/rauc) and com.palm.update's (/var/lib/phoenix/updates) stay. The
 // OAuth service's sealed tokens and the search index go at once, before the
 // restart (docs/PRE-IMAGE-CHECKLIST.md R1).
@@ -90,7 +94,7 @@ var STORES = {
     accounts:      "Accounts and their sign-ins",
     apps:          "Apps you installed",
     appData:       "Apps' data (contacts, messages, memos, calendars)",
-    passcode:      "The device's PIN or password",
+    passcode:      "The device's PIN or password, and its fingerprints",
     files:         "Files on the USB drive (pictures, music, videos, documents)",
     language:      "Language, region and time zone",
     wallpaper:     "Wallpaper",
@@ -243,6 +247,16 @@ var SERVICE_WRITES = {
     "com.palm.applicationManager/removeDockModeLaunchPoint": K("an app taken out of Exhibition"),
     "com.palm.systemmanager/setDevicePasscode": K("the passcode: iOS keeps it"),
     "com.palm.systemmanager/matchDevicePasscode": A("checks the passcode"),
+    // The fingerprints (services/biometric), as the passcode: iOS's Reset
+    // All Settings keeps Touch ID's fingerprints and its unlock setting.
+    "com.webosphoenix.biometric/enroll": K("a fingerprint added, kept with the passcode, as iOS keeps Touch ID's"),
+    "com.webosphoenix.biometric/rename": K("a fingerprint's name, kept with it"),
+    "com.webosphoenix.biometric/remove": K("a fingerprint removed by the user"),
+    "com.webosphoenix.biometric/setUnlockEnabled": K("fingerprint unlock, kept with the fingerprints and the passcode"),
+    "com.webosphoenix.biometric/authorize": A("the passcode asked before the fingerprints change"),
+    "com.webosphoenix.biometric/cancelEnroll": A("stops adding a fingerprint"),
+    "com.webosphoenix.biometric/authenticate": A("a finger read"),
+    "com.webosphoenix.biometric/cancelAuthenticate": A("stops a finger read"),
     "com.palm.systemmanager/enableFpsCounter": K("a Developer Mode tool, as Developer Mode is kept"),
     "com.palm.systemmanager/enableTouchPlot": K("a Developer Mode tool, as Developer Mode is kept"),
     "com.webos.service.devmode/setDevMode": K("Developer Mode: turning it off restarts the device; kept, as a security choice"),

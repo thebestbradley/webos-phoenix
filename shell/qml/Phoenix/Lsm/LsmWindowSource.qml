@@ -489,15 +489,31 @@ Item {
     }
 
     // A subscription ({subscribe: true}): callback hears every reply.
+    // Returns {cancel()}: the callback is dropped and the call cancelled on
+    // the bus (WebOSServices' Service.cancel(token), LSCallCancel), so the
+    // service hears its subscriber went (Codex on #163: every fingerprint
+    // read kept its subscription and callback for the shell's life). null
+    // when the call could not be made.
+    function lunaSubscriptionCount() { return Object.keys(lunaBus.subscriptions).length; }
     function lunaSubscribe(uri, params, callback) {
         var m = /^(?:palm|luna):\/\/([^\/]+)(\/.*)$/.exec(uri);
         var token = m ? lunaBus.call("luna://" + m[1], m[2], JSON.stringify(params || {})) : 0;
         if (token > 0) {
             lunaBus.pending[token] = callback;
             lunaBus.subscriptions[token] = true;
-        } else {
-            callback(null);
+            return {
+                cancel: function () {
+                    if (!lunaBus.subscriptions[token])
+                        return;
+                    delete lunaBus.subscriptions[token];
+                    delete lunaBus.pending[token];
+                    if (typeof lunaBus.cancel === "function")
+                        lunaBus.cancel(token);
+                }
+            };
         }
+        callback(null);
+        return null;
     }
 
     // The back gesture. A page that can take it gets the webOS Back key,

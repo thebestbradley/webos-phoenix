@@ -61,6 +61,7 @@
         "/usr/palm/services/org.webosphoenix.assistant/": "apps/assistant/service/",
         "/usr/palm/services/org.webosphoenix.service.packages/": "apps/marketplace/service/",
         "/usr/palm/services/com.palm.update/": "services/updates/",
+        "/usr/palm/services/com.webosphoenix.biometric/": "services/biometric/",
         "/usr/palm/services/org.webosphoenix.service.oauth/": "services/oauth/",
         "/usr/palm/services/org.webosphoenix.service.index/": "services/index/",
         "/usr/palm/services/org.webosphoenix.service.account/": "services/account/",

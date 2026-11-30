@@ -5,7 +5,8 @@
 // notifications on the lock screen, the notification light
 // (NotificationLight.tsx: LEDThrobberEnabled, BlinkNotifications and
 // Phoenix's notificationLight), Phoenix announcements, secure unlock
-// (PIN / password).
+// (PIN / password) and its fingerprints (Fingerprints.tsx: Phoenix's own,
+// on a device with a reader; com.webosphoenix.biometric).
 // Services:
 //   com.webos.settingsservice get/setSystemSettings {category:"picture", backlight}
 //   com.webos.service.systemservice get/setPreferences
@@ -16,15 +17,17 @@
 //   com.palm.systemmanager getSystemStatus {gestureArea}: whether to offer them
 //   com.palm.systemmanager getDeviceLockMode / setDevicePasscode (legacy webOS;
 //       Phoenix will provide it on OSE)
+//   com.webosphoenix.biometric getStatus {subscribe}: whether there is a reader
 
 import { useEffect, useRef, useState } from "react";
-import { deviceLock, LunaError, settings, system, systemStatus, type LockMode, type SystemPreferences, type SystemStatus } from "@phoenix/luna";
+import { biometric, deviceLock, LunaError, settings, system, systemStatus, type BiometricStatus, type LockMode, type SystemPreferences, type SystemStatus } from "@phoenix/luna";
 import { useLaunchParams, useLuna } from "@phoenix/luna/react";
 import {
     Button, Dialog, ErrorText, Group, ListSelector, Page, PageHeader, Row, Slider, TextField, ToggleButton,
 } from "@phoenix/ui";
 import { useBack } from "../nav";
 import { WALLPAPERS, WallpaperPicker } from "../WallpaperPicker";
+import { FingerprintsPage } from "./Fingerprints";
 import { NotificationLightPage } from "./NotificationLight";
 
 const APP_DIR = "/usr/palm/applications/org.webosphoenix.settings/";
@@ -81,6 +84,11 @@ export function ScreenPage() {
     const [lightPage, setLightPage] = useState(launch.section === "light");
     // A relaunch while Screen & Lock is open: the same page, new params.
     useEffect(() => { setLightPage(launch.section === "light"); }, [launch]);
+    // The fingerprint reader, on a device that has one.
+    const fp = useLuna<BiometricStatus>((cb, err) => biometric.watch(cb, err), []).value;
+    // {page: "screen", section: "fingerprints"}: straight to Fingerprints.
+    const [fingerprintsPage, setFingerprintsPage] = useState(launch.section === "fingerprints");
+    useEffect(() => { setFingerprintsPage(launch.section === "fingerprints"); }, [launch]);
 
     useEffect(() => {
         deviceLock.mode().then(setLockMode).catch(() => setLockMode("none"));
@@ -94,6 +102,8 @@ export function ScreenPage() {
 
     if (lightPage)
         return <NotificationLightPage onDone={() => setLightPage(false)} />;
+    if (fingerprintsPage)
+        return <FingerprintsPage onDone={() => setFingerprintsPage(false)} />;
 
     if (picking) {
         return (
@@ -175,6 +185,14 @@ export function ScreenPage() {
                                       onChange={(v) => setPref({ lockTimeout: v })} testId="lock-after" />
                         <Row title={lockMode === "pin" ? "Change PIN" : "Change password"} chevron onClick={() => setLockFlow(lockMode)} />
                     </>
+                )}
+                {/* A passcode first: a finger stands in for it (Fingerprints.tsx). */}
+                {fp?.available && (
+                    <Row title="Fingerprints" chevron testId="fingerprints" disabled={!lockMode || lockMode === "none"}
+                         onClick={() => { if (lockMode && lockMode !== "none") setFingerprintsPage(true); }}
+                         subtitle={!lockMode || lockMode === "none" ? "Set a PIN or password first"
+                             : fp.fingers.length === 0 ? "Unlock with a finger"
+                             : `${fp.fingers.length} ${fp.fingers.length === 1 ? "fingerprint" : "fingerprints"}`} />
                 )}
             </Group>
 

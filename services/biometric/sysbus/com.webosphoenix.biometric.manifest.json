@@ -1,0 +1,9 @@
+{
+    "id": "com.webosphoenix.biometric",
+    "version": "0.1.0",
+    "roleFiles": ["/usr/share/luna-service2/roles.d/com.webosphoenix.biometric.role.json"],
+    "serviceFiles": ["/usr/share/luna-service2/services.d/com.webosphoenix.biometric.service"],
+    "apiPermissionFiles": ["/usr/share/luna-service2/api-permissions.d/com.webosphoenix.biometric.api.json"],
+    "clientPermissionFiles": ["/usr/share/luna-service2/client-permissions.d/com.webosphoenix.biometric.perm.json"],
+    "groupsFiles": ["/usr/share/luna-service2/groups.d/com.webosphoenix.biometric.groups.json"]
+}

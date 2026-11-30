@@ -181,6 +181,11 @@ function passcodeError(code, mode) {
 //   startup   {write(prefs)}   the start-up preferences file
 //   isShell   (sender) -> bool
 //   isKeyboard (sender) -> bool   the Phoenix keyboard (maliit-server)
+//   biometric  optional (event): the fingerprint service hears of the
+//              passcode: "matched" (the right one was entered), "changed",
+//              "removed" (com.webosphoenix.biometric phoenix/passcode; a
+//              finger stands in for the passcode only while it was entered
+//              lately, services/biometric/biometric.js)
 function createSystemManager(deps) {
     var watchers = { lockMode: [], lock: [], dock: [], system: [] };
     var shell = { deviceLocked: true, dockMode: false, orientation: { ui: "up", device: "up" }, ime: { visible: false },
@@ -288,6 +293,8 @@ function createSystemManager(deps) {
                 }
                 save(s);
                 notifyLockMode();
+                if (deps.biometric)
+                    deps.biometric(mode === "none" ? "removed" : "changed");
                 return ok();
             });
         },
@@ -325,6 +332,8 @@ function createSystemManager(deps) {
                     notifyLockMode();
                 if (wipe)
                     deps.wipe();
+                if (good && l.lockMode !== "none" && deps.biometric)
+                    deps.biometric("matched");
                 return good ? ok({ succeeded: true }) : ok({ succeeded: false, lockedOut: false, retriesLeft: l.numRetries });
             });
         },

@@ -10,6 +10,7 @@ import QtQuick
 QtObject {
     property var calls: []      // {service, method, params, token, svc}
     property int _next: 1
+    property var cancelled: []  // tokens a Service cancelled
 
     function register(svc, service, method, payload) {
         var p = null;

@@ -3452,12 +3452,12 @@ Accounts' Erase Device for `erase/EraseAll`, asked twice
 
 | Level (method) | Clears | Keeps | How |
 | --- | --- | --- | --- |
-| Reset All Settings (`resetSettings`) | every preference back to its default (accessibility, sounds, screen and lock, gestures, Text Assist's options, the keyboards' settings such as clicks, suggestions, the one in use and its size, ...), brightness, the volumes and Mute all sounds (`com.webos.service.audio`), Wi-Fi on, Bluetooth off and airplane mode off (the radios' services; the Bluetooth pairings kept, as iOS keeps them), the clipboard's settings, tracker detection's, automatic updates and the hardware report, and everything the four below clear | data, media, files, apps, accounts, the passcode, Emergency Info, the language, region, units and time zone, the wallpapers, the keyboards the user added and their order (`x_palm_virtualkeyboard_prefs` `keyboards` and `installed`, `KEPT_KEYBOARD_PREFS`; the first then in use) | live |
+| Reset All Settings (`resetSettings`) | every preference back to its default (accessibility, sounds, screen and lock, gestures, Text Assist's options, the keyboards' settings such as clicks, suggestions, the one in use and its size, ...), brightness, the volumes and Mute all sounds (`com.webos.service.audio`), Wi-Fi on, Bluetooth off and airplane mode off (the radios' services; the Bluetooth pairings kept, as iOS keeps them), the clipboard's settings, tracker detection's, automatic updates and the hardware report, and everything the four below clear | data, media, files, apps, accounts, the passcode and the enrolled fingerprints (with "Unlock with fingerprint"), Emergency Info, the language, region, units and time zone, the wallpapers, the keyboards the user added and their order (`x_palm_virtualkeyboard_prefs` `keyboards` and `installed`, `KEPT_KEYBOARD_PREFS`; the first then in use) | live |
 | Reset Network Settings (`resetNetworkSettings`) | Wi-Fi networks and their passwords (connman's profiles: `com.webos.service.wifi/deleteprofile`), VPN profiles (`com.webos.service.vpn/deleteProfile`), cellular settings (`com.palm.wan`: data on, data roaming off; the telephony service's roaming and network type automatic), the proxy, Personal Hotspot off (`org.webosphoenix.tethering`), the system certificates' trust as shipped (`restorecertificates`) | the rest; the carrier's own settings (call waiting, forwarding, caller ID, voicemail number) | live |
 | Reset Keyboard Dictionary (`resetKeyboardDictionary`) | the words the keyboard learned (`x_palm_virtualkeyboard_prefs` `ForgetWords` now, as Settings' Forget Learned Words) and the words added to the dictionary (`x_palm_textinput` `userWords` and `removedWords` empty) | Text Assist's shortcuts and options, the keyboards added | live |
 | Reset Home Screen Layout (`resetHomeScreen`) | the launcher's pages, tabs, groups and dock, and the apps taken off it: the shell builds the layout afresh (`org.webosphoenix.shellhost/post {type: "resetLauncherLayout"}` on a device, from the reset service only; the "launcherLayout" host message `"null"` in phoenix-sim; `Shell.restoreLauncherLayout`) | the apps | live |
 | Reset Location & Privacy (`resetLocationPrivacy`) | every app's answer to the location question (`org.webosphoenix.service.location/removePermission`): each asks again; Location Services on (`com.webos.service.location/setState`) | the rest | live |
-| Erase Apps & Data (`eraseUserData`) | apps, their data (db8, WebAppMgr's storage and cookies), accounts and their tokens, settings, the keyboards added, the passcode, the language | the files on the USB drive (`/media/internal`), the system | at the next boot |
+| Erase Apps & Data (`eraseUserData`) | apps, their data (db8, WebAppMgr's storage and cookies), accounts and their tokens, settings, the keyboards added, the passcode, the enrolled fingerprints, the language | the files on the USB drive (`/media/internal`), the system | at the next boot |
 | Erase All Content and Settings = Full Erase (`fullErase`) | all of that, and the files on the USB drive | the system | at the next boot |
 
 The preferences' defaults are one table, the simulator's runtime's (`defaultPrefs`, `runtime.defaultPreferences()`); the device's `services/reset/default-preferences.json` is generated from it (`node tools/gen-reset-defaults.cjs`). `apps/shared/luna/src/preferences-reset.test.ts` fails when the two differ, and when any app, the shell or a service writes a preference (or a settings service key) that is neither in that table nor kept on purpose (`KEPT_PREFERENCES`, `SYSTEM_SETTINGS` in `reset.js`). The keyboards the user added are kept by every reset and cleared only by the erases, as on iOS (the owner, 30 November 2026: "Reset does not clear keyboards; the full reset option does. Like iOS."): Reset All Settings puts `x_palm_virtualkeyboard_prefs` back to its default with its `keyboards` and `installed` lists as they were (`KEPT_KEYBOARD_PREFS` in `reset.js`, the runtime's the same; `reset.test.ts` in both, with two keyboards added).
@@ -3493,11 +3493,25 @@ Apps & Data keeps `media/upper/internal`), so the device starts as the
 running slot's image, into First Use; on a plain root it empties db8, the
 preferences, WebAppMgr's data, connman's and BlueZ's, Phoenix's services'
 state, `/home` and the installed apps (`/media/internal` for Full Erase).
+Both erases take the enrolled fingerprints, as an iPhone's erase takes
+Touch ID's (Reset All Settings keeps them): `com.webosphoenix.biometric`'s
+names and ids are in `/var/lib/phoenix/biometric`, and fprintd's prints in
+its state directory, `/var/lib/fprint/<user>/<driver>/<device id>/<finger>`
+(fprintd's `src/file_storage.c`, `FILE_STORAGE_PATH`; its unit's
+`StateDirectory=fprint`), which on the A/B layout is in `/var`'s upper
+layer and on a plain root is emptied by name; `phoenix-reset.service` runs
+before `fprintd.service`. On a Halium device the prints are the HAL's (in
+Android's storage or the TEE), for the bridge to remove (GAPS K6).
 Never touched: the root slots, RAUC's state (`/data/rauc`) and
 com.palm.update's (`/var/lib/phoenix/updates`). In phoenix-sim the runtime
 answers the same methods (`runtime/phoenix-runtime.js`,
 "org.webosphoenix.service.reset"): Erase Apps & Data erases the pages' data
 but the files at once, Full Erase restarts phoenix-sim with nothing on it.
+Both take the fake fingerprint reader's prints (`biometric:reader`) and the
+fingerprint service's names (`biometric:state`) with the rest
+(`tools/test-reset.cjs`: none enrolled after either erase, the finger kept
+by Reset All Settings; `services/reset/reset.test.ts`: fprintd's folder on
+both layouts).
 
 ## Device security, erase, USB drive mode and debugging
 

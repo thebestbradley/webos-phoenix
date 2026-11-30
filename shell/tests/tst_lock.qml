@@ -21,9 +21,13 @@ Item {
         // The PIN's length, as the service tells the shell (0: not told).
         property int pinLength: 0
         property var calls: []
+        // The service answers getDeviceLockMode with an error.
+        property bool modeFails: false
         function lunaCall(uri, params, callback) {
             calls.push(uri);
-            if (/getDeviceLockMode$/.test(uri))
+            if (/getDeviceLockMode$/.test(uri) && modeFails)
+                callback({ returnValue: false, errorText: "busy" });
+            else if (/getDeviceLockMode$/.test(uri))
                 callback(pinLength > 0 ? { returnValue: true, lockMode: lockMode, pinLength: pinLength }
                                        : { returnValue: true, lockMode: lockMode });
             else if (/matchDevicePasscode$/.test(uri))
@@ -54,6 +58,7 @@ Item {
             unlocked.clear();
             lockService.calls = [];
             lockService.pinLength = 0;
+            lockService.modeFails = false;
             tryCompare(findChild(lock, "unlockPanel"), "opacity", 0, 1000);
         }
 
@@ -125,6 +130,21 @@ Item {
             lock.requestUnlock();
             verify(lock.pinEntry);
             lock.system = null;
+        }
+
+        // Codex on #162: a lock service that answers with an error has not
+        // said there is no passcode. The lock stays, asking for it (a
+        // password's field, which takes a PIN too), even within "Lock after".
+        function test_aFailedLockModeQueryKeepsThePasscode() {
+            lockService.lockMode = "pin";
+            lockService.passcode = "2580";
+            lockService.modeFails = true;
+            lock.lockedAt = Date.now();
+            lock.requestUnlock();
+            compare(unlocked.count, 0, "not unlocked");
+            verify(lock.pinEntry, "the passcode asked for");
+            verify(!lock.unlockPanel.isPINEntry, "a password's field: the kind is not known");
+            lockService.modeFails = false;
         }
 
         function test_noLockServiceUnlocks() {

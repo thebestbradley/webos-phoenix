@@ -45,3 +45,4 @@ export * from "./dropshare";
 export * from "./accessories";
 export * from "./links";
 export * from "./semanticindex";
+export * from "./biometric";

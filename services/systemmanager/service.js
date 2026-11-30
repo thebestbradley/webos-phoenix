@@ -71,10 +71,25 @@ var manager = sm.createSystemManager({
                 console.error("[systemmanager] org.webosphoenix.service.reset/fullErase failed: " + JSON.stringify(r));
         });
     },
+    // The fingerprint service (services/biometric) hears of the passcode.
+    biometric: function (event) {
+        service.call("luna://com.webosphoenix.biometric/phoenix/passcode", { event: event }, function () {});
+    },
     startup: { write: function (obj) { writeAtomic(STARTUP, JSON.stringify(obj), 420); } },
     isShell: function (sender) { return SHELL_NAMES.indexOf(String(sender || "")) >= 0; },
     isKeyboard: function (sender) { return String(sender || "").indexOf(KEYBOARD_PREFIX) === 0; }
 });
+
+// Subscriptions by their message's uniqueToken: webos-service has no
+// per-message "cancel" event (message.on is not a function: the devmode
+// service died of it, N16; Codex on #163), a method's cancel callback, given
+// at register, is told which message went.
+var watching = {};
+function cancelled(message) {
+    var stop = watching[message.uniqueToken];
+    delete watching[message.uniqueToken];
+    if (stop) stop();
+}
 
 sm.METHODS.forEach(function (name) {
     service.register(name, function (message) {
@@ -85,12 +100,13 @@ sm.METHODS.forEach(function (name) {
                 var stop = manager.watch(name, function (r) { message.respond(Object.assign({ subscribed: true }, r)); });
                 if (stop) {
                     reply.subscribed = true;
-                    message.on("cancel", function () { stop(); });
+                    if (watching[message.uniqueToken]) watching[message.uniqueToken]();
+                    watching[message.uniqueToken] = stop;
                 }
             }
             message.respond(reply);
         });
-    });
+    }, cancelled);
 });
 
 // The shell's start-up preferences follow the system service's.
