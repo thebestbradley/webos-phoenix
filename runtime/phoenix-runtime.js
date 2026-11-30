@@ -2353,6 +2353,11 @@
         // Notifications > Light; the shell's NotificationLight.js settings).
         LEDThrobberEnabled: true,
         BlinkNotifications: true,
+        // Settings' key before BlinkNotifications, still written beside it
+        // (NotificationLight.tsx): Reset All Settings puts it back with it
+        // (services/reset). prefs() reads a saved one only when no
+        // BlinkNotifications was saved.
+        blinkNotifications: true,
         notificationLight: { patterns: {}, appColors: {}, quietHours: { enabled: false, start: "22:00", end: "07:00" },
                              followDnd: false, chargedColor: "green" },
         // Screen & Lock: seconds until the screen turns off (Phoenix's key
