@@ -661,6 +661,11 @@ Item {
     // "signInCard" message: services/oauth/signincard.js); never from a page,
     // so the provider's page in the card cannot draw the bar.
     readonly property string oauthServiceId: "org.webosphoenix.service.oauth"
+    // Reset Home Screen Layout (Settings > Device Info > Reset), from
+    // org.webosphoenix.service.reset only: the shell builds the launcher's
+    // layout afresh (Shell.restoreLauncherLayout, "null").
+    readonly property string resetServiceId: "org.webosphoenix.service.reset"
+    signal launcherLayoutRestored(string json)
     property var signInCard: null
 
     // A message for every page of appId (its runtime's shellEvent).
@@ -799,6 +804,8 @@ Item {
                     host: String(payload.host || ""), secure: payload.secure === true };
         } else if (type === "justTypeDismiss" && appId === justTypeAppId) {
             justTypeDismissed();
+        } else if (type === "resetLauncherLayout" && appId === resetServiceId) {
+            launcherLayoutRestored("null");
         }
         // Others are the simulator's (its installer, its storaged, its
         // preferences mirror) or reach the shell another way on a device

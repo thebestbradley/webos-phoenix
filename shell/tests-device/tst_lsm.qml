@@ -498,6 +498,17 @@ Item {
             [page, app].forEach(function(x) { x.destroy(); });
         }
 
+        // Reset Home Screen Layout: only the reset service's message has the
+        // shell build its layout afresh ("null", Shell.restoreLauncherLayout).
+        function test_resetLauncherLayout() {
+            layoutSpy.clear();
+            post("com.evil", "resetLauncherLayout", {});
+            compare(layoutSpy.count, 0);
+            post("org.webosphoenix.service.reset", "resetLauncherLayout", {});
+            compare(layoutSpy.count, 1);
+            compare(layoutSpy.signalArguments[0][0], "null");
+        }
+
         function test_screenCapturesAreFiled() {
             FakeBus.clear();
             var before = windows.notifications.count;
@@ -523,6 +534,7 @@ Item {
     SignalSpy { id: sceneSpy; target: windows; signalName: "sceneTransitionRequested" }
     SignalSpy { id: shutdownSpy; target: windows; signalName: "shutdownRequested" }
     SignalSpy { id: jtSpy; target: windows; signalName: "justTypeDismissed" }
+    SignalSpy { id: layoutSpy; target: windows; signalName: "launcherLayoutRestored" }
 
     TestCase {
         name: "LsmSystemStatus"
