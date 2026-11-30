@@ -127,6 +127,11 @@
 //                            messages go to it and its events back to the
 //                            window (runtime: "Binary TCP: the host's
 //                            relay"); null with --no-tcp-relay
+//   fingerprintMode, fingerprintTouch(kind), fingerprintLift()
+//                            the simulator's fake fingerprint reader: the
+//                            page that armed it ("fingerprint" host messages,
+//                            the runtime's com.webosphoenix.biometric) hears
+//                            the touches (sim.qml's Device > Fingerprint)
 //   dictation                the shell's Dictation (Shell.dictation; null
 //                            when it cannot record): "dictation" host
 //                            messages ({op: start | stop | cancel, prompt,
@@ -170,6 +175,7 @@ import Phoenix.Shell
 import "../Shell/NotificationPolicy.js" as Policy
 import "../Shell/NotificationStacks.js" as Stacks
 import "Links.js" as Links
+import "PageViews.js" as PageViews
 
 Item {
     id: source
@@ -204,6 +210,17 @@ Item {
     property ListModel notifications: ListModel {}
 
     signal cardFocusRequested(string uid)
+    // A page's PalmSystem.addNewContentIndicator (on) or
+    // removeNewContentIndicator (off): the notification light's requests.
+    signal newContentIndicator(string appId, string id, bool on)
+    // The notification light's program now (NotificationLight.js), which
+    // the simulator draws on the device's edge (sim.qml).
+    property var notificationLightProgram: ({ entries: [], brightness: 0 })
+    property int notificationLightPrograms: 0
+    function notificationLight(program) {
+        notificationLightProgram = program || { entries: [], brightness: 0 };
+        notificationLightPrograms++;
+    }
     // Back in an app another one opened ({returnToCaller}; the runtime's
     // back, a "launch" {returnTo}): the caller's card uid comes back to the
     // front, and fromUid, still open, goes behind it.
@@ -254,6 +271,15 @@ Item {
                  tab: a.tab !== undefined ? a.tab : 0, quickLaunch: a.quickLaunch || webQuickLaunch[a.title] || 0,
                  icon: a.icon, largeIcon: a.largeIcon || "", splashIcon: a.splashIcon || "", splashBackground: a.splashBackground || "",
                  web: true, main: a.main, noWindow: !!a.noWindow,
+                 // appinfo.json "type" (Rootfs::apps: "web" when it names
+                 // none), for the app's kind (AppKind.js).
+                 type: a.type || "",
+                 // Which of Palm's frameworks its start page loads ("mojo",
+                 // "enyo1", ""; shell/native/appframework.h), and where the
+                 // Marketplace installed it from (appKind: listInstalled's,
+                 // refreshInstalledKinds), for its kind (AppKind.js).
+                 framework: a.dir ? AppFramework.of(a.dir, a.mainFile || "") : "",
+                 appKind: _installedKinds[a.id] || "",
                  orientation: a.requestedWindowOrientation || "",
                  webAppId: a.appId || a.id, params: a.params || "", dir: a.dir || "",
                  // Apps the user installed can be deleted, launch points
@@ -286,7 +312,7 @@ Item {
     // and an install as it goes: installState "installing" | "failed" | "",
     // progress 0-100, pending (an app not installed yet: only its icon).
     function _launcherFields() {
-        return { page: "", dynamic: false, category: "", keywords: "", installed: false,
+        return { page: "", dynamic: false, category: "", keywords: "", installed: false, type: "", framework: "", appKind: "",
                  installState: "", progress: -1, pending: false, installReason: "",
                  exhibition: false, exhibitionTitle: "", tapToShare: false,
                  multipleInstances: false, size: 0, scope: "", developer: "", builtinVersion: "" };
@@ -338,6 +364,37 @@ Item {
             if (byId[list[k].id])
                 apps.append(_webEntry(list[k]));
         appsVersion++;
+        Qt.callLater(refreshInstalledKinds);
+    }
+
+    // ---- Where the Marketplace installed each app from ------------------------------
+    // The Marketplace's own record (org.webosphoenix.service.packages
+    // listInstalled: appKind, availability.kindOf's "phoenix", "legacy",
+    // "web", "native", "local") is each app's appKind: an App Museum or
+    // Preware app is a classic webOS app whatever its id (AppKind.js).
+    // Asked again as the apps change and when an install through it ends
+    // (_installStatus), once its record is saved. LsmWindowSource does the
+    // same on a device.
+    property var _installedKinds: ({})
+    function refreshInstalledKinds() {
+        lunaCall("luna://org.webosphoenix.service.packages/listInstalled", {}, function(reply) {
+            if (reply && reply.returnValue !== false && Array.isArray(reply.apps))
+                applyInstalledKinds(reply.apps);
+        });
+    }
+    // list: listInstalled's apps [{id, appKind}].
+    function applyInstalledKinds(list) {
+        var byId = {};
+        (list || []).forEach(function(a) {
+            if (a && a.id)
+                byId[String(a.id)] = String(a.appKind || "");
+        });
+        _installedKinds = byId;
+        for (var i = 0; i < apps.count; ++i) {
+            var e = apps.get(i), k = byId[e.appId] || "";
+            if (String(e.appKind || "") !== k)
+                apps.setProperty(i, "appKind", k);
+        }
     }
 
     function _installerRequest(type, payload) {
@@ -464,6 +521,7 @@ Item {
         var i = _entryIndex(id);
         if (payload.state === "installed") {
             delete all[id];
+            Qt.callLater(refreshInstalledKinds);
             if (i >= 0) {
                 if (apps.get(i).pending)
                     apps.remove(i);   // not installed after all (the list says)
@@ -650,6 +708,9 @@ Item {
         // A page gone lets go of what it held.
         if (win.gone)
             win.gone.connect(function() { source._pageGone(pageKey); });
+        // Loading anew (a reload, a refresh): the old document's indicators go.
+        if (win.loadStarted)
+            win.loadStarted.connect(function() { source._releaseIndicators(pageKey); });
         win.windowRequested.connect(function(request) { source._openWindow(appId, request, uid); });
         if (win.linkRequested)
             win.linkRequested.connect(function(url) { source.openLink(appId, uid, url); });
@@ -816,6 +877,11 @@ Item {
             // Behind: the caller's card keeps the front.
             else if (launched !== "" && behind && uid !== "" && uid === focusedUid)
                 cardFocusRequested(uid);
+        } else if (type === "certificateSites") {
+            // The certificate store changed (com.palm.certificatemanager):
+            // the sites it trusts now. A page view's Trust Always that the
+            // store no longer has asks again (PageViews.sitesChanged).
+            PageViews.sitesChanged(payload.sites || []);
         } else if (type === "browserData") {
             // The browser's Clear Cookies and Clear Cache (com.palm.browserServer):
             // the page views' profile (phoenix-sim's simBrowser).
@@ -889,7 +955,11 @@ Item {
             }
             notify(target, payload.title || "", payload.body || "", payload.params,
                    { tag: payload.tag ? String(payload.tag) : "", actions: payload.actions || null,
-                     group: payload.group ? String(payload.group) : "" });
+                     group: payload.group ? String(payload.group) : "",
+                     // The notification light (Phoenix): the sender's contact's
+                     // colour (Contacts' Light colour) and its kind.
+                     lightColor: payload.lightColor ? String(payload.lightColor) : "",
+                     lightKind: payload.lightKind ? String(payload.lightKind) : "" });
             if (payload.soundClass || payload.soundFile) {
                 var ns = _soundArgs(payload);
                 soundRequested(target, ns[0], ns[1], ns[2]);
@@ -941,6 +1011,8 @@ Item {
             // A connector's TCP connection (the drives' SFTP), in the window it runs in.
             if (_simTcp() && uid !== "")
                 _simTcp().request(uid, payload || {});
+        } else if (type === "fingerprint") {
+            _fingerprintRequest(appId, uid, payload || {});
         } else if (type === "dictation") {
             if (uid !== "")
                 _dictationRequest(uid, payload || {});
@@ -987,8 +1059,10 @@ Item {
             // runtime.saveScreenshot could not store a capture.
             captureSaveFailed(String(payload.capture || ""));
         } else if (type === "erase") {
-            // The device was erased (com.palm.storage erase/EraseAll, Wipe;
-            // Settings' Full Erase): it restarts into First Use.
+            // The device was erased (org.webosphoenix.service.reset fullErase:
+            // Settings, the Full Erase chord, a policy's last try; the
+            // originals' com.palm.storage erase/EraseAll): it restarts into
+            // First Use.
             eraseRequested();
         } else if (type === "enterMSM") {
             // com.palm.storage diskmode/enterMSM, for the simulated storaged.
@@ -1702,6 +1776,7 @@ Item {
                 _headless[bootApps[i]] = _webWindow(bootApps[i], info.main, "");
         }
         _systemUiPage = _headless["com.palm.systemui"] || null;
+        refreshInstalledKinds();
         // Not when a demo scene or a test sets the scene up.
         if (bootAppsEnabled)
             for (var j = 0; j < launchAtBootApps.length; ++j)
@@ -1936,6 +2011,18 @@ Item {
                            proximity: payload.proximity | 0, alsDisabled: payload.alsDisabled | 0 };
             _holdsByPage = h;
             _sumHolds();
+        } else if (type === "newContent") {
+            // PalmSystem.addNewContentIndicator / removeNewContentIndicator:
+            // the notification light's requests (NotificationLight.qml),
+            // kept per page so they go with it (_releaseIndicators).
+            var id = String(payload.id || "");
+            var mine = (_indicatorsByPage[pageKey] || { appId: appId, ids: [] }).ids.filter(function (x) { return x !== id; });
+            if (payload.op !== "remove")
+                mine.push(id);
+            var all = Object.assign({}, _indicatorsByPage);
+            all[pageKey] = { appId: appId, ids: mine };
+            _indicatorsByPage = all;
+            newContentIndicator(appId, id, payload.op !== "remove");
         } else if (type === "vibrate") {
             var v = Object.assign({}, _vibrationsByPage);
             var ids = (v[pageKey] || []).filter(function (id) { return id !== payload.id; });
@@ -1950,7 +2037,25 @@ Item {
         return true;
     }
 
+    // pageKey -> {appId, ids}: the new-content indicators a page holds.
+    property var _indicatorsByPage: ({})
+    // A page gone, or loading anew, takes its indicators with it: the
+    // original kept a request per window, and a dashboard's page took its
+    // own back as it went (DashboardContent.js:84-86); LunaSysMgr cleared
+    // what was left once no dashboard remained
+    // (DashboardWindowManager.cpp:948-952).
+    function _releaseIndicators(pageKey) {
+        var held = _indicatorsByPage[pageKey];
+        if (!held)
+            return;
+        var all = Object.assign({}, _indicatorsByPage);
+        delete all[pageKey];
+        _indicatorsByPage = all;
+        for (var i = 0; i < held.ids.length; ++i)
+            newContentIndicator(held.appId, held.ids[i], false);
+    }
     function _pageGone(pageKey) {
+        _releaseIndicators(pageKey);
         if (_holdsByPage[pageKey]) {
             var h = Object.assign({}, _holdsByPage);
             delete h[pageKey];
@@ -2077,8 +2182,9 @@ Item {
             + " { cancelled: function () { return done; }, onCancel: null }); return true; })()");
     }
 
-    // A subscription ({subscribe: true}): callback hears every reply.
-    function lunaSubscribe(uri, params, callback) {
+    // A call as an app makes it (ctx.caller): the simulator's own tests of
+    // what an app asks the system (Device > Fingerprint > Ask for Approval).
+    function lunaCallAs(caller, uri, params, callback) {
         var page = _headless["com.palm.systemui"] || _webPages()[0];
         if (!page) {
             callback(null);
@@ -2086,11 +2192,50 @@ Item {
         }
         var id = _nextLunaCall++;
         _lunaCallbacks[id] = callback;
+        _lunaSend(page, id, "(function () { var id = " + id + ", done = false;"
+            + " if (!window.__phoenixRuntime) return false;"
+            + " function back(r) { if (done) return; done = true; phoenixHost.postToHost('lunaReply', { id: id, reply: r }); }"
+            + " __phoenixRuntime.dispatch(" + JSON.stringify(uri) + ", " + JSON.stringify(params || {}) + ", back,"
+            + " { cancelled: function () { return done; }, onCancel: null, caller: " + JSON.stringify(String(caller)) + " }); return true; })()");
+    }
+
+    // A subscription ({subscribe: true}): callback hears every reply.
+    // Returns {cancel()}: the callback is dropped and the runtime's call
+    // ends (its ctx.cancelled() true, its onCancel run), as cancelling an
+    // LS2 call does on a device (Codex on #163: every fingerprint read kept
+    // its subscription open for the shell's life). null when no page.
+    property var _lunaSubs: ({})
+    function lunaSubscriptionCount() { return Object.keys(_lunaSubs).length; }
+    function lunaSubscribe(uri, params, callback) {
+        var page = _headless["com.palm.systemui"] || _webPages()[0];
+        if (!page) {
+            callback(null);
+            return null;
+        }
+        var id = _nextLunaCall++;
+        _lunaCallbacks[id] = callback;
+        var subs = _lunaSubs;
+        subs[id] = page;
+        _lunaSubs = subs;
         _lunaSend(page, id, "(function () { var id = " + id + ";"
             + " if (!window.__phoenixRuntime) return false;"
-            + " function back(r) { phoenixHost.postToHost('lunaReply', { id: id, reply: r, keep: true }); }"
-            + " __phoenixRuntime.dispatch(" + JSON.stringify(uri) + ", " + JSON.stringify(params || {}) + ", back,"
-            + " { cancelled: function () { return false; }, onCancel: null }); return true; })()");
+            + " var ctx = { done: false, cancelled: function () { return ctx.done; }, onCancel: null };"
+            + " (window.__phoenixSubs = window.__phoenixSubs || {})[id] = ctx;"
+            + " function back(r) { if (!ctx.done) phoenixHost.postToHost('lunaReply', { id: id, reply: r, keep: true }); }"
+            + " __phoenixRuntime.dispatch(" + JSON.stringify(uri) + ", " + JSON.stringify(params || {}) + ", back, ctx); return true; })()");
+        return {
+            cancel: function () {
+                if (!source._lunaSubs[id])
+                    return;
+                var t = source._lunaSubs;
+                delete t[id];
+                source._lunaSubs = t;
+                delete source._lunaCallbacks[id];
+                if (page.runScript)
+                    page.runScript("(function () { var c = window.__phoenixSubs && __phoenixSubs[" + id + "]; if (!c) return;"
+                                   + " c.done = true; delete __phoenixSubs[" + id + "]; if (c.onCancel) c.onCancel(); })()");
+            }
+        };
     }
 
     // Run a call's script in the page: it returns true once the runtime has
@@ -2117,6 +2262,11 @@ Item {
             }
             var cb = _lunaCallbacks[id];
             delete _lunaCallbacks[id];
+            if (_lunaSubs[id]) {
+                var t = _lunaSubs;
+                delete t[id];
+                _lunaSubs = t;
+            }
             if (cb)
                 cb(null);
         });
@@ -2138,7 +2288,7 @@ Item {
     // not the pages' to overrule.
     readonly property var _shellOwned: ["deviceLocked", "orientation", "ime", "firstUse", "launcherLayout", "gestureArea", "dockMode",
                                         "debugOverlays", "usbHost", "gamepads", "usbDrives", "simAirPods", "simTracker", "formFactor", "screen",
-                                        "marketplaceCatalog", "learnedWords", "notifications"]
+                                        "marketplaceCatalog", "learnedWords", "notifications", "keysAndSwitch"]
     property var _shellStatus: ({})
 
     function pushSystemStatus(changes) {
@@ -2795,6 +2945,46 @@ Item {
             cards.setProperty(i, "groupId", groupId);
     }
 
+    // ---- The fingerprint reader (the runtime's com.webosphoenix.biometric) ----------
+    // The simulator's fake reader: the page whose service is reading it
+    // (the system UI's for the lock screen and the approval sheet,
+    // Settings' while it enrols) arms it with "fingerprint" {op: "arm",
+    // mode: "enroll" | "verify"}; sim.qml's Device > Fingerprint touches it
+    // (fingerprintTouch) and lifts the finger (fingerprintLift), which that
+    // page hears (__phoenixRuntime.fingerprintEvent). Unarmed, a touch does
+    // nothing, as a sensor no one reads.
+    property string fingerprintMode: ""
+    // The finger is on the sensor (the space bar's mark shows it).
+    property bool fingerprintDown: false
+    property var _fingerprintPage: null
+    function _fingerprintRequest(appId, uid, p) {
+        var page = uid !== "" ? _windows[uid] : (_headless[appId] || (appId === justTypeAppId ? _justType : null));
+        if (p.op === "arm") {
+            _fingerprintPage = page;
+            fingerprintMode = p.mode === "enroll" ? "enroll" : "verify";
+        } else if (p.op === "disarm" && _fingerprintPage === page) {
+            _fingerprintPage = null;
+            fingerprintMode = "";
+        }
+    }
+    function _fingerprintSend(ev) {
+        var page = _fingerprintPage;
+        if (page && page.runScript)
+            page.runScript("window.__phoenixRuntime && __phoenixRuntime.fingerprintEvent && __phoenixRuntime.fingerprintEvent("
+                           + JSON.stringify(ev) + ")");
+        return !!page;
+    }
+    // kind: "enrolled" (a finger the reader has) or "unknown". True when a
+    // page was reading it.
+    function fingerprintTouch(kind) {
+        fingerprintDown = true;
+        return _fingerprintSend({ touch: kind === "enrolled" ? "enrolled" : "unknown" });
+    }
+    function fingerprintLift() {
+        fingerprintDown = false;
+        return _fingerprintSend({ lift: true });
+    }
+
     // ---- Dictation for the apps (org.webosphoenix.dictation) ------------------------
     // One microphone: the window that started a recording owns it
     // (Dictation.owner) until it is transcribed, and only it hears the
@@ -3115,7 +3305,9 @@ Item {
             ongoing: false, progress: -1,
             tag: extra && extra.tag ? extra.tag : "",
             actions: acts ? JSON.stringify(acts) : "",
-            time: Date.now(), dashboardTitle: "", dashboardBody: ""
+            time: Date.now(), dashboardTitle: "", dashboardBody: "",
+            lightColor: extra && extra.lightColor ? extra.lightColor : "",
+            lightKind: extra && extra.lightKind ? extra.lightKind : ""
         }, extra && extra.group ? String(extra.group) : "");
     }
     // The app's notification of that tag, gone (replaced or taken back);

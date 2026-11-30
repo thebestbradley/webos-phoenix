@@ -27,6 +27,8 @@ import type { Json, Reply } from "./types";
 
 export const DRIVES_ROOT = "/media/drives";
 const DEFAULT_CACHE = "/media/internal/.phoenix/drive-cache";
+/** The device's copies of the drives' files (<accountId>/<path>, and index.json). */
+export const DRIVE_CACHE = DEFAULT_CACHE;
 
 /** The file manager's own methods for the device's files (replies, never rejecting). */
 export interface LocalFileManager {
@@ -67,7 +69,7 @@ export interface DriveRouter {
     cancel(p: Json): Promise<Reply>;
     /** quota {path} -> {used, total?} of the drive of path */
     quota(p: Json): Promise<Reply>;
-    /** The drive accounts (for the file manager's list of places). */
+    /** The drive accounts (for the file manager's list of places), as the accounts service has them now. */
     drives(): Promise<DriveAccount[]>;
 }
 
@@ -127,8 +129,14 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
         return m ? m[1] : null;
     }
 
-    async function drives(): Promise<DriveAccount[]> {
-        if (accountsCache && now() - accountsCache.at < 2000) return accountsCache.list;
+    // The drive accounts. What drives there are (/media/drives, drives())
+    // is always the accounts service's answer now (fresh): an account
+    // removed or added in Accounts goes or comes at once. A list of up to
+    // 2 s ago serves only to find the drive of a path (where), so that an
+    // operation over many files (a folder's copy) does not ask the
+    // accounts service for each; a drive it does not have is asked again.
+    async function drives(fresh?: boolean): Promise<DriveAccount[]> {
+        if (!fresh && accountsCache && now() - accountsCache.at < 2000) return accountsCache.list;
         // The accounts, and their templates (which name the service: an
         // account's own capability providers may carry only {id, capability}).
         const [r, t] = await Promise.all([
@@ -155,7 +163,7 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
         if (!rest) return null;
         const i = rest.indexOf("/");
         const id = i < 0 ? rest : rest.slice(0, i);
-        const drive = (await drives()).filter((d) => d.accountId === id)[0];
+        const drive = (await drives()).filter((d) => d.accountId === id)[0] || (await drives(true)).filter((d) => d.accountId === id)[0];
         if (!drive) throw fileError(FILE_ERRORS.NOT_FOUND, "No such drive: " + id + " (its account may have been removed)");
         return { drive, path: i < 0 ? "/" : rest.slice(i) };
     }
@@ -248,14 +256,29 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
         return (await localOk(opts.local.list({ path }))).entries || [];
     }
 
-    async function mkdirAny(path: string): Promise<void> {
+    // A drive's file or folder as the provider knows it (its id; a shortcut's: what it
+    // points to), whatever path it is reached by; null: no id (the device, WebDAV, S3).
+    function keyOf(w: Where | null, e: Json | undefined): string | null {
+        const id = e && (e.linkTo || e.id);
+        return w && id ? w.drive.accountId + ":" + id : null;
+    }
+    async function keyAt(path: string, known?: Json): Promise<string | null> {
+        if (!handles(path)) return null;
+        const w = await where(path);
+        if (!w) return null;
+        return keyOf(w, known || (await call(svc(w, "statFile"), { accountId: w.drive.accountId, path: w.path })).entry);
+    }
+
+    /** The folder made; its key (keyOf) when on a drive. */
+    async function mkdirAny(path: string): Promise<string | null> {
         if (handles(path)) {
             const w = await where(path);
             if (!w) throw fileError(FILE_ERRORS.PERMISSION, "Not inside a drive: " + path);
-            await call(svc(w, "makeFolder"), { accountId: w.drive.accountId, path: w.path });
-            return;
+            const r = await call(svc(w, "makeFolder"), { accountId: w.drive.accountId, path: w.path });
+            return keyOf(w, r && r.entry);
         }
         await localOk(opts.local.mkdir({ path }));
+        return null;
     }
 
     async function removeAny(path: string): Promise<void> {
@@ -268,11 +291,21 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
         await localOk(opts.local.remove({ path, recursive: true }));
     }
 
-    // One file from anywhere to anywhere (a folder: each of its files).
-    async function copyTree(from: string, to: string, transferId?: string): Promise<void> {
-        if (await isDir(from)) {
-            await mkdirAny(to);
-            for (const e of await listAny(from)) await copyTree(e.path, to + "/" + e.name);
+    // One file from anywhere to anywhere (a folder: each of its files). A drive's
+    // folder shortcut is followed (Google Drive), but not to a folder this copy is
+    // already in (a shortcut that leads back: its files are copied there), nor into
+    // a folder this copy made (a copy into its own folder through a shortcut), as
+    // cp -L does with a loop. seen: the folders it is in; made: those it made.
+    async function copyTree(from: string, to: string, transferId?: string,
+                            walk: { seen: Set<string>; made: Set<string> } = { seen: new Set(), made: new Set() }, known?: Json): Promise<void> {
+        if (known ? known.type === "directory" : await isDir(from)) {
+            const key = await keyAt(from, known);
+            if (key && (walk.seen.has(key) || walk.made.has(key))) return;
+            const made = await mkdirAny(to);
+            if (made) walk.made.add(made);
+            const inner = { seen: new Set(walk.seen), made: walk.made };
+            if (key) inner.seen.add(key);
+            for (const e of await listAny(from)) await copyTree(e.path, to + "/" + e.name, transferId, inner, e);
             return;
         }
         const src = handles(from) ? await where(from) : null;
@@ -316,18 +349,21 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
         if (!(await exists(from))) throw fileError(FILE_ERRORS.NOT_FOUND, "No such file or directory: " + from);
         if (await exists(to)) {
             if (!overwrite) throw fileError(FILE_ERRORS.EXISTS, "Already exists: " + to);
+            // One file at two paths (a drive's shortcut): removing the one would remove the other.
+            const a = await keyAt(from), b = await keyAt(to);
+            if (a && a === b) throw fileError(FILE_ERRORS.INVALID, to + " is " + from + " (through a shortcut)");
             await removeAny(to);
         }
     }
 
     const router: DriveRouter = {
         handles,
-        drives,
+        drives: () => drives(true),
 
         list: wrap(async (p) => {
             const path = norm(p.path);
             if (path === DRIVES_ROOT) {
-                const list = await drives();
+                const list = await drives(true);
                 return { path, entries: list.map((d) => ({ name: d.accountId, path: DRIVES_ROOT + "/" + d.accountId, type: "directory", size: 0,
                                                             mtime: 0, mode: 0o755, remote: true, drive: driveInfo(d) })) };
             }
@@ -338,7 +374,7 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
 
         stat: wrap(async (p) => {
             const path = norm(p.path);
-            if (path === DRIVES_ROOT) return { entry: rootEntry((await drives()).length) };
+            if (path === DRIVES_ROOT) return { entry: rootEntry((await drives(true)).length) };
             const w = await where(path) as Where;
             const r = await call(svc(w, "statFile"), { accountId: w.drive.accountId, path: w.path });
             return { entry: entryOut(w, r.entry) };
@@ -408,7 +444,7 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
 
         search: wrap(async (p) => {
             const path = norm(p.path || DRIVES_ROOT);
-            const list = path === DRIVES_ROOT ? await drives() : [];
+            const list = path === DRIVES_ROOT ? await drives(true) : [];
             const targets: Where[] = path === DRIVES_ROOT ? list.map((d) => ({ drive: d, path: "/" })) : [await where(path) as Where];
             const out: Json[] = [];
             for (const w of targets) {
@@ -478,6 +514,14 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
                 await exists(cache)) {
                 return { path: cache, remotePath: path, entry: Object.assign({ name: path.replace(/^.*\//, ""), path, type: "file" }, kept.entry || {}),
                          stale: true };
+            }
+            // Deleted on the drive (by the person elsewhere, while it was open
+            // here): the device's copy of it goes too.
+            if (kept && code === FILE_ERRORS.NOT_FOUND) {
+                await opts.local.remove({ path: cache }).catch(() => null);
+                const fresh = await readIndex();
+                delete fresh[cache];
+                await writeIndex(fresh).catch((x) => log("cache index not written: " + (x as Error).message));
             }
             throw e;
         }

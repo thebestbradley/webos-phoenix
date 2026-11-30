@@ -2,6 +2,7 @@ module Phoenix.Shell
 singleton Theme 1.0 Theme.qml
 Shell 1.0 Shell.qml
 ActionButton 1.0 ActionButton.qml
+ContrastOutline 1.0 ContrastOutline.qml
 MemoryAlert 1.0 MemoryAlert.qml
 EarbudsArt 1.0 EarbudsArt.qml
 EarbudsAlert 1.0 EarbudsAlert.qml
@@ -13,12 +14,14 @@ ShortcutSheet 1.0 ShortcutSheet.qml
 ArtBorderImage 1.0 ArtBorderImage.qml
 ArtTiledImage 1.0 ArtTiledImage.qml
 AppIcon 1.0 AppIcon.qml
+AppKindHighlight 1.0 AppKindHighlight.qml
 AssistantBird 1.0 AssistantBird.qml
 AssistantOverlay 1.0 AssistantOverlay.qml
 BackdropBlur 1.0 BackdropBlur.qml
 Card 1.0 Card.qml
 CardView 1.0 CardView.qml
 TrackpadSwipe 1.0 TrackpadSwipe.qml
+KeySurface 1.0 KeySurface.qml
 CardLoading 1.0 CardLoading.qml
 DashboardItem 1.0 DashboardItem.qml
 DashboardMenu 1.0 DashboardMenu.qml
@@ -35,6 +38,8 @@ UnlockPanel 1.0 UnlockPanel.qml
 VolumeIndicator 1.0 VolumeIndicator.qml
 Notifications 1.0 Notifications.qml
 NotificationFeed 1.0 NotificationFeed.qml
+NotificationLight 1.0 NotificationLight.qml
+DeviceKeys 1.0 DeviceKeys.qml
 AssistantMoments 1.0 AssistantMoments.qml
 QuickLaunch 1.0 QuickLaunch.qml
 SearchPill 1.0 SearchPill.qml
@@ -81,3 +86,6 @@ DeviceServices 1.0 DeviceServices.qml
 ClipStrip 1.0 ClipStrip.qml
 KeyboardButton 1.0 KeyboardButton.qml
 SignInBar 1.0 SignInBar.qml
+Biometric 1.0 Biometric.qml
+BiometricSheet 1.0 BiometricSheet.qml
+FingerprintGlyph 1.0 FingerprintGlyph.qml

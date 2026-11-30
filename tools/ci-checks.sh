@@ -133,6 +133,7 @@ checks() {
     check commands-doc "docs/COMMANDS.md matches tools/commands-doc.py" python3 tools/commands-doc.py --check
     check release-notes "docs/RELEASE-NOTES.md matches the release notes (tools/release-notes-doc.py)" python3 tools/release-notes-doc.py --check
     check debrand "Trademark overlays up to date" python3 tools/debrand-overlays.py --check
+    check bus-permissions "The simulator's bus permissions match the sysbus files (tools/gen-bus-permissions.py)" python3 tools/gen-bus-permissions.py --check
     check launch-contracts "App-to-app launches send what their apps read (docs/LAUNCH-CONTRACTS.md)" node tools/check-launch-contracts.cjs
     check web-tests "CI's web test shards run tools/web-tests.txt, each test once" node tools/check-web-tests.cjs
     check lockfiles "The lockfiles have every platform's packages" lockfiles
@@ -152,12 +153,14 @@ checks() {
     check serve-rootfs "serve-rootfs.py answers a browser's burst of connections while busy" python3 tools/test-serve-rootfs.py
     check nova-bundle "Dev bundles: the image's manifest, the bundle maker, the device's checks (tools/nova)" node tools/test-nova-bundle.cjs
     check packageconfig "PACKAGECONFIG options meta-phoenix asks for (scripts/packageconfig-check.py)" python3 tools/test-packageconfig-check.py
+    check clang-tune "clang-built recipes' -mcpu (scripts/clang-tune-check.py)" python3 tools/test-clang-tune-check.py
     check rauc-slots "The A/B layout for system updates: grubenv, the data mounts, the names they share" python3 tools/test-rauc-slots.py
     check make-utm "UTM bundles (scripts/make-utm.sh, tools/check-utm-bundle.py)" python3 tools/test-make-utm.py
     check mac-build "The Mac's image build on either layer stack (scripts/mac-build.sh, container-build.sh)" --needs rsync python3 tools/test-mac-build.py
     check php-marketplace "Marketplace catalog service (PHP)" --needs php php server/marketplace/tests/run.php
     check php-updates "Update feed publisher (server/updates, PHP)" --needs php php server/updates/tests/run.php
     check phoenix-script "The one command (./phoenix), in its dry runs on a pretend Linux and Mac" sh tools/test-phoenix-script.sh
+    check run-if-changed "The web apps' build runs only when apps/ changed (shell/cmake/run-if-changed.sh)" sh tools/test-run-if-changed.sh
     check services-syntax "The device services' JavaScript parses (node --check)" services_syntax
     check typecheck "Web apps (React + TypeScript): typecheck" apps_typecheck
     check unit-tests "Web apps: unit tests (vitest)" apps_unit_tests

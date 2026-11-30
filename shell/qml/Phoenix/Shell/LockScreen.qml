@@ -11,6 +11,19 @@
 // password set, typing on a hardware keyboard opens the panel with what
 // was typed in it (typeKey, below), and a PIN whose length the service
 // knows unlocks as its last digit goes in, with no Done (UnlockPanel).
+//
+// Fingerprint (Phoenix's own; webOS 1 to 3 had no reader): with a finger
+// enrolled and "Unlock with fingerprint" on (Settings > Screen & Lock >
+// Fingerprints), the reader is read while the device is locked, and a
+// match unlocks it (waking the screen) as the right passcode would: past
+// the padlock, the panel and "Lock after". It never replaces the passcode:
+// the fingerprint service (services/biometric) takes a finger only while
+// the passcode was entered since the last restart, within 48 hours, before
+// 5 failed fingers in a row, and not since it was changed or a lockdown
+// asked for it; otherwise the lock screen says why and the passcode
+// unlocks as before. A failed finger shows "Not recognized" and shakes; it
+// counts toward the finger's own limit, never the passcode's tries or a
+// policy's wipe (biometric.js says why).
 
 import QtQuick
 import "LocaleFormat.js" as LocaleFormat
@@ -25,6 +38,8 @@ Item {
     property var source
     property url wallpaper: ""
     property bool locked: true
+    // The fingerprint reader (Biometric.qml), or null.
+    property var biometric: null
     // Asking for the PIN or password.
     readonly property bool pinEntry: unlockPanel.shown
     readonly property alias unlockPanel: unlockPanel
@@ -36,6 +51,8 @@ Item {
     // A key typed opened the panel (typeKey): the screen comes on, if it
     // was off or dimmed, to show it.
     signal wakeRequested
+    // Each banner told to a screen reader (_announceBanner), with what it said.
+    signal announced(string text)
 
     onLockedChanged: {
         if (locked) {
@@ -273,6 +290,21 @@ Item {
     readonly property bool _covered: unlockPanel.shown || dialogState !== ""
     readonly property bool _alertsShown: locked && !dockMode && showAlertsWhenLocked && !alertShown && !_covered
     readonly property bool bannerShown: _alertsShown && bannerActive
+    // A banner as it starts to show (Notifications.bannerStarted), told to
+    // a screen reader as the lock screen shows it: its private text with
+    // Show previews off ("New Message"), nothing with Show notifications
+    // when locked off or while the banner is hidden (a popup alert, the
+    // unlock panel), as VoiceOver reads iOS's lock-screen notifications.
+    function announceBanner() {
+        if (!bannerShown)
+            return;
+        var text = lockBannerText.text;
+        if (text === "")
+            return;
+        announced(text);
+        if (typeof lockBanner.Accessible.announce === "function")
+            lockBanner.Accessible.announce(text);
+    }
     readonly property bool dashboardShown: _alertsShown && !bannerActive && notifications !== null && notifications.count > 0
 
     onIncomingCallChanged: {
@@ -299,8 +331,24 @@ Item {
     // The lock as the service has it now: the lock mode, the PIN's length,
     // the policy's tries left and the policy; then(ok, pending) once known
     // (ok false: no lock service; pending: a policy waits for a passcode).
+    // A service that answers with an error has not said there is no
+    // passcode (Codex on #162): the passcode is asked for, its kind unknown,
+    // so in a password's field (which takes a PIN too), even within "Lock
+    // after". Only no lock service at all (no source: the simulator without
+    // its runtime) unlocks, as before.
+    property bool _lockQueryFailed: false
     function _askLock(then) {
         _call("getDeviceLockMode", {}, function (r) {
+            var failed = !!r && (r.returnValue === false || (r.lockMode !== "none" && r.lockMode !== "pin" && r.lockMode !== "password"));
+            lock._lockQueryFailed = failed;
+            if (failed) {
+                lock._lockMode = "password";
+                lock._pinLength = 0;
+                lock._retriesLeft = 0;
+                lock._policy = null;
+                then(true, false);
+                return;
+            }
             var ok = !!r && r.returnValue !== false;
             var mode = ok ? r.lockMode : "none";
             var pending = ok && r.policyState === "pending";
@@ -339,7 +387,7 @@ Item {
                 lock._showNewPinDialog();
                 return;
             }
-            if (lock._lockMode === "none" || !lock.requiresPasscode()) {
+            if (lock._lockMode === "none" || (!lock.requiresPasscode() && !lock._lockQueryFailed)) {
                 lock.unlockRequested();
                 return;
             }
@@ -464,6 +512,105 @@ Item {
         _typeAsking = false;
     }
 
+    // ---- Fingerprint (services/biometric) ---------------------------------------
+    // Read while locked, with a finger set up and allowed now (the service
+    // says: biometric.canUnlock), not in dock mode, with a call ringing (the
+    // padlock answers it) or while a security policy's dialog or new
+    // passcode is up (the policy asks for the passcode itself).
+    readonly property bool fingerprintArmed: !!biometric && biometric.canUnlock && locked && !dockMode && !incomingCall
+                                             && dialogState === "" && setupNew === ""
+    onFingerprintArmedChanged: _armFingerprint()
+    onBiometricChanged: _armFingerprint()
+    function _armFingerprint() {
+        if (!biometric)
+            return;
+        if (fingerprintArmed) {
+            if (!biometric.verifying("unlock"))
+                biometric.verify("unlock", "unlock", _fingerprintEvent);
+        } else {
+            biometric.cancelVerify("unlock");
+        }
+    }
+    // What the last read said ("Not recognized"), for a moment.
+    property string fingerprintNote: ""
+    Timer {
+        id: fingerprintNoteTimer
+        interval: 2500
+        onTriggered: lock.fingerprintNote = ""
+    }
+    // The passcode is needed in place of a finger now, and why.
+    readonly property string fingerprintRequiredText: biometric && biometric.unlockSetUp && biometric.passcodeRequired !== ""
+        ? biometric.requiredText(biometric.passcodeRequired, biometric.status.lockMode) : ""
+    // Bumped whenever a finger stops counting (the passcode is needed, or
+    // unlocking with one is off): a match still waiting on the device lock's
+    // answer unlocks only if nothing changed meanwhile (Codex on #162: a
+    // lockdown during that wait unlocked all the same).
+    property int _fingerGeneration: 0
+    Connections {
+        target: lock.biometric
+        ignoreUnknownSignals: true
+        function onPasscodeRequiredChanged() { lock._fingerGeneration++; }
+        function onCanUnlockChanged() { lock._fingerGeneration++; }
+    }
+    function _fingerprintEvent(r) {
+        if (!locked || !r)
+            return;
+        if (r.returnValue === false) {
+            // The passcode is needed now (the status says why) or the reader
+            // stopped; armed again when it can be.
+            biometric.refresh();
+            return;
+        }
+        if (r.event === "match") {
+            fingerprintNote = "";
+            cancelTyping();
+            wakeRequested();
+            // The same checks as the padlock's way in (requestUnlock): a
+            // security policy waiting for a new passcode asks for it first,
+            // before anything is unlocked (LockWindow::tryUnlock,
+            // LockWindow.cpp:1257-1287; Codex on #163), and a lock the
+            // service could not describe asks for the passcode.
+            var generation = _fingerGeneration;
+            _askLock(function (ok, pending) {
+                if (!lock.locked || lock.dockMode)
+                    return;
+                if (generation !== lock._fingerGeneration || !lock.biometric || !lock.biometric.canUnlock) {
+                    // The finger stopped counting while this waited: the
+                    // passcode, as the lock screen now says.
+                    lock.setupNew = "";
+                    lock._showPinPanel();
+                    return;
+                }
+                if (lock._policyPending(pending)) {
+                    lock._showNewPinDialog();
+                    return;
+                }
+                if (lock._lockQueryFailed) {
+                    lock.setupNew = "";
+                    lock._showPinPanel();
+                    return;
+                }
+                unlockPanel.shown = false;
+                lock._resetSecurityStates();
+                lock.unlockRequested();
+            });
+        } else if (r.event === "nomatch") {
+            wakeRequested();
+            fingerprintNote = r.failuresLeft > 0 ? qsTr("Not recognized. Try again")
+                                                 : biometric.requiredText("failures", biometric.status.lockMode);
+            fingerprintNoteTimer.restart();
+            if (!Theme.reduceMotion)
+                fingerprintShake.restart();
+            if (unlockPanel.shown)
+                unlockPanel.shake();
+            if (r.failuresLeft === 0)
+                biometric.refresh();
+        } else if (r.event === "retry") {
+            fingerprintNote = String(r.message || "");
+            fingerprintNoteTimer.restart();
+        }
+    }
+
     // LockWindow::slotPasswordSubmitted (:1341-1534).
     function _submit(passcode, isPin) {
         if (setupNew !== "") {
@@ -565,7 +712,7 @@ Item {
     readonly property string formatLocale: LocaleFormat.formatTag(system ? system.localeInfo : null)
 
     // Swallow input to everything underneath.
-    MouseArea { anchors.fill: parent }
+    MouseArea { anchors.fill: parent; Accessible.ignored: true }
 
     // The lock screen hides the cards: just the wallpaper behind the clock.
     Wallpaper {
@@ -682,7 +829,7 @@ Item {
         y: lock.incomingCall ? Theme.statusBarHeight - Theme.px(10) : (lock.height - height) / 2
         source: Theme.asset("popup-bg.png")
         border { left: Theme.artBorder(20, source); right: Theme.artBorder(20, source); top: Theme.artBorder(20, source); bottom: Theme.artBorder(20, source) }
-        MouseArea { anchors.fill: parent }
+        MouseArea { anchors.fill: parent; Accessible.ignored: true }
         Item {
             id: alertHost
             anchors.fill: parent
@@ -763,6 +910,7 @@ Item {
                             MouseArea {
                                 anchors.fill: parent
                                 z: 2
+                                Accessible.ignored: true   // the row speaks (DashboardItem)
                                 enabled: !(row.entry.clickableWhenLocked && row.entry.windowKey !== "" && !lock.helpShown)
                             }
                         }
@@ -794,6 +942,8 @@ Item {
     ArtBorderImage {
         id: lockBanner
         objectName: "lockBanner"
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: lockBannerText.text
         visible: opacity > 0
         opacity: lock.bannerShown ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.lockFadeDuration } }
@@ -813,6 +963,7 @@ Item {
             opacity: lock.bannerOpacity
             AppIcon {
                 id: lockBannerIcon
+                decorative: true
                 size: Theme.px(22)
                 showLabel: false
                 color: lock.bannerColor
@@ -820,13 +971,16 @@ Item {
                 source: lock.bannerIcon
             }
             Text {
+                id: lockBannerText
                 objectName: "lockBannerText"
+                Accessible.ignored: true
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - lockBannerIcon.width - parent.spacing
                 elide: Text.ElideRight
                 text: lock.privatePreviews ? lock.privateText(lock.bannerAppId) : lock.bannerText
                 color: Theme.text
                 font.family: Theme.fontFamily
+                font.weight: Theme.textWeight
                 font.pixelSize: Theme.bannerFontSize
             }
         }
@@ -892,6 +1046,14 @@ Item {
             id: drag
             anchors.fill: parent
             preventStealing: true
+            // For a screen reader: the padlock is the unlock button (its
+            // press is the drag out of the saucer), as iOS's lock screen
+            // offers "Unlock".
+            Accessible.role: Accessible.Button
+            Accessible.name: lock.incomingCall ? qsTr("Answer") : qsTr("Unlock")
+            Accessible.description: lock.incomingCall ? qsTr("Drag the handle up to answer") : qsTr("Drag the padlock up to unlock")
+            Accessible.focusable: true
+            Accessible.onPressAction: lock.requestUnlock()
             onPressed: { hideHelp.stop(); lock.helpShown = true; }
             onPositionChanged: (m) => {
                 var p = mapToItem(lock, m.x, m.y);
@@ -907,6 +1069,47 @@ Item {
                     hideHelp.restart();
             }
             onCanceled: if (!lock.incomingCall) hideHelp.restart()
+        }
+    }
+
+    // The fingerprint's note: a failed read, or why the passcode is needed
+    // in place of a finger; under the padlock, or under the panel.
+    Row {
+        id: fingerprintNoteRow
+        objectName: "fingerprintNote"
+        readonly property string text: lock.fingerprintNote !== "" ? lock.fingerprintNote : lock.fingerprintRequiredText
+        property real shakeOffset: 0
+        visible: lock.locked && !lock.dockMode && text !== "" && lock.dialogState === "" && !lock.helpShown
+        spacing: Theme.px(8)
+        x: Theme.centred(lock.width, width) + shakeOffset
+        // Under the padlock (the dashboard and the banner are above it).
+        y: Math.min(lock.height - height - Theme.px(8),
+                    unlockPanel.shown ? unlockPanel.y + unlockPanel.height + Theme.px(8) : padlock.homeY + padlock.height + Theme.px(14))
+        FingerprintGlyph {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Theme.px(22)
+            height: Theme.px(22)
+            color: lock.fingerprintNote !== "" && lock.fingerprintNote.indexOf(qsTr("Not recognized")) === 0 ? "#ff6b5e" : Theme.text
+        }
+        Text {
+            objectName: "fingerprintNoteText"
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(implicitWidth, lock.width - Theme.px(60))
+            wrapMode: Text.Wrap
+            text: fingerprintNoteRow.text
+            color: Theme.text
+            font.family: Theme.fontFamily
+            font.pixelSize: Theme.px(15)
+            font.bold: true
+            style: Text.Outline
+            styleColor: "#80000000"
+        }
+        SequentialAnimation {
+            id: fingerprintShake
+            NumberAnimation { target: fingerprintNoteRow; property: "shakeOffset"; to: -Theme.px(10); duration: 50 }
+            NumberAnimation { target: fingerprintNoteRow; property: "shakeOffset"; to: Theme.px(10); duration: 80 }
+            NumberAnimation { target: fingerprintNoteRow; property: "shakeOffset"; to: -Theme.px(6); duration: 70 }
+            NumberAnimation { target: fingerprintNoteRow; property: "shakeOffset"; to: 0; duration: 50 }
         }
     }
 

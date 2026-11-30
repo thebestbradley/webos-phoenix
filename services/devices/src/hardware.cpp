@@ -90,12 +90,25 @@ DeviceConfig DeviceConfig::load(const std::string &path)
     c.backlight = j["backlight"].str();
     c.lightSensor = j["lightSensor"].str();
     c.accelerometer = j["accelerometer"].str();
+    c.keyboardBacklight = j["keyboardBacklight"].str();
+    const Json &nl = j["notificationLight"];
+    if (nl.isObject()) {
+        c.notificationLed = nl["led"].str();
+        c.notificationLedMulticolor = nl["multicolor"].boolean();
+    }
     // "ringerSwitch": {"type": "EV_SW" | "EV_KEY", "code": n, "silentValue": 1}
     const Json &r = j["ringerSwitch"];
     if (r.isObject() && r["code"].isNumber()) {
         c.ringerType = r["type"].str("EV_SW") == "EV_KEY" ? EV_KEY : EV_SW;
         c.ringerCode = static_cast<int>(r["code"].num());
         c.ringerSilentValue = static_cast<int>(r["silentValue"].num(1));
+    }
+    // "killSwitch": {"type": "EV_SW" | "EV_KEY", "code": n, "onValue": 1}
+    const Json &k = j["killSwitch"];
+    if (k.isObject() && k["code"].isNumber()) {
+        c.killSwitchType = k["type"].str("EV_SW") == "EV_KEY" ? EV_KEY : EV_SW;
+        c.killSwitchCode = static_cast<int>(k["code"].num());
+        c.killSwitchOnValue = static_cast<int>(k["onValue"].num(1));
     }
     return c;
 }
@@ -138,6 +151,167 @@ bool Backlight::setPercent(int percent)
         writeText(m_dir + "/bl_power", "4");
     m_lastPower = power;
     return ok;
+}
+
+KeyboardLight::KeyboardLight(const std::string &root, const std::string &name)
+{
+    const std::string base = root + "/sys/class/leds/";
+    std::vector<std::string> names = name.empty() ? entries(base, "") : std::vector<std::string>{ name };
+    const std::string suffix = "kbd_backlight";
+    for (const auto &n : names) {
+        if (name.empty() && (n.size() < suffix.size() || n.compare(n.size() - suffix.size(), suffix.size(), suffix) != 0))
+            continue;
+        const int max = std::atoi(readText(base + n + "/max_brightness").c_str());
+        if (max > 0) {
+            m_dir = base + n;
+            m_max = max;
+            break;
+        }
+    }
+}
+
+bool KeyboardLight::setPercent(int percent)
+{
+    if (m_dir.empty())
+        return false;
+    const int raw = backlightRaw(percent, m_max);
+    if (raw == m_last)
+        return true;
+    m_last = raw;
+    return writeText(m_dir + "/brightness", std::to_string(raw));
+}
+
+// ---- The notification light ----------------------------------------------------------
+
+static std::vector<std::string> words(const std::string &text)
+{
+    std::vector<std::string> out;
+    std::stringstream in(text);
+    std::string w;
+    while (in >> w)
+        out.push_back(w);
+    return out;
+}
+
+NotificationLed::NotificationLed(const std::string &root, const std::string &name, bool multicolor)
+{
+    if (name.empty() || name.find('/') != std::string::npos || name == "." || name == "..")
+        return;
+    const std::string dir = root + "/sys/class/leds/" + name;
+    const int max = std::atoi(readText(dir + "/max_brightness").c_str());
+    if (max <= 0)
+        return;
+    m_dir = dir;
+    m_max = max;
+    if (multicolor && exists(dir + "/multi_intensity"))
+        m_channels = words(readText(dir + "/multi_index"));
+    // "none [timer] pattern ...": the triggers it can take.
+    for (std::string t : words(readText(dir + "/trigger"))) {
+        if (t.size() > 2 && t.front() == '[' && t.back() == ']')
+            t = t.substr(1, t.size() - 2);
+        if (t == "pattern")
+            m_trigger = Pattern;
+        else if (t == "timer" && m_trigger == None)
+            m_trigger = Timer;
+    }
+}
+
+const char *NotificationLed::triggerName(Trigger t)
+{
+    switch (t) {
+    case Pattern: return "pattern";
+    case Timer: return "timer";
+    default: return "none";
+    }
+}
+
+static int hexByte(const std::string &s, size_t at)
+{
+    return static_cast<int>(std::strtol(s.substr(at, 2).c_str(), nullptr, 16));
+}
+
+std::string NotificationLed::intensities(const std::string &color) const
+{
+    int rgb[3] = { 255, 255, 255 };
+    if (color.size() == 7 && color[0] == '#')
+        for (int i = 0; i < 3; ++i)
+            rgb[i] = hexByte(color, 1 + 2 * i);
+    std::string out;
+    for (const auto &c : m_channels) {
+        int v = 0;
+        if (c == "red")
+            v = rgb[0];
+        else if (c == "green")
+            v = rgb[1];
+        else if (c == "blue")
+            v = rgb[2];
+        else if (c == "white")
+            v = std::min(rgb[0], std::min(rgb[1], rgb[2]));
+        if (!out.empty())
+            out += ' ';
+        out += std::to_string((v * m_max + 127) / 255);
+    }
+    return out;
+}
+
+std::string NotificationLed::patternText(const std::vector<Step> &steps, double brightness) const
+{
+    std::string out;
+    for (const auto &st : steps) {
+        const double l = std::max(0.0, std::min(1.0, st.level * brightness));
+        if (!out.empty())
+            out += ' ';
+        out += std::to_string(static_cast<int>(l * m_max + 0.5)) + ' ' + std::to_string(std::max(0, st.ms));
+    }
+    return out;
+}
+
+void NotificationLed::setTrigger(const char *name)
+{
+    if (m_triggerNow == name)
+        return;
+    writeText(m_dir + "/trigger", name);
+    m_triggerNow = name;
+}
+
+bool NotificationLed::show(const std::string &color, const std::vector<Step> &steps, double brightness, bool forever)
+{
+    if (m_dir.empty())
+        return false;
+    bool ok = true;
+    if (multicolor())
+        ok = writeText(m_dir + "/multi_intensity", intensities(color)) && ok;
+    const int full = static_cast<int>(std::max(0.0, std::min(1.0, brightness)) * m_max + 0.5);
+    if (steps.empty() || m_trigger == None) {
+        // Steady (or nothing better): lit at the brightness. A pattern on
+        // an LED without triggers: lit while anything is pending.
+        setTrigger("none");
+        return writeText(m_dir + "/brightness", std::to_string(std::max(1, full))) && ok;
+    }
+    if (m_trigger == Pattern) {
+        setTrigger("pattern");
+        ok = writeText(m_dir + "/pattern", patternText(steps, brightness)) && ok;
+        return writeText(m_dir + "/repeat", forever ? "-1" : "1") && ok;
+    }
+    // The timer: on for as long as the pattern is lit, off for the rest.
+    int on = 0, total = 0;
+    for (const auto &st : steps) {
+        total += st.ms;
+        if (st.level > 0)
+            on += st.ms;
+    }
+    ok = writeText(m_dir + "/brightness", std::to_string(std::max(1, full))) && ok;
+    setTrigger("timer");
+    ok = writeText(m_dir + "/delay_on", std::to_string(std::max(1, on))) && ok;
+    return writeText(m_dir + "/delay_off", std::to_string(std::max(1, total - on))) && ok;
+}
+
+void NotificationLed::off()
+{
+    if (m_dir.empty())
+        return;
+    setTrigger("none");
+    writeText(m_dir + "/brightness", "0");
 }
 
 // ---- Bitmaps ---------------------------------------------------------------------------
@@ -464,6 +638,8 @@ bool InputInfo::wanted(const DeviceConfig &config) const
         return true;
     if (config.ringerCode >= 0 && has(config.ringerType, config.ringerCode))
         return true;
+    if (config.killSwitchCode >= 0 && has(config.killSwitchType, config.killSwitchCode))
+        return true;
     for (int code : ReportedKeys)
         if (has(EV_KEY, code))
             return true;
@@ -510,7 +686,10 @@ std::string InputInfo::summary(const DeviceConfig &config) const
     if (config.ringerCode >= 0 && has(config.ringerType, config.ringerCode))
         addSw(std::string("ringer (") + (config.ringerType == EV_KEY ? "EV_KEY " : "EV_SW ") + std::to_string(config.ringerCode) + ")");
     // Switches it has that Phoenix does not use yet, worth knowing about.
-    if (has(EV_SW, SW_MUTE_DEVICE) && !(config.ringerType == EV_SW && config.ringerCode == SW_MUTE_DEVICE))
+    if (config.killSwitchCode >= 0 && has(config.killSwitchType, config.killSwitchCode))
+        addSw(std::string("kill switch (") + (config.killSwitchType == EV_KEY ? "EV_KEY " : "EV_SW ") + std::to_string(config.killSwitchCode) + ")");
+    if (has(EV_SW, SW_MUTE_DEVICE) && !(config.ringerType == EV_SW && config.ringerCode == SW_MUTE_DEVICE)
+        && !(config.killSwitchType == EV_SW && config.killSwitchCode == SW_MUTE_DEVICE))
         addSw("mute (SW_MUTE_DEVICE; the ringer? see device.json)");
     if (has(EV_SW, SW_DOCK))
         addSw("dock (not used)");
@@ -783,6 +962,12 @@ DeviceProbe::DeviceProbe(const std::string &root, const DeviceConfig &config)
     Backlight b(root, config.backlight);
     if (b.available())
         backlight.reset(new Backlight(b));
+    KeyboardLight k(root, config.keyboardBacklight);
+    if (k.available())
+        keyboardLight.reset(new KeyboardLight(k));
+    NotificationLed n(root, config.notificationLed, config.notificationLedMulticolor);
+    if (n.available())
+        notificationLed.reset(new NotificationLed(n));
     if (Vibrator::find(root).kind != Vibrator::None)
         vibrator.reset(new Vibrator(root));
     LightSensor l(root, config.lightSensor);
@@ -841,6 +1026,10 @@ std::vector<std::string> DeviceProbe::describe() const
 {
     std::vector<std::string> out;
     out.push_back("backlight " + (backlight ? backlight->dir() + " (max " + std::to_string(backlight->maxBrightness()) + ")" : std::string("none")));
+    out.push_back("keyboard light " + (keyboardLight ? keyboardLight->dir() : std::string("none")));
+    out.push_back("notification light " + (notificationLed ? notificationLed->dir() + (notificationLed->multicolor() ? " multicolour" : " one colour")
+                                                                  + ", trigger " + NotificationLed::triggerName(notificationLed->trigger())
+                                                            : std::string("none")));
     out.push_back(std::string("vibrator ") + Vibrator::kindName(vibrator ? vibrator->kind() : Vibrator::None)
                   + (vibrator ? " " + vibrator->path() : std::string()));
     out.push_back("light sensor " + (lightSensor ? lightSensor->source() : std::string("none")));

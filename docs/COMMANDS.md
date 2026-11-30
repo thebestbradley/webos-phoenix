@@ -44,7 +44,7 @@ phoenix-ember-glass-ui is webos-phoenix with the 2.0 shell: it takes 1.0's chang
 Run in `parent folder` · Mac + Linux · Source: `webos-phoenix/docs/GETTING-STARTED.md:123`
 
 ```sh
-git clone --recurse-submodules https://github.com/thebestbradley/webos-phoenix.git && cd webos-phoenix
+git clone --recurse-submodules --branch main https://github.com/thebestbradley/webos-phoenix.git && cd webos-phoenix
 ```
 
 ### Clone the private repos beside it
@@ -539,7 +539,7 @@ Turns the device a second after start-up:
 
 ### Open a scene
 
-`./build/phoenix-sim --help` lists them all: `locked` `cards` `stacks` `reorder` `maximized` `heldcard` `launcher` `launcheredit` `launchermenu` `launchergroup` `launchergroupopen` `launchertabs` `launcherinstall` `wave` `powermenu` `pin` `emergency` `firstuse` `lowbattery` `banner` `notified` `dashboard` `justtype` `keyboard` `clipstrip` `assistant` `systemmenu` `modal` `empty` `longstack` `hot` `notifystacks` `notifystacksbar` `notifystackslocked` `drawer` `capture` `capturepreview` `assistantbird` `assistantbirds` `assistantbirdmoves` `wakeword` `wakewordlocked` `followup` `followupanswer` `followuplater` `followupaction` `followupchat` `airpods` `airpodsbattery` `airpodsmenu` `airpodssettings` `trackeralert` `notice` `noticealert`.
+`./build/phoenix-sim --help` lists them all: `locked` `cards` `stacks` `reorder` `maximized` `heldcard` `launcher` `launcheredit` `launchermenu` `launchergroup` `launchergroupopen` `launchertabs` `launcherinstall` `wave` `powermenu` `pin` `emergency` `firstuse` `lowbattery` `banner` `notified` `dashboard` `justtype` `keyboard` `clipstrip` `assistant` `systemmenu` `modal` `empty` `longstack` `hot` `notifystacks` `notifystacksbar` `notifystackslocked` `drawer` `capture` `capturepreview` `assistantbird` `assistantbirds` `assistantbirdmoves` `wakeword` `wakewordlocked` `followup` `followupanswer` `followuplater` `followupaction` `followupchat` `airpods` `airpodsbattery` `airpodsmenu` `airpodssettings` `trackeralert` `notice` `noticealert` `notificationlight` `fingerprint`.
 
 Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/shell/sim/main.cpp:189 · shell/qml/sim.qml:523-541,1345-1348,2124-2173`
 
@@ -985,6 +985,12 @@ The PACKAGECONFIG options meta-phoenix asks for:
 
 ```sh
 python3 tools/test-packageconfig-check.py
+```
+
+The -mcpu webOS's clang-built recipes get:
+
+```sh
+python3 tools/test-clang-tune-check.py
 ```
 
 ```sh
@@ -1495,6 +1501,12 @@ The runtime in a WebAppMgr stand-in:
 NODE_PATH="$(npm root -g)" node tools/test-runtime-device.cjs
 ```
 
+Settings > Device Info > Reset: each level, the PIN, the bus refusing another app:
+
+```sh
+NODE_PATH="$(npm root -g)" node tools/test-reset.cjs
+```
+
 QR Scanner with the fake camera:
 
 ```sh
@@ -1565,6 +1577,12 @@ Terminal: the simulated shell, then /bin/sh:
 
 ```sh
 NODE_PATH="$(npm root -g)" node tools/test-terminal.cjs
+```
+
+Every character typed in phoenix-sim: the virtual keyboard into web pages, a US, German and French hardware keyboard into Just Type, Enyo 1.0, the Browser, React and the lock screen (xvfb):
+
+```sh
+NODE_PATH="$(npm root -g)" node tools/test-typing-sim.cjs
 ```
 
 Settings > Updates against the update feed (PHP):

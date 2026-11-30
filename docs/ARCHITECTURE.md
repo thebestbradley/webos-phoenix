@@ -117,9 +117,10 @@ animation.
 - **Positive space.** OSE apps assume they fill the screen. Phoenix has a status
   bar and gesture area, so apps must be told the smaller area. For now
   `SurfaceHost` scales the surface down to fit.
-- **Back gesture.** Done: the back gesture sends the webOS Back key to the
-  focused app through `Phoenix.Native`'s `KeyInjector`, with the native scan
-  code `WebOSSurfaceItem` forwards by. (QML can also send keys through
+- **Back gesture.** Done: the back gesture sends Escape (evdev 1; the webOS
+  Back key reached pages as nothing, N22) to the card's app, its surface
+  taking the seat's keyboard first, through `Phoenix.Native`'s
+  `KeyInjector`, with the native scan code `WebOSSurfaceItem` forwards by. (QML can also send keys through
   `QWaylandSeat.sendKeyEvent`, as LuneOS's shell does; see
   [LUNEOS.md](LUNEOS.md).)
   A Back the page cannot take (WebAppMgr's `_WEBOS_ACCESS_POLICY_KEYS_BACK`)

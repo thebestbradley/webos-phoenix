@@ -219,6 +219,35 @@ static void testHardware()
     Vibrator t(root2);
     CHECK(t.kind() == Vibrator::TimedOutput && t.run(40) && get(timed + "/enable") == "40", "vibrator: Android's timed_output");
 
+    // The keyboard's backlight: the LED named *kbd_backlight, else none.
+    CHECK(!KeyboardLight(root).available(), "keyboard light: none without a kbd_backlight LED");
+    const std::string kl = root + "/sys/class/leds/i2c-kbd::kbd_backlight";
+    mkdirs(kl);
+    put(kl + "/max_brightness", "15");
+    put(kl + "/brightness", "0");
+    KeyboardLight k(root);
+    CHECK(k.available() && k.maxBrightness() == 15, "keyboard light: found by its function's name");
+    k.setPercent(100);
+    CHECK(get(kl + "/brightness") == "15", "keyboard light: full");
+    k.setPercent(0);
+    CHECK(get(kl + "/brightness") == "0", "keyboard light: off");
+    CHECK(KeyboardLight(root, "i2c-kbd::kbd_backlight").available() && !KeyboardLight(root, "vibrator").available(),
+          "keyboard light: the one device.json names");
+
+    // DisplayManager::getKeypadBrightness (DisplayManager.cpp:2098-2137).
+    DisplayReport d;
+    d.state = "on";
+    CHECK(keypadBrightness(d, 80, 50, false, 3) == 80, "keypad: the display's maximum brightness");
+    CHECK(keypadBrightness(d, 80, 25, false, 3) == 75 && keypadBrightness(d, 80, 15, false, 3) == 70
+          && keypadBrightness(d, 80, 5, false, 3) == 60, "keypad: less on a low battery");
+    CHECK(keypadBrightness(d, 80, 5, true, 3) == 80, "keypad: not while charging");
+    CHECK(keypadBrightness(d, 80, 50, false, 4) == 0, "keypad: off outdoors");
+    d.state = "dimmed";
+    CHECK(keypadBrightness(d, 80, 50, false, 3) == 0, "keypad: off dimmed");
+    d.state = "on";
+    d.dockMode = true;
+    CHECK(keypadBrightness(d, 80, 50, false, 3) == 0, "keypad: off in dock mode");
+
     const std::string iio = root + "/sys/bus/iio/devices/iio:device0";
     mkdirs(iio);
     put(iio + "/in_illuminance_raw", "200\n");
@@ -250,10 +279,12 @@ static void testHardware()
     put(acc + "/in_accel_z_raw", "0\n");
     CHECK(!Accelerometer(root, "iio:device0").available(), "accelerometer: device.json's device, when it is not one: none");
 
-    put(root + "/device.json", "{\"backlight\":\"panel0\",\"ringerSwitch\":{\"type\":\"EV_SW\",\"code\":14,\"silentValue\":1}}");
+    put(root + "/device.json", "{\"backlight\":\"panel0\",\"ringerSwitch\":{\"type\":\"EV_SW\",\"code\":14,\"silentValue\":1},"
+                               "\"killSwitch\":{\"type\":\"EV_SW\",\"code\":15,\"onValue\":0}}");
     const DeviceConfig c = DeviceConfig::load(root + "/device.json");
     CHECK(c.backlight == "panel0" && c.ringerType == EV_SW && c.ringerCode == SW_MUTE_DEVICE && c.ringerSilentValue == 1,
           "device.json: the backlight and the ringer switch");
+    CHECK(c.killSwitchType == EV_SW && c.killSwitchCode == 15 && c.killSwitchOnValue == 0, "device.json: the kill switch");
     const DeviceConfig none = DeviceConfig::load(root + "/missing.json");
     CHECK(!none.loaded && none.ringerCode == -1, "device.json: missing, no ringer switch (it cannot be found by looking)");
 
@@ -305,14 +336,22 @@ static void testService()
     mkdirs(led);
     for (const char *f : { "trigger", "activate", "duration", "state" })
         put(led + "/" + f, "0");
+    const std::string kbd = root + "/sys/class/leds/platform::kbd_backlight";
+    mkdirs(kbd);
+    put(kbd + "/max_brightness", "255");
+    put(kbd + "/brightness", "0");
     Backlight backlight(root);
     Vibrator vibrator(root);
+    KeyboardLight keyboardLight(root);
     DeviceService::Hardware hw;
     hw.backlight = &backlight;
     hw.vibrator = &vibrator;
+    hw.keyboardLight = &keyboardLight;
     DeviceConfig config;
     config.ringerType = EV_SW;
     config.ringerCode = SW_MUTE_DEVICE;
+    config.killSwitchType = EV_SW;
+    config.killSwitchCode = SW_RFKILL_ALL;
     DeviceService svc(h, hw, config);
     CHECK(svc.attach(&err), "service: registers its categories");
 
@@ -336,6 +375,17 @@ static void testService()
     r = ls2stub::call(h.display, "/phoenix/report", "{\"state\":\"off\"}", "", SHELL);
     ls2stub::release(r);
     CHECK(get(bl + "/brightness") == "0", "display: off is 0");
+    CHECK(get(kbd + "/brightness") == "0", "keyboard light: off with the display");
+    // On: the display's maximum brightness (70%: 179 of 255); dimmed, off
+    // (DisplayManager::getKeypadBrightness, displayDim).
+    r = ls2stub::call(h.display, "/phoenix/report", "{\"state\":\"on\"}", "", SHELL);
+    ls2stub::release(r);
+    CHECK(get(kbd + "/brightness") == "179", "keyboard light: on with the display, at its maximum brightness");
+    r = ls2stub::call(h.display, "/phoenix/report", "{\"state\":\"dim\"}", "", SHELL);
+    ls2stub::release(r);
+    CHECK(get(kbd + "/brightness") == "0", "keyboard light: off while the display is dimmed");
+    r = ls2stub::call(h.display, "/phoenix/report", "{\"state\":\"off\"}", "", SHELL);
+    ls2stub::release(r);
 
     // setState goes to the shell.
     r = ls2stub::call(h.display, "/control/setState", "{\"state\":\"on\"}", "com.palm.app.clock");
@@ -399,6 +449,12 @@ static void testService()
           "keys: the headset button's click, then the headset in and with its microphone on /headset");
     CHECK(join(replyField(switches, "key")) == "ringer,power" && svc.switchState("ringer") == "down",
           "keys: the ringer switch (silent) and Power on /switches");
+    svc.inputEvent({ EV_SW, SW_RFKILL_ALL, 1 });
+    CHECK(replyField(switches, "key").back() == "killswitch" && replyField(switches, "state").back() == "down"
+              && svc.switchState("killswitch") == "down",
+          "keys: the kill switch on is killswitch down on /switches");
+    svc.inputEvent({ EV_SW, SW_RFKILL_ALL, 0 });
+    CHECK(svc.switchState("killswitch") == "up", "keys: and off, up");
     CHECK(svc.headsetTimerMs() == HeadsetButton::DoublePressMs, "keys: waiting for a double click");
     svc.headsetTimeout();
     r = ls2stub::call(h.keys, "/switches/status", "{\"get\":\"headset-mic\"}", "com.palm.app.music");
@@ -441,6 +497,150 @@ static void testService()
     ls2stub::cancel(h.display, shell);
     for (LSMessage *m : { pub, priv, shell })
         ls2stub::release(m);
+}
+
+// ---- The notification light (docs/CLICKS-COMMUNICATOR.md, 2) ------------------------------
+
+static void testNotificationLight()
+{
+    const std::string root = fakeRoot();
+    // A multicolour LED with the pattern trigger, as Linux's leds-class-
+    // multicolor drivers have it (Documentation/leds/leds-class-multicolor.rst).
+    const std::string rgb = root + "/sys/class/leds/rgb:status";
+    mkdirs(rgb);
+    put(rgb + "/max_brightness", "255");
+    put(rgb + "/brightness", "0");
+    put(rgb + "/multi_index", "red green blue\n");
+    put(rgb + "/multi_intensity", "0 0 0");
+    put(rgb + "/trigger", "[none] timer oneshot pattern\n");
+    put(rgb + "/pattern", "");
+    put(rgb + "/repeat", "");
+    // A single-colour LED with only the timer trigger (the older Pre's).
+    const std::string white = root + "/sys/class/leds/white:status";
+    mkdirs(white);
+    put(white + "/max_brightness", "100");
+    put(white + "/brightness", "0");
+    put(white + "/trigger", "[none] timer\n");
+    put(white + "/delay_on", "0");
+    put(white + "/delay_off", "0");
+    // And one with no trigger to speak of.
+    const std::string plain = root + "/sys/class/leds/plain";
+    mkdirs(plain);
+    put(plain + "/max_brightness", "1");
+    put(plain + "/brightness", "0");
+    put(plain + "/trigger", "[none]\n");
+
+    CHECK(!NotificationLed(root, "", true).available(), "light: none without device.json's name (never guessed)");
+    CHECK(!NotificationLed(root, "missing", true).available() && !NotificationLed(root, "../leds", true).available(),
+          "light: not one that is not there, nor a path");
+    NotificationLed l(root, "rgb:status", true);
+    CHECK(l.available() && l.multicolor() && l.trigger() == NotificationLed::Pattern && l.maxBrightness() == 255,
+          "light: multicolour, with the pattern trigger");
+    CHECK(!NotificationLed(root, "rgb:status", false).multicolor(), "light: one colour when device.json does not say multicolor");
+    CHECK(l.intensities("#ff8000") == "255 128 0", "light: the colour in multi_index's order");
+
+    // The original's double pulse (CoreNaviManager.cpp:577-580) at 50%.
+    std::vector<NotificationLed::Step> pulse = { { 0, 150 }, { 1, 100 }, { 1, 150 }, { 0, 100 },
+                                                 { 0, 150 }, { 1, 100 }, { 1, 150 }, { 0, 3000 } };
+    CHECK(l.show("#00ff00", pulse, 0.5, true), "light: shows");
+    CHECK(get(rgb + "/trigger") == "pattern", "light: the pattern trigger");
+    CHECK(get(rgb + "/multi_intensity") == "0 255 0", "light: green written to multi_intensity");
+    CHECK(get(rgb + "/pattern") == "0 150 128 100 128 150 0 100 0 150 128 100 128 150 0 3000",
+          "light: the double pulse as the pattern trigger's pairs");
+    CHECK(get(rgb + "/repeat") == "-1", "light: for ever");
+    l.show("#0000ff", pulse, 1, false);
+    CHECK(get(rgb + "/repeat") == "1" && get(rgb + "/multi_intensity") == "0 0 255", "light: once, in blue");
+    l.show("#ffb000", {}, 0.5, true);
+    CHECK(get(rgb + "/trigger") == "none" && get(rgb + "/brightness") == "128", "light: steady (charging) at the brightness");
+    l.off();
+    CHECK(get(rgb + "/trigger") == "none" && get(rgb + "/brightness") == "0", "light: off");
+
+    NotificationLed w(root, "white:status", true);
+    CHECK(w.available() && !w.multicolor() && w.trigger() == NotificationLed::Timer,
+          "light: a single colour (no multi_intensity), the timer trigger");
+    w.show("#ff0000", pulse, 1, true);
+    CHECK(get(white + "/trigger") == "timer" && get(white + "/delay_on") == "500" && get(white + "/delay_off") == "3400"
+          && get(white + "/brightness") == "100", "light: the timer blinks as long as the pattern is lit");
+    NotificationLed p(root, "plain", false);
+    p.show("#ff0000", pulse, 0.5, true);
+    CHECK(p.trigger() == NotificationLed::None && get(plain + "/brightness") == "1", "light: no trigger: lit while pending");
+
+    // device.json's key.
+    const std::string cfg = root + "/device.json";
+    put(cfg, "{\"notificationLight\": {\"led\": \"rgb:status\", \"multicolor\": true}}");
+    DeviceConfig dc = DeviceConfig::load(cfg);
+    CHECK(dc.notificationLed == "rgb:status" && dc.notificationLedMulticolor, "light: device.json's notificationLight");
+    // (A real trigger file lists them all whatever is set; the fake's was
+    // overwritten above.)
+    put(rgb + "/trigger", "[none] timer oneshot pattern\n");
+    DeviceProbe probe(root, dc);
+    CHECK(probe.notificationLed && probe.notificationLed->dir() == rgb, "light: the probe takes the one named");
+    bool described = false;
+    for (const auto &line : probe.describe())
+        described = described || line == "notification light " + rgb + " multicolour, trigger pattern";
+    CHECK(described, "light: --probe says what it is");
+
+
+    // The program as the shell sends it.
+    LightProgram prog = lightProgram(Json::parse(
+        "{\"brightness\":0.5,\"entries\":[{\"color\":\"#FF0000\",\"steps\":[[0,10],[2,100]]},{\"color\":\"red\",\"steps\":[]}]}"));
+    CHECK(prog.entries.size() == 2 && prog.entries[0].color == "#ff0000" && prog.entries[1].color == "#ffffff",
+          "program: colours, a bad one white");
+    CHECK(prog.entries[0].steps.size() == 2 && prog.entries[0].steps[0].second == 50 && prog.entries[0].steps[1].first == 1,
+          "program: steps at least 50 ms, levels at most 1");
+    CHECK(lightProgram(Json::parse("{\"brightness\":0,\"entries\":[{\"color\":\"#ff0000\"}]}")).entries.empty(),
+          "program: no brightness is off");
+
+    // Over the bus: only the shell, and the LED follows.
+    LSError err;
+    LSErrorInit(&err);
+    DeviceService::Handles h;
+    LSRegister("com.palm.display", &h.display, &err);
+    LSRegister("com.palm.keys", &h.keys, &err);
+    LSRegister("com.palm.vibrate", &h.vibrate, &err);
+    LSRegister("com.palm.ambientLightSensor", &h.als, &err);
+    DeviceService::Hardware hw;
+    hw.notificationLed = &l;
+    DeviceConfig config;
+    DeviceService svc(h, hw, config);
+    CHECK(svc.attach(&err), "light service: registers");
+    LSMessage *r = ls2stub::call(h.display, "/phoenix/light", "{\"brightness\":1,\"entries\":[{\"color\":\"#ff0000\",\"steps\":[]}]}",
+                                 "com.example.app");
+    CHECK(!lastReply(r)["returnValue"].boolean() && get(rgb + "/brightness") == "0", "light service: only the shell sets it");
+    ls2stub::release(r);
+    r = ls2stub::call(h.display, "/phoenix/light",
+                      "{\"brightness\":0.5,\"entries\":[{\"color\":\"#00ffff\",\"steps\":[[0,150],[1,100],[1,150],[0,600]]}]}", "", SHELL);
+    CHECK(lastReply(r)["returnValue"].boolean() && lastReply(r)["available"].boolean() && lastReply(r)["multicolor"].boolean()
+          && lastReply(r)["trigger"].str() == "pattern", "light service: says what the light is");
+    CHECK(get(rgb + "/multi_intensity") == "0 255 255" && get(rgb + "/pattern") == "0 150 128 100 128 150 0 600"
+          && get(rgb + "/repeat") == "-1", "light service: one entry, its pattern for ever");
+    ls2stub::release(r);
+    // Two pending: each once, then the next (their colours in turn).
+    r = ls2stub::call(h.display, "/phoenix/light",
+                      "{\"brightness\":1,\"entries\":[{\"color\":\"#ff0000\",\"steps\":[[0,100],[1,100]]},"
+                      "{\"color\":\"#0000ff\",\"steps\":[[0,100],[1,100]]}]}", "", SHELL);
+    ls2stub::release(r);
+    CHECK(get(rgb + "/multi_intensity") == "255 0 0" && get(rgb + "/repeat") == "1", "light service: the first colour, once");
+    // Its cycle is under the least (1 s): the next after a second.
+    const gint64 until = g_get_monotonic_time() + 1300 * 1000;
+    while (g_get_monotonic_time() < until && get(rgb + "/multi_intensity") == "255 0 0")
+        g_main_context_iteration(nullptr, FALSE), g_usleep(10 * 1000);
+    CHECK(get(rgb + "/multi_intensity") == "0 0 255", "light service: then the second");
+    r = ls2stub::call(h.display, "/phoenix/light", "{\"entries\":[]}", "", SHELL);
+    ls2stub::release(r);
+    CHECK(get(rgb + "/brightness") == "0" && get(rgb + "/trigger") == "none", "light service: no entries, off");
+    // Without a light: the reply says so.
+    DeviceService::Hardware none;
+    DeviceService::Handles h2;
+    LSRegister("com.palm.display", &h2.display, &err);
+    LSRegister("com.palm.keys", &h2.keys, &err);
+    LSRegister("com.palm.vibrate", &h2.vibrate, &err);
+    LSRegister("com.palm.ambientLightSensor", &h2.als, &err);
+    DeviceService svc2(h2, none, config);
+    svc2.attach(&err);
+    r = ls2stub::call(h2.display, "/phoenix/light", "{\"entries\":[]}", "", SHELL);
+    CHECK(lastReply(r)["returnValue"].boolean() && !lastReply(r)["available"].boolean(), "light service: none on this device");
+    ls2stub::release(r);
 }
 
 // ---- Finding the hardware, and following it as it comes and goes ---------------------------
@@ -897,6 +1097,7 @@ int main()
     testOrientation();
     testHardware();
     testService();
+    testNotificationLight();
     testOrientationService();
     testBitmapsAndUevents();
     testProbe();

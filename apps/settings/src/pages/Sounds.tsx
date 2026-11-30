@@ -26,7 +26,7 @@
 // again every so many minutes until it is seen.
 
 import { useEffect, useRef, useState } from "react";
-import { audio, keyboardPrefs, system, withTapSounds, type AudioStream, type Ringtone, type SystemPreferences } from "@phoenix/luna";
+import { audio, keyboardPrefs, system, systemStatus, withTapSounds, type AudioStream, type Ringtone, type SystemPreferences, type SystemStatus } from "@phoenix/luna";
 import { useLuna } from "@phoenix/luna/react";
 import { Group, ListSelector, Note, Page, PageHeader, Row, Slider, ToggleButton } from "@phoenix/ui";
 
@@ -80,6 +80,9 @@ function StreamVolume({ title, stream }: { title: string; stream: AudioStream })
 
 export function SoundsPage() {
     const master = useLuna<{ volume: number; muted: boolean }>((cb, err) => audio.watchMaster(cb, err), []).value;
+    // The Communicator's kill switch on Do Not Disturb holds the mute on
+    // (DeviceKeys.held): it wins while set, so the toggle is held, and says why.
+    const held = useLuna<SystemStatus>((cb, err) => systemStatus.watch(cb, err), []).value?.keysAndSwitch?.held === "dnd";
     const prefs = useLuna<SystemPreferences>((cb, err) => system.watchPreferences(["systemSounds", "ringtone", "alerttone", "notificationtone", "x_palm_virtualkeyboard_prefs", "notificationRepeat"], cb, err), []).value ?? {};
     const [ringtones, setRingtones] = useState<Ringtone[]>([DEFAULT_RINGTONE]);
     useEffect(() => {
@@ -112,8 +115,8 @@ export function SoundsPage() {
         <Page>
             <PageHeader title="Sounds & Ringtones" icon="icons/sounds.png" />
             <Group>
-                <Row title="Mute all sounds">
-                    <ToggleButton value={!!master?.muted} disabled={!master} label="Mute all sounds" testId="mute-toggle"
+                <Row title="Mute all sounds" subtitle={held ? "On because of the kill switch" : undefined}>
+                    <ToggleButton value={!!master?.muted || held} disabled={!master || held} label="Mute all sounds" testId="mute-toggle"
                                   onChange={(v) => void audio.setMuted(v)} />
                 </Row>
             </Group>

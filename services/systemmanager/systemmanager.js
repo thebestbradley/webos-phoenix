@@ -181,10 +181,15 @@ function passcodeError(code, mode) {
 //   startup   {write(prefs)}   the start-up preferences file
 //   isShell   (sender) -> bool
 //   isKeyboard (sender) -> bool   the Phoenix keyboard (maliit-server)
+//   biometric  optional (event): the fingerprint service hears of the
+//              passcode: "matched" (the right one was entered), "changed",
+//              "removed" (com.webosphoenix.biometric phoenix/passcode; a
+//              finger stands in for the passcode only while it was entered
+//              lately, services/biometric/biometric.js)
 function createSystemManager(deps) {
     var watchers = { lockMode: [], lock: [], dock: [], system: [] };
     var shell = { deviceLocked: true, dockMode: false, orientation: { ui: "up", device: "up" }, ime: { visible: false },
-                  learnedWords: [], formFactor: "" };
+                  learnedWords: [], formFactor: "", gestureArea: false, keysAndSwitch: {} };
     var startupPrefs = {};
 
     function load() {
@@ -288,6 +293,8 @@ function createSystemManager(deps) {
                 }
                 save(s);
                 notifyLockMode();
+                if (deps.biometric)
+                    deps.biometric(mode === "none" ? "removed" : "changed");
                 return ok();
             });
         },
@@ -325,6 +332,8 @@ function createSystemManager(deps) {
                     notifyLockMode();
                 if (wipe)
                     deps.wipe();
+                if (good && l.lockMode !== "none" && deps.biometric)
+                    deps.biometric("matched");
                 return good ? ok({ succeeded: true }) : ok({ succeeded: false, lockedOut: false, retriesLeft: l.numRetries });
             });
         },
@@ -332,7 +341,8 @@ function createSystemManager(deps) {
         getDockModeStatus: function () { return Promise.resolve(ok({ enabled: shell.dockMode })); },
         getSystemStatus: function () {
             return Promise.resolve(ok({ ime: { visible: shell.ime.visible }, orientation: { ui: shell.orientation.ui, device: shell.orientation.device },
-                                        learnedWords: shell.learnedWords.slice(), formFactor: shell.formFactor }));
+                                        gestureArea: shell.gestureArea, learnedWords: shell.learnedWords.slice(), formFactor: shell.formFactor,
+                                        keysAndSwitch: Object.assign({}, shell.keysAndSwitch) }));
         },
         // The shell's state: {deviceLocked, dockMode, orientation: {ui,
         // device}, ime: {visible}, formFactor: "phone" | "tablet" (its
@@ -367,6 +377,26 @@ function createSystemManager(deps) {
             if ((p.formFactor === "phone" || p.formFactor === "tablet" || p.formFactor === "desktop") && p.formFactor !== shell.formFactor) {
                 shell.formFactor = p.formFactor;
                 changed.system = true;
+            }
+            // The device has a gesture area (Settings > Screen & Lock offers
+            // Advanced gestures by it), as the simulator's runtime keeps it.
+            if (typeof p.gestureArea === "boolean" && p.gestureArea !== shell.gestureArea) {
+                shell.gestureArea = p.gestureArea;
+                changed.system = true;
+            }
+            // The Communicator's keys and switch, from the shell's device.json
+            // (Settings > Screen & Lock > Keys and Switch), and what the kill
+            // switch holds on now (held: "dnd", "airplane", "": Settings shows
+            // those toggles held; DeviceKeys.held), as the simulator's runtime
+            // keeps them (Codex on #163: held was dropped here).
+            if (p.keysAndSwitch && typeof p.keysAndSwitch === "object") {
+                var dk = {};
+                ["promptKey", "clicksKey", "killSwitch"].forEach(function (k) { dk[k] = p.keysAndSwitch[k] === true; });
+                dk.held = p.keysAndSwitch.held === "dnd" || p.keysAndSwitch.held === "airplane" ? p.keysAndSwitch.held : "";
+                if (JSON.stringify(dk) !== JSON.stringify(shell.keysAndSwitch)) {
+                    shell.keysAndSwitch = dk;
+                    changed.system = true;
+                }
             }
             if (changed.lock) methods.getLockStatus().then(function (r) { notify("lock", r); });
             if (changed.dock) methods.getDockModeStatus().then(function (r) { notify("dock", r); });
@@ -441,7 +471,26 @@ function scryptKdf(crypto, params) {
     };
 }
 
+// The erase on a security policy's last try. The original asked the storage
+// daemon at once, nothing more asked of the user (Security::eraseDevice,
+// Security.cpp:420-432: com.palm.storage/erase/Wipe). Phoenix's is the reset
+// service's Erase All Content and Settings (services/reset, "Phoenix first":
+// storaged was LuneOS's): the policy is the confirmation, so the token its
+// first call answers with is passed straight back in the same path.
+// call(uri, params) -> Promise<payload>; -> the second answer, or the
+// refusal of the first.
+var RESET_ERASE = "luna://org.webosphoenix.service.reset/fullErase";
+function eraseDevice(call) {
+    return Promise.resolve(call(RESET_ERASE, {})).then(function (r) {
+        r = r || {};
+        if (r.returnValue === false && r.errorCode === 1 && typeof r.token === "string" && r.token)
+            return call(RESET_ERASE, { token: r.token });
+        return r;
+    });
+}
+
 module.exports = {
     SERVICE: SERVICE, POLICY_KIND: POLICY_KIND, METHODS: METHODS, STARTUP_KEYS: STARTUP_KEYS,
-    createSystemManager: createSystemManager, aggregatePolicy: aggregatePolicy, strength: strength, scryptKdf: scryptKdf
+    createSystemManager: createSystemManager, aggregatePolicy: aggregatePolicy, strength: strength, scryptKdf: scryptKdf,
+    eraseDevice: eraseDevice
 };

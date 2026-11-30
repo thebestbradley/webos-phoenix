@@ -84,13 +84,35 @@ Item {
     // configures it; --zoom: the screen shown smaller than its pixels.
     readonly property var simDeviceProfile: typeof simDevice !== "undefined" && simDevice && simDevice.id ? simDevice : null
     readonly property real zoom: typeof simZoom !== "undefined" && simZoom > 0 ? simZoom : 1
+    // The fingerprint reader phoenix-sim gives the runtime (host.json
+    // "fingerprint": the profile's device.json, or its own without
+    // --device): its sensor's name ("spacebar": the Communicator's), "" none.
+    readonly property bool hasFingerprint: typeof simFingerprint !== "undefined" && !!simFingerprint && simFingerprint.sensor !== undefined
+    readonly property string fingerprintSensor: hasFingerprint ? String(simFingerprint.sensor || "") : ""
+    // The panel's pixels per mm (its diagonal), and a keyboard under the
+    // screen in those pixels (phoenix-sim makes the window that much
+    // taller: sim/main.cpp).
+    readonly property real panelPixelsPerMm: simDeviceProfile
+        ? Math.sqrt(Math.pow(simDeviceProfile.panel.width, 2) + Math.pow(simDeviceProfile.panel.height, 2)) / simDeviceProfile.diagonal / 25.4 : 0
+    readonly property int keyboardHeight: simDeviceProfile && simDeviceProfile.keyboard
+        ? Math.round(simDeviceProfile.keyboard.height * panelPixelsPerMm) : 0
     // The device's buttons: a profile's (device-profiles.json, and the
     // ringer switch where its device.json has one), else all of them.
+    // A touch on the fingerprint reader (Device > Fingerprint): heard by
+    // whoever reads it (the lock screen, the approval sheet, Settings
+    // enrolling); a sensor no one reads ignores it.
+    function fingerprintTouch(kind) {
+        if (!windows.fingerprintTouch(kind))
+            console.info("phoenix-sim: nothing is reading the fingerprint reader now");
+    }
     function hasButton(id) {
         if (!simDeviceProfile)
             return true;
         if (id === "ringer")
             return DeviceConfig.hasRingerSwitch;
+        // A keyboard built in is never attached or detached.
+        if (id === "keyboard")
+            return !DeviceConfig.builtInKeyboard;
         if (id === "power" || id === "volumeUp" || id === "volumeDown")
             return (simDeviceProfile.buttons || []).indexOf(id) >= 0;
         return true;
@@ -128,7 +150,7 @@ Item {
     // The screen (upright, legacy pixels) at this size; the window turns it
     // as the device is held.
     function resizeScreen(width, height) {
-        var w = Math.round(width * shell.effectiveDensity * root.zoom), h = Math.round(height * shell.effectiveDensity * root.zoom);
+        var w = Math.round(width * shell.effectiveDensity * root.zoom), h = Math.round((height * shell.effectiveDensity + root.keyboardHeight) * root.zoom);
         if (sideways) {
             var t = w;
             w = h;
@@ -178,14 +200,52 @@ Item {
         + (zoom !== 1 ? qsTr(", shown at %1%").arg(Math.round(zoom * 100)) : "")
     onScreenInfoChanged: if (typeof simChrome !== "undefined" && simChrome) simChrome.setScreenInfo(screenInfo)
 
+    // The device as held: its screen, and below it the keyboard a --device
+    // profile has (device-profiles.json "keyboard": the Clicks
+    // Communicator's), turned together.
     Item {
-        id: device
+        id: handset
         anchors.centerIn: parent
-        // The screen at its own pixels, shown at --zoom on the monitor.
+        // At the device's own pixels, shown at --zoom on the monitor.
         width: (root.sideways ? root.height : root.width) / root.zoom
         height: (root.sideways ? root.width : root.height) / root.zoom
         scale: root.zoom
         rotation: -root.deviceAngle
+
+    SimHardwareKeyboard {
+        id: hardwareKeyboardDrawing
+        objectName: "simHardwareKeyboard"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        visible: root.keyboardHeight > 0
+        height: root.keyboardHeight
+        shell: shell
+        pixelsPerMm: root.panelPixelsPerMm
+        keyboardWidthMm: root.simDeviceProfile && root.simDeviceProfile.keyboard ? root.simDeviceProfile.keyboard.width : 0
+        layout: status.hardwareKeyboardPrefs && status.hardwareKeyboardPrefs.layout ? status.hardwareKeyboardPrefs.layout : "auto"
+        keySurface: Object.keys(DeviceConfig.keySurface).length > 0
+        orange: DeviceConfig.orangeKey !== ""
+        fingerprintSensor: root.fingerprintSensor === "spacebar"
+        fingerprintMode: windows.fingerprintMode
+        fingerprintDown: windows.fingerprintDown
+    }
+    // Its Orange characters, where the device's device.json has none (the
+    // Communicator's legends are not known yet: SimHardwareKeyboard).
+    Binding {
+        target: shell.keyboardAccess
+        property: "alternates"
+        value: hardwareKeyboardDrawing.alternates
+        when: root.keyboardHeight > 0 && Object.keys(DeviceConfig.keyboardAlternates).length === 0
+    }
+
+    Item {
+        id: device
+        // The screen at its own pixels.
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: parent.height - root.keyboardHeight
 
         Shell {
             id: shell
@@ -233,11 +293,20 @@ Item {
                 // time, before the system UI's page reports them: the boot
                 // animation (its style, its pace) starts with the first frame.
                 tweaks: root.savedTweaks()
+                killSwitch: root.savedValue("device/killSwitch") === "on" ? "on" : "off"
+                killSwitchApplied: root.savedValue("device/killSwitchApplied")
+                killSwitchPrior: root.savedValue("device/killSwitchPrior")
                 // The language and region as last reported (system/localeInfo),
                 // as LunaSysMgr read localeInfo at boot (LocalePreferences.cpp:236-299):
                 // the shell starts in the device's language.
                 localeInfo: root.savedLocaleInfo()
                 reduceMotion: typeof simSettings !== "undefined" && !!simSettings && simSettings.value("accessibility/reduceMotion") === "1"
+                // ... and Text size, Bold text and High contrast, so the
+                // first frame's text is already the right size and colour.
+                textSize: typeof simSettings !== "undefined" && !!simSettings && Number(simSettings.value("accessibility/textSize")) > 0
+                          ? Number(simSettings.value("accessibility/textSize")) : 100
+                boldText: typeof simSettings !== "undefined" && !!simSettings && simSettings.value("accessibility/boldText") === "1"
+                highContrast: typeof simSettings !== "undefined" && !!simSettings && simSettings.value("accessibility/highContrast") === "1"
             }
         }
 
@@ -404,6 +473,7 @@ Item {
             }
         }
     }
+    }
     // The mask's outline (SVG): the screen's rectangle, and inside it the
     // rounded rectangle the panel shows (even-odd: the corners between them
     // are filled), then each cutout (filled).
@@ -458,6 +528,42 @@ Item {
             color: "#777777"
             font.family: Theme.fontFamily
             font.pixelSize: 13
+        }
+    }
+    // Over the dark screen: the device's own edge, turned and zoomed with
+    // it (handset), where the notification light shows while the screen is
+    // off.
+    Item {
+        anchors.centerIn: parent
+        width: handset.width
+        height: handset.height
+        scale: handset.scale
+        rotation: handset.rotation
+        // The notification light, on the edge its profile puts it, for a
+        // device whose device.json has one (DeviceConfig.hasNotificationLight):
+        // the Communicator's Signal Light on its side (SimNotificationLight).
+        SimNotificationLight {
+            id: notificationLightDrawing
+            objectName: "simNotificationLight"
+            visible: DeviceConfig.hasNotificationLight
+            program: windows.notificationLightProgram
+            multicolor: DeviceConfig.notificationLight.multicolor !== false
+            edge: root.simDeviceProfile && root.simDeviceProfile.light ? root.simDeviceProfile.light.edge || "right" : "right"
+            at: root.simDeviceProfile && root.simDeviceProfile.light && typeof root.simDeviceProfile.light.at === "number"
+                ? root.simDeviceProfile.light.at * (root.height - root.keyboardHeight) / Math.max(1, root.height) : 0.2
+            pixelsPerMm: root.panelPixelsPerMm > 0 ? root.panelPixelsPerMm : 10
+        }
+        // The kill switch, on the edge its profile puts it (switch), for a
+        // device whose device.json has one: its position always in sight,
+        // orange while on (Device > Clicks Keys > Kill Switch On).
+        SimKillSwitch {
+            objectName: "simKillSwitch"
+            visible: DeviceConfig.hasKillSwitch
+            on: status.killSwitch === "on"
+            edge: root.simDeviceProfile && root.simDeviceProfile["switch"] ? root.simDeviceProfile["switch"].edge || "left" : "left"
+            at: root.simDeviceProfile && root.simDeviceProfile["switch"] && typeof root.simDeviceProfile["switch"].at === "number"
+                ? root.simDeviceProfile["switch"].at * (root.height - root.keyboardHeight) / Math.max(1, root.height) : 0.2
+            pixelsPerMm: root.panelPixelsPerMm > 0 ? root.panelPixelsPerMm : 10
         }
     }
 
@@ -633,6 +739,46 @@ Item {
         }
     }
 
+    // The kill switch stays where it was left, as a switch does: its
+    // position, what the shell did with it (killSwitchApplied) and the
+    // setting as it was before (killSwitchPrior) are kept for the next start
+    // (device/killSwitch, device/killSwitchApplied, device/killSwitchPrior),
+    // so a start applies the position (DeviceKeys) as a boot does.
+    function setKillSwitch(on) {
+        status.killSwitch = on ? "on" : "off";
+        if (typeof simSettings !== "undefined" && simSettings)
+            simSettings.setValue("device/killSwitch", status.killSwitch);
+    }
+    Connections {
+        target: status
+        function onKillSwitchAppliedChanged() {
+            if (typeof simSettings !== "undefined" && simSettings)
+                simSettings.setValue("device/killSwitchApplied", status.killSwitchApplied);
+        }
+        function onKillSwitchPriorChanged() {
+            if (typeof simSettings !== "undefined" && simSettings)
+                simSettings.setValue("device/killSwitchPrior", status.killSwitchPrior);
+        }
+    }
+    // The Communicator's Prompt Key and Clicks Key, pressed (down) or let go
+    // as the device's keyboard sends them: a key event with the key's scan
+    // code through the platform's queue (KeyInjector.sendHardwareKey), so it
+    // meets every filter a real one does (UserActivity with the screen
+    // off, SystemKeys); calling the shell's functions directly hid that the
+    // keys went nowhere with the screen off. A profile whose code is not
+    // known (0) still presses them, directly.
+    function deviceKey(which, down) {
+        var scanCode = which === "prompt" ? shell.deviceKeys.promptScanCode : shell.deviceKeys.clicksScanCode;
+        if (scanCode > 0)
+            KeyInjector.sendHardwareKey(shell, down, Qt.Key_unknown, 0, "", false, scanCode);
+        else if (which === "prompt")
+            shell.promptKey(down);
+        else if (down)
+            shell.clicksKey();
+    }
+    function savedValue(key) {
+        return typeof simSettings !== "undefined" && simSettings ? String(simSettings.value(key) || "") : "";
+    }
     // localeInfo as last reported (system/localeInfo), or null (en-US).
     function savedLocaleInfo() {
         if (typeof simSettings === "undefined" || !simSettings)
@@ -712,6 +858,12 @@ Item {
                 simSettings.setValue("system/tweaks", JSON.stringify(s.tweaks));
             if (s.reduceMotion !== undefined && typeof simSettings !== "undefined")
                 simSettings.setValue("accessibility/reduceMotion", s.reduceMotion ? "1" : "0");
+            if (typeof s.textSize === "number" && typeof simSettings !== "undefined")
+                simSettings.setValue("accessibility/textSize", String(Math.round(s.textSize)));
+            if (s.boldText !== undefined && typeof simSettings !== "undefined")
+                simSettings.setValue("accessibility/boldText", s.boldText ? "1" : "0");
+            if (s.highContrast !== undefined && typeof simSettings !== "undefined")
+                simSettings.setValue("accessibility/highContrast", s.highContrast ? "1" : "0");
             if (s.localeInfo && typeof simSettings !== "undefined")
                 simSettings.setValue("system/localeInfo", JSON.stringify(s.localeInfo));
         }
@@ -1085,6 +1237,30 @@ Item {
         { id: "ringer", menu: "device", text: qsTr("Ringer Switch Off (Silent)"), keys: ["Ctrl+Shift+R"], icon: "ringer",
           run: function () { status.ringerSwitch = status.ringerSwitch === "down" ? "up" : "down"; },
           checked: function () { return status.ringerSwitch === "down"; } },
+        // The Clicks Communicator's keys and switch (DeviceKeys.qml; docs/
+        // CLICKS-COMMUNICATOR.md 4), where the --device profile has them.
+        // Ctrl with a function key, never Alt or Shift: those are its
+        // keyboard's Orange and Shift, which latch (a shortcut's key no
+        // longer counts as alone since KeyboardAccess sees ShortcutOverride,
+        // but a function key with Ctrl stays clear of them either way).
+        { id: "promptPress", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Press Prompt Key"), keys: ["Ctrl+F1"],
+          tip: qsTr("A tap: the Assistant opens listening, and stops when you stop speaking"),
+          enabled: function () { return DeviceConfig.hasPromptKey; },
+          run: function () { root.deviceKey("prompt", true); root.deviceKey("prompt", false); } },
+        { id: "promptHold", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Hold Prompt Key"), keys: ["Ctrl+F3"],
+          tip: qsTr("Held down until chosen again: push to talk; let go, what was said is asked"),
+          enabled: function () { return DeviceConfig.hasPromptKey; },
+          run: function () { root.deviceKey("prompt", !shell.deviceKeys.promptDown); },
+          checked: function () { return shell.deviceKeys.promptDown; } },
+        { id: "clicksPress", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Press Clicks Key"), keys: ["Ctrl+F9"],
+          tip: qsTr("The shortcut chosen in Settings > Screen & Lock > Keys and Switch (the flashlight unless changed)"),
+          enabled: function () { return DeviceConfig.hasClicksKey; },
+          run: function () { root.deviceKey("clicks", true); root.deviceKey("clicks", false); } },
+        { id: "killSwitch", menu: "device", submenu: qsTr("Clicks Keys"), text: qsTr("Kill Switch On"), keys: ["Ctrl+F12"],
+          tip: qsTr("The switch's position: on does what Settings > Screen & Lock > Keys and Switch says (Do Not Disturb unless changed)"),
+          enabled: function () { return DeviceConfig.hasKillSwitch; },
+          run: function () { root.setKillSwitch(status.killSwitch !== "on"); },
+          checked: function () { return status.killSwitch === "on"; } },
         { separator: true, menu: "device" },
         { id: "rotateLeft", menu: "device", text: qsTr("Rotate Left"), keys: ["Ctrl+Left"], icon: "rotate-left",
           tip: qsTr("A quarter turn counter-clockwise"), run: function () { root.turnDevice(1); } },
@@ -1106,12 +1282,48 @@ Item {
         { id: "keyboard", menu: "device", text: qsTr("Attach or Detach Hardware Keyboard"), keys: ["Ctrl+Shift+K"], icon: "keyboard",
           tip: qsTr("Attached, the on-screen keyboard stays down when a text field takes the focus"),
           label: function () { return status.hardwareKeyboard ? qsTr("Detach Hardware Keyboard") : qsTr("Attach Hardware Keyboard"); },
+          // Not a keyboard built into the device (DeviceConfig.builtInKeyboard).
+          enabled: function () { return !DeviceConfig.builtInKeyboard; },
           run: function () { status.hardwareKeyboard = !status.hardwareKeyboard; } },
         // The on-screen keyboard up or down. It types into the field with
         // the focus (as on the device, it has nothing to type into
         // otherwise), so with none Just Type opens, its field focused (not
         // over the lock screen, where only its PIN or password field takes
         // the keyboard, nor in First Use).
+        // The notification light (SimNotificationLight): one pulse in its
+        // default colour, whatever the screen, for a device that has one.
+        { id: "lightTest", menu: "device", submenu: qsTr("Notification Light"), text: qsTr("Test Pulse"),
+          tip: qsTr("The notification light pulses once (a device whose profile has one: --device clicks-communicator)"),
+          enabled: function () { return DeviceConfig.hasNotificationLight; },
+          run: function () { shell.notificationLight.testPulse(""); } },
+        { id: "lightSeen", menu: "device", submenu: qsTr("Notification Light"), text: qsTr("Mark Notifications Seen"),
+          tip: qsTr("Clear what the light shows, as unlocking does"),
+          enabled: function () { return DeviceConfig.hasNotificationLight; },
+          run: function () { shell.notificationLight.seen(); } },
+        // The fingerprint reader (the runtime's com.webosphoenix.biometric
+        // over the simulator's fake one): a finger it has, one it does not,
+        // and lifting it (an enrolment wants a lift between touches).
+        { id: "fingerprintEnrolled", menu: "device", submenu: qsTr("Fingerprint"), text: qsTr("Touch with Enrolled Finger"), keys: ["Ctrl+F2"],
+          tip: qsTr("A finger the reader has: unlocks, approves; while enrolling, one more touch"),
+          enabled: function () { return root.hasFingerprint; },
+          run: function () { root.fingerprintTouch("enrolled"); } },
+        { id: "fingerprintUnknown", menu: "device", submenu: qsTr("Fingerprint"), text: qsTr("Touch with Unknown Finger"), keys: ["Ctrl+F4"],
+          tip: qsTr("A finger the reader does not have: not recognized (five in a row and the passcode is needed)"),
+          enabled: function () { return root.hasFingerprint; },
+          run: function () { root.fingerprintTouch("unknown"); } },
+        { id: "fingerprintLift", menu: "device", submenu: qsTr("Fingerprint"), text: qsTr("Lift Finger"), keys: ["Ctrl+F6"],
+          tip: qsTr("The finger off the sensor"),
+          enabled: function () { return root.hasFingerprint; },
+          run: function () { windows.fingerprintLift(); } },
+        { id: "fingerprintApproval", menu: "device", submenu: qsTr("Fingerprint"), text: qsTr("Ask for Approval"),
+          tip: qsTr("Settings asks for the user's approval, as an app would (com.webosphoenix.biometric authenticate): the system's sheet"),
+          enabled: function () { return root.hasFingerprint; },
+          run: function () {
+              windows.lunaCallAs("org.webosphoenix.settings", "luna://com.webosphoenix.biometric/authenticate",
+                                 { reason: qsTr("Test the approval sheet") }, function (r) {
+                  console.info("phoenix-sim: the approval answered " + JSON.stringify(r));
+              });
+          } },
         { id: "virtualKeyboard", menu: "device", text: qsTr("Show or Hide Virtual Keyboard"), keys: ["Ctrl+Shift+O"], icon: "keyboard-show",
           tip: qsTr("The on-screen keyboard; with no text field in use, Just Type opens with it"),
           label: function () { return shell.keyboardOpen ? qsTr("Hide Virtual Keyboard") : qsTr("Show Virtual Keyboard"); },
@@ -1468,7 +1680,7 @@ Item {
                                    "capturepreview", "justtype", "keyboard", "clipstrip", "assistant", "assistantbird", "assistantbirds", "assistantbirdmoves",
                                    "wakeword", "wakewordlocked", "modal", "systemmenu", "empty",
                                    "airpods", "airpodsbattery", "airpodsmenu", "airpodssettings", "trackeralert",
-                                   "notice", "noticealert"]
+                                   "notice", "noticealert", "notificationlight", "fingerprint"]
     readonly property string scene: typeof simScene !== "undefined" ? simScene : ""
     // --scene modal: once Memos is maximized.
     Timer {
@@ -1919,6 +2131,10 @@ Item {
     Connections {
         target: windows
         function onPreferencesReported(p) {
+            // Reset All Settings while the kill switch is on: the runtime's
+            // reset gives the switch's prior (SimSystemStatus).
+            if (typeof p.killSwitchPrior === "string")
+                status.killSwitchPriorReported(p.killSwitchPrior);
             if (typeof simSettings === "undefined" || p.firstUseComplete === undefined)
                 return;
             simSettings.setValue("firstuse/done", p.firstUseComplete ? "1" : "");
@@ -2003,6 +2219,12 @@ Item {
         pushOrientation();
         // Settings offers Advanced gestures where there is a gesture area.
         windows.pushSystemStatus({ gestureArea: Theme.gestureAreaHeight > 0 });
+        // ... and Keys and Switch where the device has them (DeviceKeys).
+        windows.pushSystemStatus({ keysAndSwitch: shell.deviceKeys.capabilities });
+        // (Again as what the kill switch holds changes: Settings shows it held.)
+        shell.deviceKeys.capabilitiesChanged.connect(function () {
+            windows.pushSystemStatus({ keysAndSwitch: shell.deviceKeys.capabilities });
+        });
         // The accessories (none at boot) and what the device is: Settings
         // offers tethering on phones.
         windows.pushSystemStatus({ gamepads: [], usbDrives: [] });
@@ -2120,6 +2342,12 @@ Item {
             return shell.unlock();
         if (scene === "firstuse")
             return shell.startFirstUse();
+        // Fingerprint (docs/CLICKS-COMMUNICATOR.md, 3): Settings alone, once
+        // the system UI's page (the runtime's services) is up: sceneFingerprint.
+        if (scene === "fingerprint") {
+            shell.unlock();
+            return sceneFingerprint.start();
+        }
         if (scene !== "locked" && scene !== "pin" && scene !== "emergency" && scene !== "notifystackslocked")
             shell.unlock();
         // Real apps where the simulator has them (Memos, Calculator), placeholders otherwise.
@@ -2266,6 +2494,21 @@ Item {
             shell.notifications.bannerActive = false;
             if (scene === "notifystacks")
                 shell.notifications.dashboardOpen = true;
+        } else if (scene === "notificationlight") {
+            // The notification light (docs/CLICKS-COMMUNICATOR.md, 2): a text
+            // from a contact with a purple light colour and a missed call,
+            // then the screen off: the light pulses their colours in turn.
+            // For the picture the drawing holds the first pulse's peak
+            // (SimNotificationLight.frozenAt); --device clicks-communicator
+            // draws it on the side.
+            windows.notify(windows.appIdByTitle("Messaging"), "Ada Palmer", "Are you up?", { threadId: "demo-ada" },
+                           { group: "demo-ada", lightColor: "#af52de", lightKind: "message" });
+            windows.notify(windows.appIdByTitle("Phone"), "Marcus Reyes", "Missed call", { action: "missedcalls" },
+                           { group: "missed-calls", lightKind: "missedCall" });
+            shell.notifications.bannerActive = false;
+            notificationLightDrawing.frozenAt = 250;
+            shell.lock();
+            shell.display.turnOff();
         } else if (scene === "pin" || scene === "emergency") {
             // The PIN panel as it asks for the passcode (nothing is set: the
             // scene only shows it); "emergency" then taps its Emergency Call.
@@ -2550,6 +2793,31 @@ Item {
         onTriggered: shell.captureThumbnail.open()
     }
 
+    // --scene fingerprint, once luna-systemui is up (as sceneNotice below).
+    Timer {
+        id: sceneFingerprint
+        interval: 1200
+        // A PIN (2580, when none is set) entered once, as after a start,
+        // then Settings > Screen & Lock > Fingerprints, which asks for it;
+        // Device > Fingerprint (Ctrl+F2, Ctrl+F6) enrols.
+        onTriggered: {
+            if (!windows.systemUiLoaded)
+                return restart();
+            windows.lunaCall("luna://com.palm.systemmanager/getDeviceLockMode", {}, function (m) {
+                var go = function () {
+                    windows.lunaCall("luna://com.palm.systemmanager/matchDevicePasscode", { passCode: "2580" }, function () {
+                        var uid = windows.launch("org.webosphoenix.settings", "", { page: "screen", section: "fingerprints" });
+                        if (uid)
+                            shell.cardView.maximize(uid);
+                    });
+                };
+                if (m && m.lockMode === "none")
+                    windows.lunaCall("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: "2580" }, go);
+                else
+                    go();
+            });
+        }
+    }
     // Once luna-systemui is up and listening (its page loads after the
     // scene starts on a busy computer), as Simulate > Low Battery does.
     // --scene notice: com.palm.update reads the sample notices feed

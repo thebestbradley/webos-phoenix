@@ -31,6 +31,7 @@ function world(opts: Any = {}) {
     const wipes: number[] = [];
     const startup: Any[] = [];
     const docs: Any[] = opts.policies || [];
+    const biometric: string[] = [];
     const m = sm.createSystemManager({
         state: { load: () => (saved ? JSON.parse(JSON.stringify(saved)) : null), save: (o: Any) => { saved = JSON.parse(JSON.stringify(o)); } },
         policies: () => Promise.resolve(docs),
@@ -39,10 +40,11 @@ function world(opts: Any = {}) {
         wipe: () => wipes.push(now),
         startup: { write: (o: Any) => startup.push(o) },
         isShell: (s: string) => s === "com.webos.surfacemanager",
-        isKeyboard: (s: string) => s.startsWith("com.webos.service.ime")
+        isKeyboard: (s: string) => s.startsWith("com.webos.service.ime"),
+        biometric: (e: string) => biometric.push(e)
     });
     return { m, call: (name: string, p: Any = {}, sender = "com.example.app") => m.methods[name](p, sender) as Promise<Any>,
-             saved: () => saved, wipes, startup, docs, advance: (ms: number) => { now += ms; } };
+             saved: () => saved, wipes, startup, docs, biometric, advance: (ms: number) => { now += ms; } };
 }
 
 describe("the device lock", () => {
@@ -140,6 +142,19 @@ describe("the device lock", () => {
         expect(sm.aggregatePolicy([])).toBe(null);
     });
 
+    // The fingerprint service (services/biometric) takes a finger only while
+    // the passcode was entered lately, and never once it changed.
+    it("tells the fingerprint service of the passcode: matched, changed, removed", async () => {
+        const w = world();
+        await w.call("matchDevicePasscode", { passCode: "" });
+        expect(w.biometric).toEqual([]);
+        await w.call("setDevicePasscode", { lockMode: "pin", passCode: "4711" });
+        await w.call("matchDevicePasscode", { passCode: "0000" });
+        await w.call("matchDevicePasscode", { passCode: "4711" });
+        await w.call("setDevicePasscode", { lockMode: "none", oldPasscode: "4711" });
+        expect(w.biometric).toEqual(["changed", "matched", "removed"]);
+    });
+
     it("tells subscribers when the lock mode changes", async () => {
         const w = world();
         const heard: Any[] = [];
@@ -173,8 +188,8 @@ describe("the shell's state, for the apps", () => {
                      "com.webos.surfacemanager");
         await new Promise((r) => setTimeout(r, 0));
         expect(locks).toEqual([{ returnValue: true, locked: false }]);
-        expect(systems.at(-1)).toEqual({ returnValue: true, ime: { visible: true }, orientation: { ui: "left", device: "left" }, learnedWords: [],
-                                         formFactor: "" });
+        expect(systems.at(-1)).toEqual({ returnValue: true, ime: { visible: true }, orientation: { ui: "left", device: "left" }, gestureArea: false,
+                                         learnedWords: [], formFactor: "", keysAndSwitch: {} });
         expect((await w.call("getDockModeStatus")).enabled).toBe(false);
         // The same again: no news.
         await w.call("phoenix/report", { deviceLocked: false }, "com.webos.surfacemanager");
@@ -190,6 +205,24 @@ describe("the shell's state, for the apps", () => {
         await new Promise((r) => setTimeout(r, 0));
         expect(systems.length).toBe(before);
         expect((await w.call("getSystemStatus")).formFactor).toBe("tablet");
+        // The Communicator's keys and switch (Settings > Screen & Lock > Keys
+        // and Switch): booleans only, and what the kill switch holds
+        // ("dnd", "airplane" or ""), a change to it alone heard.
+        await w.call("phoenix/report", { keysAndSwitch: { promptKey: true, clicksKey: true, killSwitch: true, extra: true } },
+                     "com.webos.surfacemanager");
+        expect((await w.call("getSystemStatus")).keysAndSwitch).toEqual({ promptKey: true, clicksKey: true, killSwitch: true, held: "" });
+        const n = systems.length;
+        await w.call("phoenix/report", { keysAndSwitch: { promptKey: true, clicksKey: true, killSwitch: true, held: "airplane" } },
+                     "com.webos.surfacemanager");
+        await new Promise((r) => setTimeout(r, 0));
+        expect(systems.length).toBe(n + 1);
+        expect(systems.at(-1).keysAndSwitch.held).toBe("airplane");
+        await w.call("phoenix/report", { keysAndSwitch: { promptKey: true, clicksKey: true, killSwitch: true, held: "camera" } },
+                     "com.webos.surfacemanager");
+        expect((await w.call("getSystemStatus")).keysAndSwitch.held).toBe("");
+        // The gesture area (Settings > Screen & Lock > Advanced gestures).
+        await w.call("phoenix/report", { gestureArea: true }, "com.webos.surfacemanager");
+        expect((await w.call("getSystemStatus")).gestureArea).toBe(true);
     });
 });
 
@@ -233,5 +266,36 @@ describe("the shell's start-up preferences", () => {
         expect(tweakKeys).toEqual(runtimeKeys);
         expect(sm.STARTUP_KEYS).toEqual(tweakKeys.concat(["rotationLock"]));
         expect(lsm).toContain('var startupFile = "/var/lib/phoenix/systemmanager/startup.json";');
+    });
+});
+
+// A security policy's last try (Security::eraseDevice, Security.cpp:420-432,
+// which asked the storage daemon's erase/Wipe at once, no question asked):
+// Phoenix's reset service's fullErase, its token taken in the same path.
+describe("the wipe on a policy's last try", () => {
+    it("asks org.webosphoenix.service.reset/fullErase, then confirms it with the token, and never com.palm.storage", async () => {
+        const calls: { uri: string; params: Any }[] = [];
+        const call = (uri: string, params: Any) => {
+            calls.push({ uri, params });
+            return Promise.resolve(params.token
+                ? { returnValue: true, level: "fullErase", restarting: true }
+                : { returnValue: false, errorCode: 1, errorText: "Confirm", token: "t-1", expiresIn: 60000 });
+        };
+        const r = await sm.eraseDevice(call);
+        expect(r).toMatchObject({ returnValue: true, restarting: true });
+        expect(calls).toEqual([
+            { uri: "luna://org.webosphoenix.service.reset/fullErase", params: {} },
+            { uri: "luna://org.webosphoenix.service.reset/fullErase", params: { token: "t-1" } },
+        ]);
+        const src = fs.readFileSync(path.join(HERE, "service.js"), "utf8");
+        expect(src).not.toMatch(/com\.palm\.storage/);
+        expect(src).toMatch(/sm\.eraseDevice\(/);
+    });
+
+    it("says so when the reset service refuses, without a second call", async () => {
+        const calls: string[] = [];
+        const r = await sm.eraseDevice((uri: string) => { calls.push(uri); return Promise.resolve({ returnValue: false, errorCode: 3, errorText: "Not permitted" }); });
+        expect(r).toMatchObject({ returnValue: false, errorCode: 3 });
+        expect(calls.length).toBe(1);
     });
 });

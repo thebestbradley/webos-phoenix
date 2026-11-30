@@ -1,0 +1,38 @@
+{
+    "formFactor": "phone",
+    "density": 2.25,
+    "hardwareHomeButton": false,
+    "hardwareKeyboard": {
+        "builtIn": true,
+        "layouts": ["qwerty", "qwertz", "azerty", "korean", "arabic"],
+        "orangeKey": "alt",
+        "symKey": ""
+    },
+    "keySurface": {
+        "name": "",
+        "kind": "auto",
+        "unitsPerMm": 0,
+        "notchMm": 2,
+        "grab": true
+    },
+    "keyboardBacklight": "",
+    "notificationLight": {
+        "led": "",
+        "multicolor": true
+    },
+    "fingerprint": {
+        "backend": "halium",
+        "sensor": "spacebar"
+    },
+    "promptKey": {
+        "code": 583
+    },
+    "clicksKey": {
+        "code": 148
+    },
+    "killSwitch": {
+        "type": "EV_SW",
+        "code": 14,
+        "onValue": 1
+    }
+}

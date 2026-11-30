@@ -5,7 +5,7 @@
 // setstate {offlineMode} / getstatus; radios: wifi getstatus, bluetooth2
 // adapter/getStatus.
 
-import { bluetooth, connection, wifi, type BluetoothAdapter, type ConnectionStatus, type WifiStatus } from "@phoenix/luna";
+import { bluetooth, connection, systemStatus, wifi, type BluetoothAdapter, type ConnectionStatus, type SystemStatus, type WifiStatus } from "@phoenix/luna";
 import { useLuna } from "@phoenix/luna/react";
 import { Group, Note, Page, PageHeader, Row, ToggleButton } from "@phoenix/ui";
 
@@ -14,13 +14,16 @@ export function AirplanePage() {
     const wifiStatus = useLuna<WifiStatus>((cb, err) => wifi.watchStatus(cb, err), []).value;
     const bt = useLuna<BluetoothAdapter | null>((cb, err) => bluetooth.watchAdapter(cb, err), []).value;
     const on = cm?.offlineMode === "enabled";
+    // The Communicator's kill switch holding it on (DeviceKeys.held): it
+    // wins while set, so the toggle is held, and says why.
+    const held = useLuna<SystemStatus>((cb, err) => systemStatus.watch(cb, err), []).value?.keysAndSwitch?.held === "airplane";
     const wifiOn = wifiStatus ? wifiStatus.status !== "serviceDisabled" : false;
     return (
         <Page>
             <PageHeader title="Airplane Mode" icon="icons/airplane.png" />
             <Group>
-                <Row title="Airplane Mode">
-                    <ToggleButton value={on} disabled={!cm} label="Airplane Mode" testId="airplane-toggle"
+                <Row title="Airplane Mode" subtitle={held ? "On because of the kill switch" : undefined}>
+                    <ToggleButton value={on || held} disabled={!cm || held} label="Airplane Mode" testId="airplane-toggle"
                                   onChange={(v) => void connection.setAirplaneMode(v)} />
                 </Row>
             </Group>
