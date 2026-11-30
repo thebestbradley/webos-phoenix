@@ -36,6 +36,8 @@ Item {
     // A key typed opened the panel (typeKey): the screen comes on, if it
     // was off or dimmed, to show it.
     signal wakeRequested
+    // Each banner told to a screen reader (_announceBanner), with what it said.
+    signal announced(string text)
 
     onLockedChanged: {
         if (locked) {
@@ -273,6 +275,21 @@ Item {
     readonly property bool _covered: unlockPanel.shown || dialogState !== ""
     readonly property bool _alertsShown: locked && !dockMode && showAlertsWhenLocked && !alertShown && !_covered
     readonly property bool bannerShown: _alertsShown && bannerActive
+    // A banner as it starts to show (Notifications.bannerStarted), told to
+    // a screen reader as the lock screen shows it: its private text with
+    // Show previews off ("New Message"), nothing with Show notifications
+    // when locked off or while the banner is hidden (a popup alert, the
+    // unlock panel), as VoiceOver reads iOS's lock-screen notifications.
+    function announceBanner() {
+        if (!bannerShown)
+            return;
+        var text = lockBannerText.text;
+        if (text === "")
+            return;
+        announced(text);
+        if (typeof lockBanner.Accessible.announce === "function")
+            lockBanner.Accessible.announce(text);
+    }
     readonly property bool dashboardShown: _alertsShown && !bannerActive && notifications !== null && notifications.count > 0
 
     onIncomingCallChanged: {

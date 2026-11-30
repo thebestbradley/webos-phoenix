@@ -127,6 +127,11 @@ Item {
     // the last one takes the row).
     signal layerPopRequested(int index)
     signal activated(string appId, string params)
+    // Each banner told to a screen reader (_announce), with what it said.
+    signal announced(string text)
+    // Each banner as it starts to show (_nextBanner), the same words twice
+    // included: the lock screen says it from here (LockScreen.announceBanner).
+    signal bannerStarted
     // A row the shell draws as a stack of two or more layers.
     function stacked(n) { return !!n && !n.windowKey && n.layerCount > 1; }
 
@@ -483,6 +488,8 @@ Item {
         bannerAppId = b.appId;
         bannerParams = b.params;
         bannerActive = true;
+        _announce();
+        bannerStarted();
         bannerHold.stop();
         _bannerAlone = _bannerQueue.length === 0;
         bannerHide.stop();
@@ -515,7 +522,6 @@ Item {
     }
     // Clearing bannerActive from outside drops the banner and the queue.
     onBannerActiveChanged: {
-        _announce();
         if (!bannerActive && _bannerShowing !== null) {
             _bannerQueue = [];
             _bannerShowing = null;
@@ -530,16 +536,20 @@ Item {
     // (its app with its launch params; nothing without params); otherwise
     // it opens the dashboard.
     // What the notification bar says to a screen reader (bannerTap), and
-    // each new banner announced as it comes (Qt 6.8's Accessible.announce,
-    // as VoiceOver reads iOS's banners).
+    // each banner announced as it starts to show (_nextBanner; Qt 6.8's
+    // Accessible.announce, as VoiceOver reads iOS's banners).
     readonly property string spokenBanner: activeCallShown && activeCall
         ? qsTr("Call, %1").arg(activeCall.message || "")
         : bannerActive ? bannerText
         : model && model.count > 0 ? qsTr("%n notifications", "", model.count) : qsTr("Notifications")
-    onBannerTextChanged: _announce()
     function _announce() {
-        if (!bannerActive || bannerText === "")
+        // Locked, this bar is hidden under the lock screen, which draws the
+        // banner and says only what its privacy settings allow (Show
+        // previews, Show notifications when locked: LockScreen.announceBanner);
+        // saying bannerText here would read a private message aloud.
+        if (locked || !bannerActive || bannerText === "")
             return;
+        announced(bannerText);
         if (typeof bannerTap.Accessible.announce === "function")
             bannerTap.Accessible.announce(bannerText);
     }

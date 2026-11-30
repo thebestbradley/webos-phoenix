@@ -45,6 +45,11 @@ Item {
         function test_launcherFolder() { scenes.launcherFolder(); }
         function test_systemMenu() { scenes.systemMenu(); }
         function test_dashboard() { scenes.dashboard(); }
+        function test_lockedBannerPrivate() { scenes.lockedBannerPrivate(); }
+        function test_lockedBannerNoAlerts() { scenes.lockedBannerNoAlerts(); }
+        function test_lockedBannerPreviews() { scenes.lockedBannerPreviews(); }
+        function test_unlockedBanner() { scenes.unlockedBanner(); }
+        function test_repeatedBanner() { scenes.repeatedBanner(); }
         function test_justType() { scenes.justType(); }
         function test_statusBarSpeaksItsValues() { scenes.statusBar(); }
         function test_textSize() { scenes.textSize(); }

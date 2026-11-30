@@ -25,11 +25,14 @@ QtObject {
         sys.reduceMotion = false;
         sys.batteryPercent = 80;
         sys.charging = false;
+        sys.lockScreenPreviews = true;
+        sys.showAlertsWhenLocked = true;
         shell.unlock();
         var menu = find("systemMenu");
         if (menu)
             menu.open = false;
         shell.notifications.dashboardOpen = false;
+        shell.notifications.bannerActive = false;   // the banner and its queue gone
         if (shell.justTypeOpen)
             shell.gestureBack();
         while (windows.cards.count > 0)
@@ -152,6 +155,69 @@ QtObject {
         test.wait(800);
         noUnnamed("the dashboard");
         hasName(/Palm Pre/, "the dashboard");
+    }
+    // A banner that comes while the device is locked is spoken only as the
+    // lock screen shows it (LockScreen's privacy settings): the
+    // notification bar, hidden under the lock screen, says nothing; with
+    // Show previews off the lock screen says "New Message", never who sent
+    // it or what it says, and nothing at all with Show notifications when
+    // locked off. Nothing on screen names the message either.
+    property var _notesSaid: []
+    property var _lockSaid: []
+    Component.onCompleted: {
+        shell.notifications.announced.connect(function (text) { scenes._notesSaid = scenes._notesSaid.concat([text]); });
+        shell.lockScreen.announced.connect(function (text) { scenes._lockSaid = scenes._lockSaid.concat([text]); });
+    }
+    function _lockedBanner(previews, alerts) {
+        sys.lockScreenPreviews = previews;
+        sys.showAlertsWhenLocked = alerts;
+        shell.lock();
+        test.tryCompare(shell, "locked", true, 2000);
+        test.wait(Theme.lockWindowFadeDuration + 100);
+        _notesSaid = [];
+        _lockSaid = [];
+        windows.notify("org.webosphoenix.messaging", "Palm Pre", "It's good to be back.");
+        test.tryCompare(shell.notifications, "bannerActive", true, 2000);
+        test.wait(300);
+        test.compare(_notesSaid, [], "the hidden notification bar says nothing while locked");
+        var leaked = names().filter(function (n) { return /Palm Pre|good to be back/.test(n); });
+        if (!previews || !alerts)
+            test.compare(leaked, [], "nothing on the lock screen names the message");
+    }
+    function lockedBannerPrivate() {
+        _lockedBanner(false, true);
+        test.compare(_lockSaid, ["New Message"], "the lock screen says only what came");
+    }
+    function lockedBannerNoAlerts() {
+        _lockedBanner(true, false);
+        test.compare(_lockSaid, [], "no alerts when locked: nothing said");
+        _lockedBanner(false, false);
+        test.compare(_lockSaid, [], "no alerts, no previews: nothing said");
+    }
+    function lockedBannerPreviews() {
+        _lockedBanner(true, true);
+        test.compare(_lockSaid.length, 1, "the lock screen says the banner once: " + JSON.stringify(_lockSaid));
+        test.verify(/good to be back/.test(_lockSaid[0]), "with previews, its words: " + _lockSaid[0]);
+    }
+    // Unlocked, the notification bar says each banner as it comes.
+    function unlockedBanner() {
+        _notesSaid = [];
+        _lockSaid = [];
+        windows.notify("org.webosphoenix.messaging", "Palm Pre", "It's good to be back.");
+        test.tryCompare(shell.notifications, "bannerActive", true, 2000);
+        test.wait(300);
+        test.compare(_notesSaid.length, 1, "the bar says the banner: " + JSON.stringify(_notesSaid));
+        test.verify(/good to be back/.test(_notesSaid[0]), _notesSaid[0]);
+        test.compare(_lockSaid, []);
+    }
+    // The same words twice (two banners in a row): each one said, as each
+    // one shows.
+    function repeatedBanner() {
+        _notesSaid = [];
+        windows.notify("org.webosphoenix.email", "Mail", "Same");
+        windows.notify("org.webosphoenix.email", "Mail", "Same");
+        test.tryVerify(function () { return scenes._notesSaid.length >= 2; }, 15000,
+                       "both banners said: " + JSON.stringify(_notesSaid));
     }
     function justType() {
         shell.startJustType("abc");

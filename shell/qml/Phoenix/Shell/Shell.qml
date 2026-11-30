@@ -3649,6 +3649,13 @@ FocusScope {
                     // Typing opened the panel (type to unlock): the screen
                     // comes on to show it, off or dimmed.
                     onWakeRequested: backlight.turnOn()
+                    // Each banner said as the lock screen shows it (its
+                    // privacy settings); the notification bar says nothing
+                    // while locked.
+                    Connections {
+                        target: notes
+                        function onBannerStarted() { lockScreen.announceBanner(); }
+                    }
                 }
 
                 // Over the lock screen, under the status bar and the alerts. The
