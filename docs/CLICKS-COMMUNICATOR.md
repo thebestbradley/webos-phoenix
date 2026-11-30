@@ -122,7 +122,7 @@ its backend when hardware arrives.
   gestures.
 
 **Built (29 November 2026, `cloud/clicks-keyboard`).** In the simulator,
-tested; the device side is written and waits for units (GAPS V10).
+tested; the device side is written and waits for units (GAPS V11).
 
 - **The profile:** `--device clicks-communicator`
   (`meta-phoenix/recipes-phoenix/phoenix-device-config/files/`,
@@ -446,7 +446,7 @@ a fake fprintd; the Halium bridge waits for a device port (GAPS K6).
 
 **Built (29 November 2026, `cloud/clicks-keys`; on #162, #159 and #158).**
 In the simulator, tested; the device side is written and waits for units
-(GAPS V11).
+(GAPS V12).
 
 - **The nearest original:** webOS had none of these keys; the Pre's ringer
   switch is the closest. luna-sysmgr kept the switch's last state

@@ -615,6 +615,14 @@ int main(int argc, char *argv[])
     if (!fingerprint.isEmpty())
         hostInfo.insert(QStringLiteral("fingerprint"), fingerprint);
     hostInfo.insert(QStringLiteral("bootId"), QUuid::createUuid().toString(QUuid::WithoutBraces));
+    // The runtime refuses the Luna calls ls-hubd would (runtime/phoenix-runtime.js,
+    // "Bus permissions"); PHOENIX_BUS_PERMISSIONS=log only warns of them, for a
+    // developer whose app is not ready (docs/SIM-PARITY.md).
+    {
+        const QString busMode = qEnvironmentVariable("PHOENIX_BUS_PERMISSIONS");
+        if (busMode == QLatin1String("enforce") || busMode == QLatin1String("log") || busMode == QLatin1String("off"))
+            hostInfo.insert(QStringLiteral("busPermissions"), busMode);
+    }
 #ifdef PHOENIX_HAVE_WEBENGINE
     // The simulator starts the catalog service when the Marketplace asks
     // (the runtime's org.webosphoenix.simulator).
