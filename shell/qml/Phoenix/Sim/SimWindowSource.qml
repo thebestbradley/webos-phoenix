@@ -1034,8 +1034,10 @@ Item {
             // runtime.saveScreenshot could not store a capture.
             captureSaveFailed(String(payload.capture || ""));
         } else if (type === "erase") {
-            // The device was erased (com.palm.storage erase/EraseAll, Wipe;
-            // Settings' Full Erase): it restarts into First Use.
+            // The device was erased (org.webosphoenix.service.reset fullErase:
+            // Settings, the Full Erase chord, a policy's last try; the
+            // originals' com.palm.storage erase/EraseAll): it restarts into
+            // First Use.
             eraseRequested();
         } else if (type === "enterMSM") {
             // com.palm.storage diskmode/enterMSM, for the simulated storaged.

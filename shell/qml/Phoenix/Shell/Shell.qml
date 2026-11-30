@@ -2318,11 +2318,15 @@ FocusScope {
     }
 
     // A backup brought a layout back: it replaces this one, for the apps
-    // that are installed (LauncherLayout.build keeps those only).
+    // that are installed (LauncherLayout.build keeps those only). "null":
+    // Settings > Device Info > Reset > Reset Home Screen Layout (iOS's; the
+    // reset service, org.webosphoenix.service.reset): the layout built
+    // afresh from the apps, as on a new device, removed apps back and the
+    // user's tabs and groups gone.
     function restoreLauncherLayout(json) {
         var l;
         try { l = JSON.parse(json); } catch (e) { return; }
-        if (!l || typeof l !== "object" || !source || !source.apps)
+        if (l !== null && typeof l !== "object" || !source || !source.apps)
             return;
         setLauncherLayout(LauncherLayout.build(_launcherEntries(), l));
     }

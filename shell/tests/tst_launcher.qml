@@ -485,6 +485,23 @@ Item {
             compare(shell.launcherLayout.dock, [ids[0]]);
         }
 
+        // Settings > Device Info > Reset > Reset Home Screen Layout (the
+        // reset service's "null"): the pages, tabs and dock as a new device
+        // has them, a removed app back, and that kept.
+        function test_resetLayout() {
+            var fresh = JSON.stringify(LauncherLayout.build(shell._launcherEntries(), null));
+            var ids = shell.launcherLayout.pages[0].slice(0, 3);
+            var mine = { pages: [[ids[2]], [ids[1]], []], dock: [ids[2]], removed: [ids[0]] };
+            windows.launcherLayoutRestored(JSON.stringify(mine));
+            verify(shell.launcherLayout.removed.indexOf(ids[0]) >= 0);
+            shell.addLauncherTab("Mine");
+            verify(JSON.stringify(shell.launcherLayout) !== fresh);
+            windows.launcherLayoutRestored("null");
+            compare(JSON.stringify(shell.launcherLayout), fresh);
+            compare(shell.launcherLayout.removed, []);
+            compare(windows.savedLauncherLayout(), fresh);
+        }
+
         // Apps, Downloads, Favorites, Settings (the TouchPad's pages); an
         // empty Favorites page says how to fill it.
         function test_favoritesTab() {

@@ -27,9 +27,14 @@ Item {
             id: windows
             property var calls: []
             property int failedAlerts: 0
+            // The reset service asks for its confirmation first (errorCode
+            // 1 with a token), as services/reset/reset.js does.
             function lunaCall(uri, params, callback) {
                 calls.push({ uri: uri, params: params });
-                callback({ returnValue: true });
+                if (uri === "luna://org.webosphoenix.service.reset/fullErase" && !params.token)
+                    callback({ returnValue: false, errorCode: 1, errorText: "Confirm", token: "chord-token", expiresIn: 60000 });
+                else
+                    callback({ returnValue: true });
             }
             function showMsmEntryFailedAlert() { failedAlerts++; }
         }
@@ -79,11 +84,13 @@ Item {
             keyRelease(Qt.Key_F3);
             // Power's release was the chord's: the screen stays on.
             verify(shell.display.on);
-            compare(callsTo("EraseAll").length, 0);
+            compare(callsTo("fullErase").length, 0);
         }
 
-        // Held to the end: com.palm.storage/erase/EraseAll, and the
-        // countdown stays while the device erases.
+        // Held to the end: the reset service's fullErase (Phoenix's, in
+        // place of the storage daemon's erase/EraseAll), its token taken at
+        // once, the chord being the confirmation; the countdown stays while
+        // the device erases.
         function test_fullEraseConfirmed() {
             keyPress(Qt.Key_F11);
             keyPress(Qt.Key_F3);
@@ -92,7 +99,11 @@ Item {
             verify(erase.shown);
             tryCompare(findChild(shell, "fullEraseCountdown"), "text", "Continue holding for 1 second...", 6500);
             tryCompare(erase, "pending", true, 2500);
-            compare(callsTo("palm://com.palm.storage/erase/EraseAll").length, 1);
+            var erase2 = callsTo("luna://org.webosphoenix.service.reset/fullErase");
+            compare(erase2.length, 2);
+            compare(erase2[0].params, {});
+            compare(erase2[1].params, { token: "chord-token" });
+            compare(callsTo("com.palm.storage").length, 0);
             keyRelease(Qt.Key_F3);
             keyRelease(Qt.Key_F11);
             verify(erase.shown, "pending: it stays");

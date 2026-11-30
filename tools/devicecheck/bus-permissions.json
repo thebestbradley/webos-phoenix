@@ -4380,6 +4380,37 @@
     ]
    }
   },
+  "org.webosphoenix.service.reset": {
+   "methods": {
+    "describe": [
+     "phoenix.reset.query"
+    ],
+    "eraseUserData": [
+     "phoenix.reset.management"
+    ],
+    "fullErase": [
+     "phoenix.reset.management"
+    ],
+    "levels": [
+     "phoenix.reset.query"
+    ],
+    "resetHomeScreen": [
+     "phoenix.reset.management"
+    ],
+    "resetKeyboardDictionary": [
+     "phoenix.reset.management"
+    ],
+    "resetLocationPrivacy": [
+     "phoenix.reset.management"
+    ],
+    "resetNetworkSettings": [
+     "phoenix.reset.management"
+    ],
+    "resetSettings": [
+     "phoenix.reset.management"
+    ]
+   }
+  },
   "org.webosphoenix.service.slack": {
    "methods": {
     "checkCredentials": [
@@ -5222,6 +5253,8 @@
     "phoenix.devmode.query",
     "phoenix.earbuds.management",
     "phoenix.earbuds.query",
+    "phoenix.reset.management",
+    "phoenix.reset.query",
     "service.communication",
     "servicebus.communication",
     "settings.management",
@@ -5421,18 +5454,15 @@
   "com.palm.systemmanager": {
    "groups": [
     "database.operation",
-    "index.erase",
-    "oauth.erase",
+    "phoenix.reset.management",
     "service.communication",
     "servicebus.communication",
     "systemsettings.query"
    ],
    "outbound": [
     "com.palm.db",
-    "com.palm.storage",
     "com.webos.service.systemservice",
-    "org.webosphoenix.service.index",
-    "org.webosphoenix.service.oauth"
+    "org.webosphoenix.service.reset"
    ]
   },
   "com.palm.update": {
@@ -5516,6 +5546,7 @@
     "phoenix.earbuds.query",
     "phoenix.ongoing",
     "phoenix.packages.query",
+    "phoenix.reset.management",
     "phoenix.shellhost.app",
     "phoenix.shellhost.shell",
     "phoenix.system.media",
@@ -6080,6 +6111,51 @@
     "com.webos.service.devmode",
     "org.webosphoenix.nova",
     "org.webosphoenix.ongoing"
+   ]
+  },
+  "org.webosphoenix.service.reset": {
+   "groups": [
+    "audio.operation",
+    "bluetooth.management",
+    "hardware.management",
+    "index.erase",
+    "location.operation",
+    "networkconnection.management",
+    "oauth.erase",
+    "phoenix.accessories.management",
+    "phoenix.clipboard",
+    "phoenix.earbuds.management",
+    "phoenix.shellhost.app",
+    "service.communication",
+    "servicebus.communication",
+    "settings.management",
+    "systemsettings.management",
+    "systemsettings.query",
+    "systemupdate.management",
+    "wifi.management",
+    "wifi.query"
+   ],
+   "outbound": [
+    "com.palm.certificatemanager",
+    "com.palm.telephony",
+    "com.palm.update",
+    "com.palm.wan",
+    "com.webos.service.audio",
+    "com.webos.service.bluetooth2",
+    "com.webos.service.connectionmanager",
+    "com.webos.service.location",
+    "com.webos.service.systemservice",
+    "com.webos.service.vpn",
+    "com.webos.service.wifi",
+    "com.webos.settingsservice",
+    "org.webosphoenix.clipboard",
+    "org.webosphoenix.hardware",
+    "org.webosphoenix.service.index",
+    "org.webosphoenix.service.location",
+    "org.webosphoenix.service.oauth",
+    "org.webosphoenix.shellhost",
+    "org.webosphoenix.tethering",
+    "org.webosphoenix.trackers"
    ]
   },
   "org.webosphoenix.service.slack": {
