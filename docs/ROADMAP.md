@@ -722,6 +722,17 @@ Wanted, not designed or scheduled yet.
       Apache-2.0 or permissive (Tokamak and SwiftCrossUI are candidates to
       check); Darling (GPLv3) is out.
 
+- [ ] A possible move from Waydroid to Android Translation Layer (ATL)
+      for Android apps (the owner, 30 November 2026). Today Android apps
+      run on Waydroid: Android's own system runs hidden in a container,
+      downloaded once (~810 MB) when the user turns Android apps on, and
+      each app shows as its own card ([ANDROID.md](ANDROID.md)). ATL
+      reimplements Android's APIs on Linux, as Wine does Windows', so there
+      is no Android system to download or keep running. To decide in 4.0:
+      how many real apps ATL runs by then (in 2026 only simple ones), its
+      licence against Phoenix's rules ([LEGAL.md](LEGAL.md)), and whether
+      Waydroid stays as the fallback for apps ATL can't run.
+
 ## Later product lines (ideas)
 
 From [BRANDING.md](BRANDING.md); not planned in detail yet.
