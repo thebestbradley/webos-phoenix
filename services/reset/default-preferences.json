@@ -1,0 +1,93 @@
+{
+    "locale": {
+        "languageCode": "en",
+        "countryCode": "us",
+        "phoneRegion": {
+            "countryCode": "us"
+        }
+    },
+    "region": {
+        "countryCode": "us"
+    },
+    "timeFormat": "HH12",
+    "useNetworkTime": true,
+    "wallpaper": {
+        "wallpaperName": "Northern Lights",
+        "wallpaperFile": "/usr/palm/applications/org.webosphoenix.settings/wallpapers/northern-lights.jpg"
+    },
+    "dockwallpaper": {
+        "wallpaperName": "",
+        "wallpaperFile": ""
+    },
+    "dockModeSoundPref": "systemsettings",
+    "exhibition": {
+        "enabled": true,
+        "startAfter": 0,
+        "nightMode": false,
+        "nightStart": "22:00",
+        "nightEnd": "07:00"
+    },
+    "ringtone": {
+        "name": "Ringtone",
+        "fullPath": "/usr/palm/sounds/ringtone.mp3"
+    },
+    "alerttone": {
+        "name": "alert.wav",
+        "fullPath": "/usr/palm/sounds/alert.wav"
+    },
+    "notificationtone": {
+        "name": "notification.wav",
+        "fullPath": "/usr/palm/sounds/notification.wav"
+    },
+    "systemSounds": true,
+    "airplaneMode": false,
+    "rotationLock": false,
+    "muteSound": false,
+    "showAlertsWhenLocked": true,
+    "lockScreenPreviews": true,
+    "phoenixAnnouncements": true,
+    "notificationRepeat": {
+        "enabled": false,
+        "minutes": 2,
+        "apps": {}
+    },
+    "blinkNotifications": true,
+    "screenTimeout": 60,
+    "lockTimeout": 0,
+    "enableALS": true,
+    "sysUiEnableNextPrevGestures": true,
+    "appRelaunch": "front",
+    "keyboardShortcuts": "ipad",
+    "x_palm_textinput": {
+        "spellChecking": "autoCorrect",
+        "grammarChecking": "autoCorrect",
+        "shortcutChecking": "autoCorrect",
+        "shortcuts": []
+    },
+    "infiniteCardCyclingEnabled": false,
+    "sysUiEnableMaximizeEdges": false,
+    "sysUiEnableWaveLauncher": true,
+    "showReticleAnimation": true,
+    "animationSpeed": "normal",
+    "gestureSensitivity": "normal",
+    "hapticFeedback": false,
+    "launcherGridDensity": "normal",
+    "showBatteryPercent": false,
+    "keyboardNumberRow": null,
+    "keyboardStyle": "auto",
+    "startupAnimation": "phoenix",
+    "keyboardButton": true,
+    "keyboardButtonSide": "right",
+    "keyboardButtonY": 1,
+    "keyboardButtonHintShown": false,
+    "emailDashboardCycling": false,
+    "browserContentBlocker": false,
+    "browserUserAgent": "mobile",
+    "networkProxy": {
+        "type": "none",
+        "host": "",
+        "port": 0
+    },
+    "dropShareEnabled": false,
+    "firstUse": false
+}

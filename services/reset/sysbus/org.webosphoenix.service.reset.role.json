@@ -1,0 +1,14 @@
+{
+    "appId": "org.webosphoenix.service.reset",
+    "type": "regular",
+    "trustLevel": "oem",
+    "allowedNames": ["org.webosphoenix.service.reset"],
+    "permissions": [
+        {
+            "service": "org.webosphoenix.service.reset",
+            "outbound": ["com.webos.service.systemservice", "com.webos.settingsservice", "com.webos.service.wifi",
+                         "com.webos.service.vpn", "com.palm.wan", "com.palm.telephony", "org.webosphoenix.shellhost",
+                         "org.webosphoenix.service.location", "org.webosphoenix.service.oauth", "org.webosphoenix.service.index"]
+        }
+    ]
+}

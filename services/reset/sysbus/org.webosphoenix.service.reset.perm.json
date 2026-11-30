@@ -1,0 +1,4 @@
+{
+    "org.webosphoenix.service.reset": ["systemsettings.query", "systemsettings.management", "settings.management",
+                                       "wifi.query", "wifi.management", "phoenix.shellhost.app", "oauth.erase", "index.erase"]
+}
