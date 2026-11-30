@@ -4295,6 +4295,9 @@
     "authorize": [
      "oauth.signin"
     ],
+    "cancel": [
+     "oauth.signin"
+    ],
     "client": [
      "oauth.signin"
     ],
@@ -5930,6 +5933,7 @@
     "database.operation",
     "oauth.signin",
     "phoenix.accounts.info",
+    "phoenix.accounts.list",
     "phoenix.accounts.read-credentials",
     "service.communication",
     "servicebus.communication",
