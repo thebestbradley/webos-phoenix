@@ -210,7 +210,7 @@ it("Python, shell and PHP tests", "", B, WP, "webos-phoenix/tools/ci-checks.sh:1
    ["sh tools/test-phoenix-script.sh", "python3 tools/test-devicecheck.py", "python3 tools/test-device-firmware.py", "python3 tools/test-device-profiles.py", "python3 tools/test-wam-user-agent.py",
     ("python3 tools/test-connector-clients.py", "the connectors' registrations (clients.json) in an image and the simulator"),
     ("python3 tools/test-serve-rootfs.py", "a browser's burst of connections while tools/serve-rootfs.py is busy"),
-    "python3 tools/test-make-utm.py", "python3 tools/test-install-rootfs.py", ("python3 tools/test-packageconfig-check.py", "the PACKAGECONFIG options meta-phoenix asks for"), "python3 tools/test-sounds-pcm.py",
+    "python3 tools/test-make-utm.py", "python3 tools/test-install-rootfs.py", ("python3 tools/test-packageconfig-check.py", "the PACKAGECONFIG options meta-phoenix asks for"), ("python3 tools/test-clang-tune-check.py", "the -mcpu webOS's clang-built recipes get"), "python3 tools/test-sounds-pcm.py",
     ("node tools/test-nova-bundle.cjs", "dev bundles: the image's manifest, the bundle maker, the device's checks"),
     ("php server/marketplace/tests/run.php", "the Marketplace catalog"), ("php server/updates/tests/run.php", "the update feed"), ("php server/drivers/tests/run.php", "the driver catalog")])
 it("Art and generated-file checks", "`hidpi-art.py` needs Pillow and NumPy (on a Mac, from `.venv`); `make-feedback-sounds.py` needs ffmpeg.", B, WP, "webos-phoenix/CLAUDE.md:93 · tools/ci-checks.sh:134-144",

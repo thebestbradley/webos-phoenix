@@ -981,6 +981,12 @@ The PACKAGECONFIG options meta-phoenix asks for:
 python3 tools/test-packageconfig-check.py
 ```
 
+The -mcpu webOS's clang-built recipes get:
+
+```sh
+python3 tools/test-clang-tune-check.py
+```
+
 ```sh
 python3 tools/test-sounds-pcm.py
 ```
