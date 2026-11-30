@@ -246,8 +246,18 @@ async function main() {
             }
             throw new Error("no approval was asked for");
         };
-        check((await luna("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: "2580" })).returnValue === true,
-            "approval: a device PIN set");
+        // The PIN is Settings' to set (Screen & Lock): the Passwords app holds
+        // no systemmanager.passcode, and the hub refuses it the call
+        // (runtime/phoenix-runtime.js, "Bus permissions"), so the test sets
+        // it as Settings, which holds the group (its appinfo.json).
+        const asSettings = (method, params) => page.evaluate(([m, p]) => new Promise((res) => {
+            window.__phoenixRuntime.dispatch("luna://com.palm.systemmanager/" + m, p, res,
+                                              { cancelled: () => false, caller: "org.webosphoenix.settings" });
+        }), [method, params]);
+        check((await luna("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: "2580" })).returnValue === false,
+            "approval: Passwords itself cannot set the device PIN (no systemmanager.passcode)");
+        check((await asSettings("setDevicePasscode", { lockMode: "pin", passCode: "2580" })).returnValue === true,
+            "approval: a device PIN set (by Settings)");
         await page.keyboard.press("Escape");
         await page.click(tid("entry-Mailbox"));
         await page.click(tid("field-password-show"));
@@ -329,9 +339,13 @@ async function main() {
         await waitForPrompt();
         await asShell("phoenix/answer", { token: (await promptNow()).token, approved: true });
         check(JSON.stringify(await reply) === JSON.stringify({ returnValue: true, approved: true }), "approval: the app hears {returnValue, approved} alone");
-        // An app cannot answer itself.
-        check((await luna("luna://com.webosphoenix.biometric/phoenix/answer", { token: "x", approved: true })).errorCode === "DENIED",
-            "approval: an app cannot answer for the shell");
+        // An app cannot answer itself: phoenix/answer is in biometric.shell
+        // alone (services/biometric/sysbus/com.webosphoenix.biometric.api.json),
+        // which Passwords does not hold, so the hub refuses the call before
+        // the service sees it (the service's own DENIED: biometric.test.ts).
+        const selfAnswer = await luna("luna://com.webosphoenix.biometric/phoenix/answer", { token: "x", approved: true });
+        check(selfAnswer.returnValue === false && selfAnswer.errorText === 'Denied method call "answer" for category "/phoenix"',
+            "approval: an app cannot answer for the shell (" + selfAnswer.errorText + ")");
 
         // Codex on #162: a Copy or Show waiting for the sheet when the vault
         // locks must do nothing when approved later, and the sheet must not
@@ -379,7 +393,8 @@ async function main() {
             }
         }
         await reopen();
-        await luna("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "none", oldPasscode: "2580" });
+        check((await asSettings("setDevicePasscode", { lockMode: "none", oldPasscode: "2580" })).returnValue === true,
+            "approval: the device PIN removed (by Settings)");
 
         // ---- Nothing in clear at rest -----------------------------------------------------------------
         await page.keyboard.press("Escape");
