@@ -77,9 +77,11 @@ public:
     // `modifiers` and `text`, through the platform's queue into the window
     // of `item` as the keyboard's own keys come (a spontaneous event, so
     // KeyboardAccess and every key handler treat it as typed on the
-    // keyboard; autoRepeat: one of the keyboard's own repeats). phoenix-sim's drawing of a device's keyboard types with it.
+    // keyboard; autoRepeat: one of the keyboard's own repeats; scanCode,
+    // the key's native scan code, as a real keyboard's keys have, 0 none).
+    // phoenix-sim's drawing of a device's keyboard types with it.
     Q_INVOKABLE void sendHardwareKey(QQuickItem *item, bool press, int key, int modifiers, const QString &text,
-                                     bool autoRepeat = false);
+                                     bool autoRepeat = false, int scanCode = 0);
 
     Q_INVOKABLE bool sendWheel(QQuickItem *item, qreal x, qreal y, const QPoint &pixelDelta,
                                const QPoint &angleDelta, int phase, bool inverted);

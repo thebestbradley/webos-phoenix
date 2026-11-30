@@ -52,6 +52,12 @@
 //
 // Only keys from the keyboard (spontaneous events) are changed; the
 // virtual keyboard's (KeyInjector) and the ones this sends go through.
+//
+// A key's release and repeats are its press's (key and text), whatever the
+// modifiers and the layout do while it is held: each press is recorded by
+// the key itself (its scan code) as what it became (m_held), and its
+// release and repeats are that, never worked out again. A window that
+// loses the keyboard is sent the releases of the keys it holds.
 
 #pragma once
 
@@ -180,6 +186,38 @@ protected:
     void timerEvent(QTimerEvent *event) override;
 
 private:
+    // A key held down, by keyId(): what its press became, which its
+    // release and repeats are, whatever the modifiers and the layout do
+    // meanwhile (it is let go of as it went down).
+    struct HeldKey {
+        enum Kind {
+            Passed,     // went on as the keyboard sent it (key, text, mods)
+            Sent,       // this sent it as key, text, mods
+            Dropped,    // a swipe's, a bounce, the keyboard key...: never typed
+            Pending,    // slow keys: not counted yet
+            Orphaned,   // its window lost the keyboard and was sent its release
+        };
+        Kind kind = Dropped;
+        bool replays = false;   // a typing key (not a modifier or remapped key)
+        bool modifier = false;  // a modifier key (not remapped)
+        QPointer<QWindow> window;
+        int key = 0;
+        QString text;
+        Qt::KeyboardModifiers mods;
+        quint32 scanCode = 0, virtualKey = 0, nativeMods = 0;
+        bool captured = false;  // send() recorded the press it sent
+    };
+    // The key's identity, the same from its press to its release: its scan
+    // code, or (none: a test's keys) its Qt key at its US place unshifted.
+    static quint32 keyId(const QKeyEvent *key);
+    // A held key's release or repeat as its press was: 1 dealt with, 0 let
+    // the event go on, -1 on to the rest of eventFilter.
+    int replayHeld(QWindow *window, QKeyEvent *key, quint32 id);
+    // Releases for the keys `window` (nullptr: any) holds, which it would
+    // otherwise never get; the keyboard's own releases are then dropped.
+    void orphanHeldKeys(QWindow *window);
+    // Settings > Hardware Keyboard, then the accessibility rules.
+    bool mapKey(QWindow *window, QKeyEvent *key);
     static Qt::KeyboardModifier modifierFor(int key);
     void send(QWindow *window, QEvent::Type type, int key, Qt::KeyboardModifiers mods, const QString &text,
               bool autoRepeat, quint32 scanCode, quint32 virtualKey, quint32 nativeMods);
@@ -223,18 +261,14 @@ private:
     bool m_symAlone = false;        // the Sym key down, nothing else yet
     // The key surface's.
     Qt::KeyboardModifiers m_physicalMods;
-    QSet<int> m_down;
+    QSet<quint32> m_down;           // by keyId
     bool m_suppress = false;
     QVariantList m_passKeysList;
     QSet<int> m_passKeys;
-    QSet<int> m_suppressed;         // presses dropped: their releases too
-    // A key sent as something else (an Orange character): what its
-    // release is sent as.
-    QHash<int, QPair<int, QString>> m_sentAs;
-    // A key a latched or locked Shift sent shifted ("1" as "!"), by the
-    // keyboard's key: what its release (and repeats) are sent as.
-    QHash<int, QPair<int, QString>> m_shiftedAs;
-    QSet<int> m_shiftedSent;        // the keys they were sent as
+    QHash<quint32, HeldKey> m_held;
+    HeldKey *m_capture = nullptr;   // the press being worked out (send() fills it)
+    quint32 m_curId = 0;            // keyId of the key being worked out
+    bool m_pressShifted = false;    // a latched Shift shifted it (eventFilter)
 
     int m_sending = 0;  // > 0 while this sends an event of its own
 
@@ -243,27 +277,25 @@ private:
     Qt::KeyboardModifiers m_locked;
     int m_modifierDown = 0;         // a modifier pressed, nothing else yet
     bool m_otherSinceModifier = false;
-    QSet<int> m_stickyPressed;      // keys sent with sticky modifiers, by key
-    Qt::KeyboardModifiers m_stickyMods;
 
     // Slow keys: the key waiting to count.
     QBasicTimer m_slowTimer;
     QPointer<QWindow> m_slowWindow;
     int m_slowKey = 0;
+    quint32 m_slowId = 0;
+    bool m_slowShifted = false;
     Qt::KeyboardModifiers m_slowMods;
     QString m_slowText;
     quint32 m_slowScan = 0, m_slowVirtual = 0, m_slowNativeMods = 0;
-    QSet<int> m_slowAccepted;       // pressed long enough: their release goes
 
     // Bounce keys.
-    int m_lastReleasedKey = 0;
+    quint32 m_lastReleasedKey = 0;  // by keyId
     qint64 m_lastReleaseTime = 0;
-    QSet<int> m_bounced;            // a press dropped: drop its release too
 
     // Repeat.
     QBasicTimer m_repeatTimer;
     QPointer<QWindow> m_repeatWindow;
-    int m_repeatKey = 0;            // the key held
+    quint32 m_repeatKey = 0;        // the key held, by keyId
     int m_repeatSendKey = 0;        // what it types (an Orange character's key)
     Qt::KeyboardModifiers m_repeatMods;
     QString m_repeatText;

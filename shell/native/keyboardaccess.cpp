@@ -42,10 +42,9 @@ KeyboardAccess::KeyboardAccess(QObject *parent)
 
 void KeyboardAccess::letGoOfHeldKeys()
 {
+    // (Its window had them released at its FocusOut: eventFilter.)
+    orphanHeldKeys(nullptr);
     m_symAlone = false;
-    m_suppressed.clear();
-    m_shiftedAs.clear();
-    m_shiftedSent.clear();
     const bool mods = m_physicalMods != Qt::KeyboardModifiers();
     m_physicalMods = {};
     if (mods)
@@ -112,6 +111,7 @@ void KeyboardAccess::setSlowKeys(bool on)
     if (!on) {
         m_slowTimer.stop();
         m_slowKey = 0;
+        m_slowId = 0;
     }
     emit settingsChanged();
 }
@@ -229,6 +229,16 @@ void KeyboardAccess::send(QWindow *window, QEvent::Type type, int key, Qt::Keybo
 {
     if (!window)
         return;
+    if (m_capture && type == QEvent::KeyPress && !autoRepeat && !m_capture->captured) {
+        // The press a key became: what its release and repeats are.
+        m_capture->captured = true;
+        m_capture->key = key;
+        m_capture->text = text;
+        m_capture->mods = mods;
+        m_capture->scanCode = scanCode;
+        m_capture->virtualKey = virtualKey;
+        m_capture->nativeMods = nativeMods;
+    }
     QKeyEvent ev(type, key, mods, scanCode, virtualKey, nativeMods, text, autoRepeat);
     ++m_sending;
     QCoreApplication::sendEvent(window, &ev);
@@ -272,14 +282,12 @@ bool KeyboardAccess::deliverPress(QWindow *window, QKeyEvent *key)
         // Orange, Ctrl or Meta in effect) capitalises a letter, as a held
         // one would.
         if (!alternate && (extra & Qt::ShiftModifier) && !(key->modifiers() & Qt::ShiftModifier)
-            && !m_shiftedSent.contains(code) && text.size() == 1 && text.at(0).isLetter())
+            && !m_pressShifted && text.size() == 1 && text.at(0).isLetter())
             text = text.toUpper();
         if (extra || alternate) {
+            // (Its release and repeats: as this, eventFilter's m_held.)
             send(window, QEvent::KeyPress, sendKey, mods, text, false,
                  key->nativeScanCode(), key->nativeVirtualKey(), key->nativeModifiers());
-            m_stickyPressed.insert(code);
-            m_sentAs.insert(code, qMakePair(sendKey, text));
-            m_stickyMods = mods;
             sent = true;
             if (m_latched) {
                 m_latched = {};
@@ -295,7 +303,7 @@ bool KeyboardAccess::deliverPress(QWindow *window, QKeyEvent *key)
 
     if (m_customRepeat && m_repeatDelay > 0 && !isModifierKey(code)) {
         m_repeatWindow = window;
-        m_repeatKey = code;
+        m_repeatKey = m_curId;
         m_repeatSendKey = sendKey;
         m_repeatMods = mods;
         m_repeatText = text;
@@ -312,7 +320,7 @@ bool KeyboardAccess::deliverPress(QWindow *window, QKeyEvent *key)
 bool KeyboardAccess::deliverRelease(QWindow *window, QKeyEvent *key)
 {
     const int code = key->key();
-    if (code == m_repeatKey)
+    if (m_curId == m_repeatKey)
         stopRepeat();
 
     if (latches(code)) {
@@ -332,12 +340,8 @@ bool KeyboardAccess::deliverRelease(QWindow *window, QKeyEvent *key)
         m_modifierDown = 0;
         return false;
     }
-    if (m_stickyPressed.remove(code)) {
-        const QPair<int, QString> as = m_sentAs.take(code);
-        send(window, QEvent::KeyRelease, as.first ? as.first : code, m_stickyMods, as.first ? as.second : key->text(), false,
-             key->nativeScanCode(), key->nativeVirtualKey(), key->nativeModifiers());
-        return true;
-    }
+    // (A key sent as something else: its release is replayHeld's.)
+    Q_UNUSED(window);
     return false;
 }
 
@@ -484,9 +488,100 @@ bool KeyboardAccess::translate(const QString &layout, int key, bool shift, int *
     return false;
 }
 
+quint32 KeyboardAccess::keyId(const QKeyEvent *key)
+{
+    if (key->nativeScanCode())
+        return 0x80000000u | key->nativeScanCode();
+    // (Shift changes a US keyboard's Qt key for a symbol: Key_Exclam is
+    // the 1 key's; a letter's is the same either way.)
+    const int k = key->key();
+    if (k > 0x20 && k < 0x7f)
+        return usBase(QChar(k)).toUpper().unicode();
+    return quint32(k);
+}
+
+int KeyboardAccess::replayHeld(QWindow *window, QKeyEvent *key, quint32 id)
+{
+    const auto it = m_held.find(id);
+    if (it == m_held.end())
+        return -1;
+    if (key->isAutoRepeat()) {
+        const HeldKey &h = *it;
+        if (h.kind == HeldKey::Dropped || h.kind == HeldKey::Pending || h.kind == HeldKey::Orphaned)
+            return 1;
+        if (!h.replays)
+            return -1;
+        if (m_customRepeat)
+            return 1;                   // ours replace the keyboard's
+        if (h.kind == HeldKey::Passed && key->key() == h.key && key->text() == h.text)
+            return 0;
+        // As the press went: an Orange character, a shifted or translated
+        // key repeats as itself, whatever is held now.
+        send(window, key->type(), h.key, h.mods, h.text, true, h.scanCode, h.virtualKey, h.nativeMods);
+        return 1;
+    }
+    if (key->type() != QEvent::KeyRelease)
+        return -1;
+    const HeldKey h = m_held.take(id);
+    switch (h.kind) {
+    case HeldKey::Orphaned:
+        return 1;                       // its window was sent its release
+    case HeldKey::Dropped:
+        return 1;                       // never typed: nor is its release
+    case HeldKey::Pending:
+        // Slow keys: let go too soon, it never happened.
+        m_slowTimer.stop();
+        m_slowKey = 0;
+        m_slowId = 0;
+        emit keyIgnored(key->key());
+        return 1;
+    default:
+        break;
+    }
+    if (!h.replays)
+        return -1;                      // a modifier's release does its own
+    if (id == m_repeatKey)
+        stopRepeat();
+    m_lastReleasedKey = id;
+    m_lastReleaseTime = QDateTime::currentMSecsSinceEpoch();
+    if (h.kind == HeldKey::Passed && key->key() == h.key && key->text() == h.text)
+        return 0;
+    send(window, QEvent::KeyRelease, h.key, h.kind == HeldKey::Sent ? h.mods : key->modifiers(), h.text, false,
+         h.scanCode, h.virtualKey, h.nativeMods);
+    return 1;
+}
+
+void KeyboardAccess::orphanHeldKeys(QWindow *window)
+{
+    for (auto it = m_held.begin(); it != m_held.end(); ++it) {
+        HeldKey &h = *it;
+        if (h.kind == HeldKey::Orphaned || (!h.replays && !h.modifier) || (window && h.window != window))
+            continue;
+        if (it.key() == m_repeatKey)
+            stopRepeat();
+        if (h.kind == HeldKey::Pending && it.key() == m_slowId) {
+            m_slowTimer.stop();
+            m_slowKey = 0;
+            m_slowId = 0;
+        }
+        if (h.modifier && m_modifierDown == h.key)
+            m_modifierDown = 0;
+        if ((h.kind == HeldKey::Passed || h.kind == HeldKey::Sent) && h.window)
+            send(h.window, QEvent::KeyRelease, h.key, h.mods, h.text, false, h.scanCode, h.virtualKey, h.nativeMods);
+        h.kind = HeldKey::Orphaned;
+    }
+}
+
 bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
 {
     const QEvent::Type type = event->type();
+    if (type == QEvent::FocusOut) {
+        // Before the window lets go of its focused item: the keys it holds
+        // are released to it, as their releases go to another window now.
+        if (auto *w = qobject_cast<QWindow *>(watched))
+            orphanHeldKeys(w);
+        return false;
+    }
     if (type != QEvent::KeyPress && type != QEvent::KeyRelease)
         return false;
     // Once per key, at the window (it then goes to the focused item).
@@ -525,7 +620,7 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
                 emit modifiersChanged();
         } else if (code != Qt::Key_CapsLock && !systemKey) {
             const int before = m_down.size();
-            if (down) m_down.insert(code); else m_down.remove(code);
+            if (down) m_down.insert(keyId(key)); else m_down.remove(keyId(key));
             if (before != m_down.size())
                 emit keysDownChanged();
         }
@@ -538,18 +633,69 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
             m_symAlone = false;
         }
     }
+
+    // ---- The key held: its release and repeats are its press's. What a
+    // key types depends on the modifiers and the layout in effect, which
+    // can change while it is held (Orange let go first; a latched Shift
+    // spent; Settings), so a release or a repeat worked out afresh could
+    // be another key (QWERTZ's Orange Z, "7", let go as "z"), and the
+    // keyboard's own Qt key changes with Shift (Key_Exclam, then Key_1).
+    // So a press is recorded, by the key itself (keyId), as what it became,
+    // and its release and repeats are that.
+    const quint32 id = keyId(key);
+    m_curId = id;
+    const bool recorded = !keyboardKey && !systemKey && key->nativeScanCode() != kKeyboardKeyScanCode;
+    if (recorded && (!down || key->isAutoRepeat())) {
+        const int r = replayHeld(window, key, id);
+        if (r >= 0)
+            return r == 1;
+    }
     if (down && m_suppress && !isModifierKey(code) && !systemKey) {
-        if (!key->isAutoRepeat())
-            m_suppressed.insert(code);
+        if (recorded && !key->isAutoRepeat()) {
+            HeldKey h;
+            h.kind = HeldKey::Dropped;
+            m_held.insert(id, h);
+        }
         emit keyIgnored(code);
         return true;
     }
-    if (m_suppressed.contains(code)) {
-        if (!down)
-            m_suppressed.remove(code);
-        return true;
-    }
+    if (!recorded || !down || key->isAutoRepeat())
+        return mapKey(window, key);
 
+    HeldKey h;
+    h.window = window;
+    const bool remappedKey = !remapped.isEmpty() || m_remapDown.contains(code);
+    h.modifier = !remappedKey && isModifierKey(code);
+    h.replays = !remappedKey && !isModifierKey(code);
+    h.key = code;
+    h.text = key->text();
+    h.mods = key->modifiers();
+    h.scanCode = key->nativeScanCode();
+    h.virtualKey = key->nativeVirtualKey();
+    h.nativeMods = key->nativeModifiers();
+    HeldKey *const outer = m_capture;
+    m_capture = &h;
+    const bool handled = mapKey(window, key);
+    m_capture = outer;
+    if (!h.replays && !h.modifier)
+        h.kind = HeldKey::Passed;   // a remapped key: its release does its own
+    else if (h.captured)
+        h.kind = HeldKey::Sent;
+    else if (!handled)
+        h.kind = HeldKey::Passed;
+    else if (m_slowKey && m_slowId == id && m_slowTimer.isActive())
+        h.kind = HeldKey::Pending;
+    else
+        h.kind = HeldKey::Dropped;
+    m_held.insert(id, h);
+    return handled;
+}
+
+bool KeyboardAccess::mapKey(QWindow *window, QKeyEvent *key)
+{
+    const QEvent::Type type = key->type();
+    int code = key->key();
+    m_pressShifted = false;
     // ---- Settings > Hardware Keyboard: the keyboard key, remapped keys, layout.
     const bool press = type == QEvent::KeyPress;
     if (key->nativeScanCode() == kKeyboardKeyScanCode) {
@@ -594,16 +740,7 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
     // Orange types the key's alternate (deliverPress) and a shortcut keeps
     // its key. The release is sent as the press was.
     bool shifted = false;
-    if (m_shiftedAs.contains(code)) {
-        const QPair<int, QString> as = m_shiftedAs.value(code);
-        if (!press && !key->isAutoRepeat()) {
-            m_shiftedAs.remove(code);
-            m_shiftedSent.remove(as.first);
-        }
-        code = as.first;
-        text = as.second;
-        shifted = changed = true;
-    } else if (press && !key->isAutoRepeat() && !isModifierKey(code) && text.size() == 1
+    if (press && !key->isAutoRepeat() && !isModifierKey(code) && text.size() == 1
                && ((m_latched | m_locked) & Qt::ShiftModifier) && !(mods & Qt::ShiftModifier)
                && !((mods | m_latched | m_locked) & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
         int k = code;
@@ -617,11 +754,10 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
             k = c.isLetter() && c.toUpper().unicode() < 0x100 ? c.toUpper().unicode() : c.unicode();
         }
         if (inLayout || t != text) {
-            m_shiftedAs.insert(code, qMakePair(k, t));
-            m_shiftedSent.insert(k);
             code = k;
             text = t;
             shifted = changed = true;
+            m_pressShifted = true;
         }
     }
     if (!m_remap.isEmpty()) {
@@ -673,24 +809,16 @@ bool KeyboardAccess::filterKey(QWindow *window, QKeyEvent *key)
 
     if (key->isAutoRepeat()) {
         // Ours replace the keyboard's; a key not (yet) counted does not repeat.
-        if (m_customRepeat || m_bounced.contains(code) || (m_slow && code == m_slowKey))
-            return true;
-        if (type == QEvent::KeyPress && m_stickyPressed.contains(code)) {
-            // As the press was sent: an Orange character repeats as itself.
-            const QPair<int, QString> as = m_sentAs.value(code);
-            send(window, type, as.first ? as.first : code, m_stickyMods, as.first ? as.second : key->text(), true,
-                 key->nativeScanCode(), key->nativeVirtualKey(), key->nativeModifiers());
-            return true;
-        }
-        if (type == QEvent::KeyRelease && m_stickyPressed.contains(code))
+        // (A held key's: replayHeld, as its press went.)
+        if (m_customRepeat || (m_slow && m_curId == m_slowId && m_slowKey))
             return true;
         return false;
     }
 
     if (type == QEvent::KeyPress) {
-        if (m_bounce && code == m_lastReleasedKey
+        if (m_bounce && m_curId == m_lastReleasedKey
             && QDateTime::currentMSecsSinceEpoch() - m_lastReleaseTime < m_bounceDelay) {
-            m_bounced.insert(code);
+            // (Its release is dropped too: replayHeld.)
             emit keyIgnored(code);
             return true;
         }
@@ -699,6 +827,8 @@ bool KeyboardAccess::filterKey(QWindow *window, QKeyEvent *key)
             m_slowTimer.start(m_slowDelay, Qt::PreciseTimer, this);
             m_slowWindow = window;
             m_slowKey = code;
+            m_slowId = m_curId;
+            m_slowShifted = m_pressShifted;
             m_slowMods = key->modifiers();
             m_slowText = key->text();
             m_slowScan = key->nativeScanCode();
@@ -710,12 +840,10 @@ bool KeyboardAccess::filterKey(QWindow *window, QKeyEvent *key)
     }
 
     // KeyRelease
-    if (m_bounced.remove(code))
-        return true;
-    m_lastReleasedKey = code;
+    m_lastReleasedKey = m_curId;
     m_lastReleaseTime = QDateTime::currentMSecsSinceEpoch();
     if (m_slow) {
-        if (code == m_slowKey) {
+        if (m_slowKey && m_curId == m_slowId) {
             // Let go too soon: it never happened.
             m_slowTimer.stop();
             m_slowKey = 0;
@@ -723,7 +851,6 @@ bool KeyboardAccess::filterKey(QWindow *window, QKeyEvent *key)
             return true;
         }
         // Held long enough: its release goes on as usual.
-        m_slowAccepted.remove(code);
     }
     return deliverRelease(window, key);
 }
@@ -733,14 +860,30 @@ void KeyboardAccess::timerEvent(QTimerEvent *event)
     if (event->timerId() == m_slowTimer.timerId()) {
         m_slowTimer.stop();
         const int code = m_slowKey;
+        const quint32 id = m_slowId;
         m_slowKey = 0;
+        m_slowId = 0;
         if (!m_slowWindow || !code)
             return;
-        m_slowAccepted.insert(code);
-        // A stand-in for the press, not spontaneous: deliverPress sends it.
+        // A stand-in for the press, not spontaneous: deliverPress sends it,
+        // and what it sent is what its release and repeats are.
         QKeyEvent press(QEvent::KeyPress, code, m_slowMods, m_slowScan, m_slowVirtual, m_slowNativeMods,
                         m_slowText, false);
+        const auto held = m_held.find(id);
+        HeldKey *const outer = m_capture;
+        if (held != m_held.end() && held->kind == HeldKey::Pending)
+            m_capture = &*held;
+        m_curId = id;
+        m_pressShifted = m_slowShifted;
         deliverPress(m_slowWindow, &press);
+        m_pressShifted = false;
+        if (m_capture != outer) {
+            // (A modifier's goes on doing its own on release.)
+            m_capture->kind = m_capture->captured ? HeldKey::Sent : HeldKey::Dropped;
+            if (m_capture->modifier)
+                m_capture->kind = HeldKey::Passed;
+        }
+        m_capture = outer;
         return;
     }
     if (event->timerId() == m_repeatTimer.timerId()) {
