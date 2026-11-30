@@ -9061,6 +9061,12 @@
         // nothing on it (SimProcess::eraseAndRestart).
 
         // The user's files: the file manager's tree and the media index.
+        // Everything else of the device's goes, the enrolled fingerprints
+        // with it, as an iPhone's erase takes Touch ID's: the fake reader's
+        // prints ("biometric:reader", the sensor's storage on a device:
+        // /var/lib/fprint, services/reset/erase-at-boot.sh) and the
+        // fingerprint service's names ("biometric:state"). Reset All
+        // Settings keeps them (tools/test-reset.cjs).
         var USER_FILE_KEYS = ["phoenix:files:vfs", "phoenix:media:index"];
         function eraseStore(keepFiles) {
             try {
@@ -9095,7 +9101,7 @@
             keyboard: "Words the keyboard learned and words added to the dictionary",
             launcher: "The launcher's pages, tabs and dock", location: "Apps' location permissions",
             accounts: "Accounts and their sign-ins", apps: "Apps you installed",
-            appData: "Apps' data (contacts, messages, memos, calendars)", passcode: "The device's PIN or password",
+            appData: "Apps' data (contacts, messages, memos, calendars)", passcode: "The device's PIN or password, and its fingerprints",
             files: "Files on the USB drive (pictures, music, videos, documents)",
             language: "Language, region and time zone", wallpaper: "Wallpaper", system: "webOS Phoenix itself and its updates"
         };

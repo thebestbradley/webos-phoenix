@@ -58,7 +58,11 @@
 // is /data/phoenix/reset/pending on the A/B layout) and restart; at the next
 // boot phoenix-reset.service (erase-at-boot.sh, before /var, /home and
 // /media are mounted) clears the data and starts the system clean, into
-// First Use. Nothing of the system is touched: the root slots, RAUC's state
+// First Use. The enrolled fingerprints go with both erases, as an iPhone's
+// erase takes Touch ID's (and Reset All Settings keeps them, above):
+// com.webosphoenix.biometric's names and ids in /var/lib/phoenix/biometric,
+// fprintd's prints in /var/lib/fprint (erase-at-boot.sh). Nothing of the
+// system is touched: the root slots, RAUC's state
 // (/data/rauc) and com.palm.update's (/var/lib/phoenix/updates) stay. The
 // OAuth service's sealed tokens and the search index go at once, before the
 // restart (docs/PRE-IMAGE-CHECKLIST.md R1).
@@ -90,7 +94,7 @@ var STORES = {
     accounts:      "Accounts and their sign-ins",
     apps:          "Apps you installed",
     appData:       "Apps' data (contacts, messages, memos, calendars)",
-    passcode:      "The device's PIN or password",
+    passcode:      "The device's PIN or password, and its fingerprints",
     files:         "Files on the USB drive (pictures, music, videos, documents)",
     language:      "Language, region and time zone",
     wallpaper:     "Wallpaper",
