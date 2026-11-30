@@ -152,6 +152,39 @@ for device in IDS:
                   append == ["%s systemd.default_timeout_start_sec=%d systemd.default_device_timeout_sec=%d"
                              " systemd.setenv=SAM_TRANSITION_TIMEOUT_MS=%d" % (base, t, t, t * 1000)], str(append))
 
+# ---- SAM reads what the bundles and vm.sh --accel tcg set -------------------
+# make-utm.sh and vm.sh set SAM_TRANSITION_TIMEOUT_MS on the kernel command
+# line; it does something only if this repository's image patches SAM to read
+# it (meta-phoenix's sam.bbappend) and only for values that patch accepts.
+SAM_DIR = os.path.join(REPO, "meta-phoenix", "dynamic-layers", "meta-luneos", "recipes-webos-ose", "sam")
+SAM_PATCH = "0001-RunningApp-let-the-environment-raise-the-transition-timeout.patch"
+try:
+    with open(os.path.join(SAM_DIR, "sam.bbappend")) as f:
+        bbappend = f.read()
+except OSError:
+    bbappend = ""
+try:
+    with open(os.path.join(SAM_DIR, "files", SAM_PATCH)) as f:
+        sam_patch = f.read()
+except OSError:
+    sam_patch = ""
+check("meta-phoenix's sam.bbappend applies the patch that reads SAM_TRANSITION_TIMEOUT_MS",
+      ("file://" + SAM_PATCH) in bbappend and 'getenv("SAM_TRANSITION_TIMEOUT_MS")' in sam_patch,
+      "sam.bbappend or its patch is missing")
+bounds = re.search(r"ms >= static_cast<unsigned long>\(TIMEOUT_TRANSITION\) && ms <= (\d+)UL", sam_patch)
+low, high = 10000, int(bounds.group(1)) if bounds else 0
+sam_values = {}
+for target in ("ipad", "ipad-se"):
+    code, plan, config, err = dry(["pinetab2", "--for", target, "--image", "/img"])
+    user = cub.parse_user_arguments(config["QEMU"]["AdditionalArguments"]) if config else []
+    sam_values["make-utm.sh --for " + target] = re.findall(r"SAM_TRANSITION_TIMEOUT_MS=(\d+)", " ".join(after(user, "-append")))
+code, out, _ = run(["sh", VM_SH, "pinetab2", "--accel", "tcg", "--dry-run"], {"PHOENIX_VM_HOST_OS": "Darwin",
+                                                                            "PHOENIX_VM_HOST_ARCH": "arm64", "XDG_STATE_HOME": "/state"})
+sam_values["vm.sh --accel tcg"] = re.findall(r"SAM_TRANSITION_TIMEOUT_MS=(\d+)", out)
+for who, values in sorted(sam_values.items()):
+    check("%s: one SAM_TRANSITION_TIMEOUT_MS, within what the SAM patch accepts (%d to %d ms)" % (who, low, high),
+          len(values) == 1 and low <= int(values[0]) <= high, str(values))
+
 # ---- The defaults and the options ------------------------------------------
 code, plan, config, err = dry([])
 check("make-utm.sh with no device: the PineTab2, for an iPad", code == 0 and "the PINE64 PineTab2 for UTM (ipad)" in plan
