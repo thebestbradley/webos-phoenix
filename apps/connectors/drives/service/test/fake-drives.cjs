@@ -220,6 +220,8 @@ function createFakeDrives(options) {
     }
     // The person removes Phoenix at myaccount.google.com/permissions.
     fake.revokeGrant = revokeGrant;
+    // A token as Google's token endpoint gives it (tests that call the stand-in directly).
+    fake.issueToken = issue;
     fake.expireTokens = () => { for (const t of tokens.values()) t.expires = 0; };
     function oauth(req, res, url, provider, rest, body) {
         if (rest === "authorize") {
@@ -754,10 +756,116 @@ function createFakeDrives(options) {
                     capabilities: { canEdit: !n.viewOnly }, webViewLink: "https://drive.google.com/file/d/" + n.id + "/view" };
         if (n.type === "file" && !/^application\/vnd\.google-apps\./.test(mime)) { o.size = String(n.bytes.length); o.md5Checksum = t.md5(n); }
         if (n.shortcutTo) o.shortcutDetails = { targetId: n.shortcutTo, targetMimeType: gfile(t.nodes.get(n.shortcutTo)).mimeType };
-        if (n.sharedWithMe) o.sharedWithMe = true;
+        if (n.sharedWithMe) o.sharedWithMeTime = new Date(n.mtime).toISOString();
         return o;
     }
-    const gdErr = (res, status, reason) => send(res, status, { error: { code: status, message: reason, errors: [{ reason }] } });
+    const gdErr = (res, status, reason, message) => send(res, status, { error: { code: status, message: message || reason, errors: [{ reason, message: message || reason }] } });
+    // What Drive v3 takes, as Google documents it, so that a request Google
+    // would refuse is refused here too (HTTP 400): the File resource's fields
+    // (https://developers.google.com/workspace/drive/api/reference/rest/v3/files#File;
+    // "sharedWithMe" is a search term of q, not a field: the field is
+    // sharedWithMeTime), those of files.list's answer and of About, and each
+    // method's query parameters (files.list/get/create/update/copy/export,
+    // about.get; the system parameters every method takes:
+    // https://cloud.google.com/apis/docs/system-parameters). gd.refused: what was refused.
+    const GD_FILE_FIELDS = new Set(("kind driveId fileExtension copyRequiresWriterPermission md5Checksum contentHints writersCanShare viewedByMe " +
+        "mimeType exportLinks parents thumbnailLink iconLink shared lastModifyingUser owners headRevisionId sharingUser webViewLink webContentLink " +
+        "size viewersCanCopyContent permissions hasThumbnail spaces folderColorRgb id name description starred trashed explicitlyTrashed createdTime " +
+        "modifiedTime modifiedByMeTime viewedByMeTime sharedWithMeTime quotaBytesUsed version originalFilename ownedByMe fullFileExtension properties " +
+        "appProperties isAppAuthorized teamDriveId capabilities hasAugmentedPermissions trashingUser thumbnailVersion trashedTime modifiedByMe " +
+        "permissionIds imageMediaMetadata videoMediaMetadata shortcutDetails contentRestrictions resourceKey linkShareMetadata labelInfo " +
+        "sha1Checksum sha256Checksum inheritedPermissionsDisabled downloadRestrictions").split(" "));
+    const GD_NESTED = {
+        capabilities: new Set(("canAcceptOwnership canAddChildren canAddFolderFromAnotherDrive canAddMyDriveParent canChangeCopyRequiresWriterPermission " +
+            "canChangeSecurityUpdateEnabled canChangeViewersCanCopyContent canComment canCopy canDelete canDeleteChildren canDisableInheritedPermissions " +
+            "canDownload canEdit canEnableInheritedPermissions canListChildren canModifyContent canModifyContentRestriction canModifyEditorContentRestriction " +
+            "canModifyLabels canModifyOwnerContentRestriction canMoveChildrenOutOfDrive canMoveChildrenOutOfTeamDrive canMoveChildrenWithinDrive " +
+            "canMoveChildrenWithinTeamDrive canMoveItemIntoTeamDrive canMoveItemOutOfDrive canMoveItemOutOfTeamDrive canMoveItemWithinDrive " +
+            "canMoveItemWithinTeamDrive canMoveTeamDriveItem canReadDrive canReadLabels canReadRevisions canReadTeamDrive canRemoveChildren " +
+            "canRemoveContentRestriction canRemoveMyDriveParent canRename canShare canTrash canTrashChildren canUntrash").split(" ")),
+        shortcutDetails: new Set(["targetId", "targetMimeType", "targetResourceKey"])
+    };
+    const GD_LIST_FIELDS = { kind: true, nextPageToken: true, incompleteSearch: true, files: "file" };
+    const GD_ABOUT_FIELDS = new Set(("kind user storageQuota driveThemes canCreateDrives importFormats exportFormats appInstalled maxUploadSize " +
+        "maxImportSizes folderColorPalette teamDriveThemes canCreateTeamDrives").split(" "));
+    const GD_SYSTEM = ["alt", "fields", "key", "access_token", "prettyPrint", "quotaUser", "callback", "upload_protocol", "uploadType", "$.xgafv", "oauth_token", "userIp"];
+    const GD_PARAMS = {
+        list: ["corpora", "driveId", "includeItemsFromAllDrives", "includeLabels", "includePermissionsForView", "orderBy", "pageSize", "pageToken", "q", "spaces",
+               "supportsAllDrives", "corpus", "includeTeamDriveItems", "supportsTeamDrives", "teamDriveId"],
+        get: ["acknowledgeAbuse", "includeLabels", "includePermissionsForView", "supportsAllDrives", "supportsTeamDrives"],
+        create: ["enforceSingleParent", "ignoreDefaultVisibility", "includeLabels", "includePermissionsForView", "keepRevisionForever", "ocrLanguage",
+                 "supportsAllDrives", "supportsTeamDrives", "useContentAsIndexableText"],
+        update: ["addParents", "enforceSingleParent", "includeLabels", "includePermissionsForView", "keepRevisionForever", "ocrLanguage", "removeParents",
+                 "supportsAllDrives", "supportsTeamDrives", "useContentAsIndexableText"],
+        copy: ["enforceSingleParent", "ignoreDefaultVisibility", "includeLabels", "includePermissionsForView", "keepRevisionForever", "ocrLanguage",
+               "supportsAllDrives", "supportsTeamDrives"],
+        export: ["mimeType"],
+        about: []
+    };
+    // A fields mask ("a,b(c,d),e/f") -> {name: true | sub-mask}; null when it does not parse.
+    function gdMask(s) {
+        let i = 0;
+        function level() {
+            const out = {};
+            while (i < s.length && s[i] !== ")") {
+                let name = "";
+                while (i < s.length && !",()".includes(s[i])) name += s[i++];
+                name = name.trim();
+                if (!name) return null;
+                let sub = true;
+                if (s[i] === "(") { i++; sub = level(); if (!sub || s[i] !== ")") return null; i++; }
+                const path = name.split("/");
+                let at = out;
+                path.slice(0, -1).forEach((p) => { at = at[p] = at[p] && at[p] !== true ? at[p] : {}; });
+                at[path[path.length - 1]] = sub;
+                if (s[i] === ",") i++;
+            }
+            return out;
+        }
+        const m = level();
+        return m && i === s.length ? m : null;
+    }
+    // A mask's fields not in what it selects from ("file", "list", "about") -> the first one wrong, or "".
+    function gdBadField(mask, of) {
+        for (const k of Object.keys(mask)) {
+            const sub = mask[k];
+            if (of === "list") {
+                if (!GD_LIST_FIELDS[k]) return k;
+                if (GD_LIST_FIELDS[k] === "file" && sub !== true) { const b = gdBadField(sub, "file"); if (b) return "files(" + b + ")"; }
+            } else if (of === "about") {
+                if (k !== "*" && !GD_ABOUT_FIELDS.has(k)) return k;
+            } else {
+                if (k !== "*" && !GD_FILE_FIELDS.has(k)) return k;
+                if (sub !== true && GD_NESTED[k]) { const b = Object.keys(sub).find((x) => !GD_NESTED[k].has(x)); if (b) return k + "(" + b + ")"; }
+            }
+        }
+        return "";
+    }
+    // Only what was asked, as Google answers (without fields: kind, id, name, mimeType).
+    function gdPick(o, mask) {
+        if (!mask || mask["*"]) return o;
+        const out = {};
+        for (const k of Object.keys(mask)) {
+            if (!(k in o)) continue;
+            out[k] = mask[k] === true || o[k] === null || typeof o[k] !== "object" ? o[k]
+                : Array.isArray(o[k]) ? o[k].map((x) => gdPick(x, mask[k])) : gdPick(o[k], mask[k]);
+        }
+        return out;
+    }
+    const GD_DEFAULT = { kind: true, id: true, name: true, mimeType: true };
+    // The request's parameters and fields mask, checked for the method; null (answered 400) when Google would refuse them.
+    function gdChecked(res, u, method, of) {
+        const bad = [...u.searchParams.keys()].find((k) => GD_SYSTEM.indexOf(k) < 0 && GD_PARAMS[method].indexOf(k) < 0);
+        const refuse = (why) => { (gd.refused = gd.refused || []).push(method + ": " + why); gdErr(res, 400, "invalidParameter", why); return null; };
+        if (bad) return refuse("Invalid parameter: " + bad);
+        const f = u.searchParams.get("fields");
+        if (f === null) return { mask: of === "list" ? { kind: true, incompleteSearch: true, nextPageToken: true, files: GD_DEFAULT } : of === "file" ? GD_DEFAULT : null };
+        const mask = gdMask(f);
+        if (!mask) return refuse("Invalid field selection " + f);
+        const wrong = gdBadField(mask, of);
+        if (wrong) return refuse("Invalid field selection " + wrong);
+        return { mask };
+    }
     function gnode(id) { const t = trees.googledrive; return id === "root" ? t.root : t.nodes.get(id); }
     // What a token may reach: everything with drive; with drive.file the app's
     // files (Google answers 404 for the others), and My Drive to make files in.
@@ -819,7 +927,7 @@ function createFakeDrives(options) {
                 const bytes = Buffer.concat(up.parts);
                 let n;
                 if (up.id) { n = gnode(up.id); n.bytes = bytes; n.version++; n.mtime = Date.now(); } else n = up.mine(t.add(gnode(up.meta.parents[0]).id, up.meta.name, "file", bytes));
-                return send(res, 200, gfile(n));
+                return send(res, 200, gdPick(gfile(n), up.mask));
             };
             // gd.onChunk(n) after each part Google took.
             return slow(body.length, () => { if (gd.onChunk) gd.onChunk(fake.gdChunks); reply(); });
@@ -834,41 +942,55 @@ function createFakeDrives(options) {
         const into = (id) => { const n = gnode(id); return n && (n === t.root || reach(n)) ? n : null; };
         if ((m = /^\/gdrive\/upload\/drive\/v3\/files(?:\/([^/]+))?$/.exec(u.pathname))) {
             const type = u.searchParams.get("uploadType");
+            const ok = gdChecked(res, u, m[1] ? "update" : "create", "file");
+            if (!ok) return;
             if (full()) return;
             if (type === "multipart") return slow(body.length, () => {
                 const [meta, bytes] = related(req, body);
                 let n;
                 if (m[1]) { n = gnode(m[1]); if (!n || !reach(n)) return gdErr(res, 404, "notFound"); n.bytes = Buffer.from(bytes); n.version++; n.mtime = Date.now(); }
                 else { const dir = into(meta.parents[0]); if (!dir) return gdErr(res, 404, "notFound"); n = mine(t.add(dir.id, meta.name, "file", bytes)); }
-                return send(res, 200, gfile(n));
+                return send(res, 200, gdPick(gfile(n), ok.mask));
             });
             if (type === "resumable") {
                 if (m[1] ? !(gnode(m[1]) && reach(gnode(m[1]))) : !into((JSON.parse(body.toString("utf8") || "{}").parents || [])[0])) return gdErr(res, 404, "notFound");
                 const id = crypto.randomBytes(6).toString("hex");
-                resumables.set(id, { id: m[1], meta: JSON.parse(body.toString("utf8") || "{}"), have: 0, parts: [], mine });
+                resumables.set(id, { id: m[1], meta: JSON.parse(body.toString("utf8") || "{}"), have: 0, parts: [], mine, mask: ok.mask });
                 return send(res, 200, "", { Location: fake.origin + "/gdrive-resumable/" + id });
             }
             return gdErr(res, 400, "badUploadType");
         }
-        if (u.pathname === "/gdrive/drive/v3/about") return send(res, 200, { user: { emailAddress: tok.user || GD_USER, displayName: "Phoenix Tester", permissionId: "p-" + (tok.user || GD_USER) },
-                                                                           storageQuota: { limit: String(15 * 1024 * 1024 * 1024), usage: String(t.used()) } });
+        if (u.pathname === "/gdrive/drive/v3/about") {
+            // about.get must name its fields (Google: "The 'fields' parameter is required for this method").
+            const ok = gdChecked(res, u, "about", "about");
+            if (!ok) return;
+            if (!ok.mask) return gdErr(res, 400, "required", "The 'fields' parameter is required for this method.");
+            return send(res, 200, gdPick({ kind: "drive#about", user: { emailAddress: tok.user || GD_USER, displayName: "Phoenix Tester", permissionId: "p-" + (tok.user || GD_USER) },
+                                           storageQuota: { limit: String(15 * 1024 * 1024 * 1024), usage: String(t.used()) } }, ok.mask));
+        }
         if (u.pathname === "/gdrive/drive/v3/files" && req.method === "GET") {
+            const ok = gdChecked(res, u, "list", "list");
+            if (!ok) return;
             const all = gquery(u.searchParams.get("q") || "");
             const size = Number(u.searchParams.get("pageSize")) || 100;
             const start = Number(u.searchParams.get("pageToken") || 0);
             const out = { files: all.slice(start, start + Math.min(size, 2)).map(gfile) };
             if (start + 2 < all.length && size > 2) out.nextPageToken = String(start + 2);
             if (size <= 2) out.files = all.slice(0, size).map(gfile);
-            return send(res, 200, out);
+            return send(res, 200, gdPick(out, ok.mask));
         }
         if (u.pathname === "/gdrive/drive/v3/files" && req.method === "POST") {
+            const ok = gdChecked(res, u, "create", "file");
+            if (!ok) return;
             const b = JSON.parse(body.toString("utf8"));
             if (b.mimeType !== FOLDER && full()) return;
             const parent = into(b.parents[0]);
             if (!parent) return gdErr(res, 404, "notFound");
-            return send(res, 200, gfile(mine(t.add(parent.id, b.name, b.mimeType === FOLDER ? "folder" : "file", Buffer.alloc(0)))));
+            return send(res, 200, gdPick(gfile(mine(t.add(parent.id, b.name, b.mimeType === FOLDER ? "folder" : "file", Buffer.alloc(0)))), ok.mask));
         }
         if ((m = /^\/gdrive\/drive\/v3\/files\/([^/]+)(\/copy|\/export)?$/.exec(u.pathname))) {
+            const ok = gdChecked(res, u, m[2] === "/copy" ? "copy" : m[2] === "/export" ? "export" : req.method === "PATCH" ? "update" : "get", "file");
+            if (!ok) return;
             const n = gnode(decodeURIComponent(m[1]));
             if (!n || n.trashed || (n !== t.root && !reach(n))) return gdErr(res, 404, "notFound");
             // My Drive's own metadata: not for drive.file.
@@ -878,7 +1000,7 @@ function createFakeDrives(options) {
                 const b = JSON.parse(body.toString("utf8"));
                 const dir = into(b.parents[0]);
                 if (!dir) return gdErr(res, 404, "notFound");
-                return send(res, 200, gfile(mine(t.copy(n, dir.id, b.name))));
+                return send(res, 200, gdPick(gfile(mine(t.copy(n, dir.id, b.name))), ok.mask));
             }
             // Google's documents export up to 10 MB (exportSizeLimitExceeded past it); the rest have no bytes to download.
             if (m[2] === "/export") {
@@ -890,18 +1012,25 @@ function createFakeDrives(options) {
                 const [st, part, h] = ranged(req, n.bytes);
                 return slow(part.length, () => send(res, st, part, h));
             }
-            if (req.method === "GET") return send(res, 200, gfile(n));
+            if (req.method === "GET") return send(res, 200, gdPick(gfile(n), ok.mask));
             if (req.method === "PATCH") {
                 const b = JSON.parse(body.toString("utf8") || "{}");
-                if (b.trashed) { n.trashed = true; fake.trashed = (fake.trashed || 0) + 1; return send(res, 200, gfile(n)); }
-                if (u.searchParams.get("addParents")) {
-                    const dir = into(u.searchParams.get("addParents"));
+                // One the person may only view: Google refuses a change (insufficientFilePermissions).
+                if (n.viewOnly) return gdErr(res, 403, "insufficientFilePermissions");
+                if (b.trashed) { n.trashed = true; fake.trashed = (fake.trashed || 0) + 1; return send(res, 200, gdPick(gfile(n), ok.mask)); }
+                const add = u.searchParams.get("addParents"), remove = (u.searchParams.get("removeParents") || "").split(",").filter(Boolean);
+                // A file has one parent (Drive's single-parent model): adding one
+                // without removing the one it has is refused. fake.gdMoves: the parents changed.
+                if (add && n.parent && !remove.length) return gdErr(res, 403, "cannotAddParent", "Increasing the number of parents is not allowed");
+                if (add) {
+                    const dir = into(add);
                     if (!dir) return gdErr(res, 404, "notFound");
                     n.parent = dir.id;
+                    fake.gdMoves = (fake.gdMoves || 0) + 1;
                 }
                 if (b.name) n.name = b.name;
                 n.version++;
-                return send(res, 200, gfile(n));
+                return send(res, 200, gdPick(gfile(n), ok.mask));
             }
             if (req.method === "DELETE") { t.remove(n); return send(res, 204, ""); }
         }

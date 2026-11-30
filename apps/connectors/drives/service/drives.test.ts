@@ -785,6 +785,77 @@ describe("OAuth drives", () => {
             expect(await w.methods.uploadFile({ accountId: id, from: "/media/internal/r.docx", to: "/Google/Report.docx", overwrite: true }))
                 .toMatchObject({ returnValue: false, errorCode: E.PERMISSION });
         });
+
+        it("Drive's fields and parameters as Google has them: a field the File resource lacks is refused (400); Phoenix asks none, either access", async () => {
+            // The stand-in refuses what Google refuses: "sharedWithMe" is a term of q, the field is sharedWithMeTime.
+            const tok = fake.issueToken("googledrive", "https://www.googleapis.com/auth/drive", "phoenix@gdrive.test").access_token;
+            const get = (q: string) => fetch(fake.origin + "/gdrive/drive/v3/files" + q, { headers: { Authorization: "Bearer " + tok } });
+            const bad = await get("?fields=" + encodeURIComponent("files(id,sharedWithMe)"));
+            expect(bad.status).toBe(400);
+            expect(JSON.stringify(await bad.json())).toMatch(/Invalid field selection files\(sharedWithMe\)/);
+            expect((await get("?fields=" + encodeURIComponent("files(id,capabilities(canEdit,canFly))"))).status).toBe(400);
+            expect((await get("?shared=true")).status).toBe(400);
+            const good = await get("?q=" + encodeURIComponent("sharedWithMe = true") + "&fields=" + encodeURIComponent("files(id,sharedWithMeTime)"));
+            expect(good.status).toBe(200);
+            // Only the fields asked come back, as from Google.
+            for (const f of (await good.json()).files) expect(Object.keys(f).every((k) => k === "id" || k === "sharedWithMeTime")).toBe(true);
+            fake.gd.refused = [];
+            const t = gt();
+            const anns = t.add("elsewhere", "Ann's folder", "folder");
+            anns.foreign = true;
+            const memo = Object.assign(t.add(anns.id, "memo-shared.txt", "file", Buffer.from("memo\n")), { sharedWithMe: true, viewOnly: true });
+            const w = await world({ clients: allClients() });
+            // Files you open with Phoenix: the top, a picked file, search.
+            const one = await signedIn(w, "drive.file", "gd-fields", [idOf("/Documents/notes.txt"), memo.id]);
+            expect(await root(w, one.id)).toEqual(["memo-shared.txt", "notes.txt"]);
+            expect((await w.methods.statFile({ accountId: one.id, path: "/notes.txt" })).returnValue).toBe(true);
+            expect((await w.methods.searchFiles({ accountId: one.id, query: "memo-shared" })).entries.map((e: any) => e.path)).toEqual(["/memo-shared.txt"]);
+            // All your Drive: the top, Shared with me, search there, and each change.
+            const all = await signedIn(w, "drive", "gd-fields-all");
+            expect(await root(w, all.id)).toContain("Shared with me");
+            expect(await root(w, all.id, "/Shared with me")).toContain("memo-shared.txt");
+            expect((await w.methods.searchFiles({ accountId: all.id, query: "memo-shared" })).entries.map((e: any) => e.path)).toEqual(["/Shared with me/memo-shared.txt"]);
+            const ok = async (r: Promise<any>) => { const x = await r; expect(x.returnValue, JSON.stringify(x)).toBe(true); };
+            w.files.data["/media/internal/f.txt"] = bytesOf(10);
+            await ok(w.methods.makeFolder({ accountId: all.id, path: "/Fields" }));
+            await ok(w.methods.uploadFile({ accountId: all.id, from: "/media/internal/f.txt", to: "/Fields/f.txt" }));
+            await ok(w.methods.moveFile({ accountId: all.id, from: "/Fields/f.txt", to: "/Fields/g.txt" }));
+            await ok(w.methods.copyFile({ accountId: all.id, from: "/Fields/g.txt", to: "/Fields/h.txt" }));
+            await ok(w.methods.removeFile({ accountId: all.id, path: "/Fields/h.txt" }));
+            await ok(w.methods.downloadFile({ accountId: all.id, path: "/Fields/g.txt", to: "/media/internal/g.txt" }));
+            expect(fake.gd.refused).toEqual([]);
+        });
+
+        it("renaming a picked file shown at the top keeps it in its own folder; a move out of it moves it", async () => {
+            const t = gt();
+            const reports = t.mkdirp("/Q4 Reports");
+            const report = t.add(reports.id, "report.txt", "file", Buffer.from("Q4\n"));
+            const w = await world({ clients: allClients() });
+            const { id } = await signedIn(w, "drive.file", "gd-rename", [report.id]);
+            // Shown at the top (its folder is not Phoenix's to see); renamed there: only its name changes.
+            expect(await root(w, id)).toEqual(["report.txt"]);
+            const moves = fake.gdMoves || 0;
+            const r = await w.methods.moveFile({ accountId: id, from: "/report.txt", to: "/renamed.txt" });
+            expect(r.returnValue, JSON.stringify(r)).toBe(true);
+            expect(report).toMatchObject({ name: "renamed.txt", parent: reports.id });
+            expect(fake.gdMoves || 0).toBe(moves);
+            expect(await root(w, id)).toEqual(["renamed.txt"]);
+            // Into a folder of Phoenix's: a move, out of its own folder.
+            expect((await w.methods.makeFolder({ accountId: id, path: "/Saved here" })).returnValue).toBe(true);
+            const into = await w.methods.moveFile({ accountId: id, from: "/renamed.txt", to: "/Saved here/renamed.txt" });
+            expect(into.returnValue, JSON.stringify(into)).toBe(true);
+            expect(report.parent).toBe(t.byPath("/Saved here").id);
+            expect(await root(w, id, "/Saved here")).toEqual(["renamed.txt"]);
+            // All your Drive: a file shared with the person (one they may edit) renamed under Shared with me.
+            const cals = t.add("elsewhere", "Cal's folder", "folder");
+            cals.foreign = true;
+            const draft = Object.assign(t.add(cals.id, "draft.txt", "file", Buffer.from("draft\n")), { sharedWithMe: true });
+            const all = await signedIn(w, "drive", "gd-rename-all");
+            const ren = await w.methods.moveFile({ accountId: all.id, from: "/Shared with me/draft.txt", to: "/Shared with me/draft 2.txt" });
+            expect(ren.returnValue, JSON.stringify(ren)).toBe(true);
+            expect(draft).toMatchObject({ name: "draft 2.txt", parent: cals.id });
+            expect(await root(w, all.id, "/Shared with me")).toContain("draft 2.txt");
+        });
     });
 
     it("without a client id in the build: 'not available in this build', no sign-in page", async () => {

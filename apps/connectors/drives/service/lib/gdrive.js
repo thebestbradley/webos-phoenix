@@ -34,8 +34,8 @@
 // may hold two of a name (and with drive.file, files picked from two
 // folders meet at the top): the second is "name (2).ext" here (named). A
 // shortcut is what it points to. With all your Drive, what others shared
-// with the person is under "Shared with me" (sharedWithMe; such files have
-// no parents the person sees). Google's own documents (Docs, Sheets,
+// with the person is under "Shared with me" (q sharedWithMe; such files have
+// sharedWithMeTime and no parents the person sees). Google's own documents (Docs, Sheets,
 // Slides) are downloaded as .docx, .xlsx, .pptx (files.export, up to 10 MB)
 // and are read only here; Forms, Sites and the like have nothing to
 // download: their entry has webUrl, their page, which Files opens in the
@@ -49,7 +49,8 @@
 //             (uploadType=resumable, Content-Range parts of 256 KiB multiples,
 //             308 until the last); a file there already gets a new version
 //   mkdir     files.create, mimeType application/vnd.google-apps.folder
-//   move      files.update addParents / removeParents / name; copy: files.copy
+//   move      files.update addParents / removeParents / name (a rename where it
+//             shows: the name only, move below); copy: files.copy
 //   remove    to the trash (files.update trashed=true): Drive keeps it 30 days
 //   search    files.list q="name contains '...'"
 //   quota     about.get storageQuota
@@ -64,7 +65,12 @@ var API = "https://www.googleapis.com/drive/v3";
 var UPLOAD = "https://www.googleapis.com/upload/drive/v3";
 var FOLDER = "application/vnd.google-apps.folder";
 var SHORTCUT = "application/vnd.google-apps.shortcut";
-var FIELDS = "id,name,mimeType,size,modifiedTime,md5Checksum,version,parents,capabilities(canEdit),webViewLink,sharedWithMe," +
+// The File resource's fields Phoenix reads
+// (https://developers.google.com/workspace/drive/api/reference/rest/v3/files#File).
+// Google answers a mask naming a field the resource lacks with 400 ("Invalid
+// field selection"): "sharedWithMe" is a term of a search (q), and the field
+// is sharedWithMeTime (when it was shared with the person; set only then).
+var FIELDS = "id,name,mimeType,size,modifiedTime,md5Checksum,version,parents,capabilities(canEdit),webViewLink,sharedWithMeTime," +
              "shortcutDetails(targetId,targetMimeType)";
 var EXPORTS = {
     "application/vnd.google-apps.document": ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"],
@@ -369,15 +375,28 @@ function createGdrive(ctx, opts) {
             }).then(function (m) { forget(); return entryOf(m, p); });
         },
 
+        // The folder a file shows in here is not always its parent at Google:
+        // with drive.file one whose folder Phoenix may not see is at the top
+        // (topLevel), and with all your Drive what was shared with the person
+        // is under Shared with me, with no parents they see. So a rename in
+        // the folder it shows in changes only its name, its parents kept (else
+        // a picked file renamed at the top would go to My Drive, or be
+        // refused); a move to another folder is one at Google: added to that
+        // folder, taken out of the parents it has (none named when it has none).
         move: function (from, to, o) {
+            var fromParent = from.replace(/\/[^/]*$/, "") || "/";
             var parent = to.replace(/\/[^/]*$/, "") || "/", name = to.slice(to.lastIndexOf("/") + 1);
             return Promise.all([resolve(from), resolve(parent), exists(to)]).then(function (r) {
-                var m = r[0], folderId = into(r[1], parent);
+                var m = r[0], rename = fromParent === parent;
                 if (m.virtual) throw kit.fileError(E.PERMISSION, SHARED_NAME + " cannot move");
+                var folderId = rename ? null : into(r[1], parent);
                 var clear = r[2] ? (o.overwrite ? trash(meta[to].id) : Promise.reject(kit.fileError(E.EXISTS, "Already exists: " + to))) : Promise.resolve();
                 return clear.then(function () {
-                    var url = api + "/files/" + encodeURIComponent(m.id) + "?fields=" + encodeURIComponent(FIELDS) +
-                        "&addParents=" + encodeURIComponent(folderId) + "&removeParents=" + encodeURIComponent((m.parents || []).join(","));
+                    var url = api + "/files/" + encodeURIComponent(m.id) + "?fields=" + encodeURIComponent(FIELDS);
+                    if (!rename) {
+                        url += "&addParents=" + encodeURIComponent(folderId);
+                        if (m.parents && m.parents.length) url += "&removeParents=" + encodeURIComponent(m.parents.join(","));
+                    }
                     return json("PATCH", url, { name: name });
                 });
             }).then(function () { forget(); });
@@ -416,7 +435,7 @@ function createGdrive(ctx, opts) {
                     if (!parent) {
                         // No parents the person may see: drive.file, at the top; all your Drive, shared with them.
                         if (perFile) return Promise.resolve({ path: "", key: "root" });
-                        return Promise.resolve(m.sharedWithMe ? { path: "/" + SHARED_NAME, key: SHARED_ID } : null);
+                        return Promise.resolve(m.sharedWithMeTime ? { path: "/" + SHARED_NAME, key: SHARED_ID } : null);
                     }
                     return folderPath(parent).then(function (pp) { return pp === null ? null : { path: pp, key: parent }; }, function (e) {
                         // drive.file: a folder Phoenix may not see; what is in it is at the top here.
