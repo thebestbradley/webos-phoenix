@@ -9,6 +9,7 @@ import QtQuick
 import Phoenix.Native
 import "LauncherLayout.js" as LauncherLayout
 import "KeyboardShortcuts.js" as KeyboardShortcuts
+import "LocaleFormat.js" as LocaleFormat
 
 FocusScope {
     id: shell
@@ -83,6 +84,31 @@ FocusScope {
 
     focus: true
 
+    // ---- The device's language (localeInfo.locales.UI) ---------------------------
+    // The shell's qsTr() strings in it, changed at once (ShellTranslator), as
+    // LunaSysMgr's LOCALIZED() strings followed localeInfo (luna-sysmgr-common
+    // Localization.cpp:57-106, LocalePreferences.cpp:550-651). Dates and
+    // times follow localeInfo's region (LocaleFormat.formatTag) where they are
+    // drawn.
+    readonly property string uiLocale: LocaleFormat.uiTag(system ? system.localeInfo : null)
+    // Written right to left (Arabic, Hebrew, ...): the shell's layout is
+    // kept, text runs and aligns right to left (docs/spec/GAPS.md L1).
+    readonly property bool rightToLeft: LocaleFormat.isRightToLeft(uiLocale)
+    ShellTranslator {
+        id: translator
+        language: shell.uiLocale
+    }
+    readonly property string translation: translator.loadedLanguage
+    // As luna-surfacemanager logs it (SystemSettings.qml "Localization: UI
+    // Locale changed"), LunaSysMgr too (LocalePreferences.cpp:296-299).
+    onUiLocaleChanged: _logLocale()
+    onTranslationChanged: _logLocale()
+    function _logLocale() {
+        console.info("Localization: UI locale " + uiLocale + ", formats "
+                     + LocaleFormat.formatTag(system ? system.localeInfo : null)
+                     + ", translation " + (translation || "none (English)") + (rightToLeft ? ", right to left" : ""));
+    }
+
     Binding { target: Theme; property: "tablet"; value: shell.tablet }
     // The device has a Home button its maker uses instead of the gesture
     // bar (a device's /etc/phoenix/device.json, phoenix-sim --home-button):
@@ -130,6 +156,11 @@ FocusScope {
     Binding { target: Theme; property: "hardwareHomeButton"; value: shell.hardwareHomeButton }
     // Settings > Accessibility > Reduce motion.
     Binding { target: Theme; property: "reduceMotion"; value: !!(shell.system && shell.system.reduceMotion) }
+    // ... Text size, Bold text and High contrast: the shell's text and
+    // colours (Theme.textSize, boldText, highContrast), as the web apps'.
+    Binding { target: Theme; property: "textSize"; value: shell.system && typeof shell.system.textSize === "number" ? shell.system.textSize : 100 }
+    Binding { target: Theme; property: "boldText"; value: !!(shell.system && shell.system.boldText) }
+    Binding { target: Theme; property: "highContrast"; value: !!(shell.system && shell.system.highContrast) }
     // Settings > Advanced (docs/M6-PLAN.md F4; the system's tweaks, see
     // SimSystemStatus.tweaks): tweak(name) is the setting, or its default.
     readonly property var tweaks: shell.system && shell.system.tweaks ? shell.system.tweaks : ({})
@@ -1807,8 +1838,8 @@ FocusScope {
         // holds (or latches) for the key that follows, so Orange and a
         // key's digit dials or searches a number (OverlayWindowManager.cpp:
         // 981-985: Key_Shift and Key_Alt, the Pre's Orange, opened it too).
-        if (DeviceConfig.builtInKeyboard && !locked && !firstUse && !cards.maximized && !justType.open && !event.isAutoRepeat
-                && (event.key === Qt.Key_Shift || (DeviceConfig.orangeKey !== "" && event.key === _modifierKey(DeviceConfig.orangeKey)))) {
+        if (deviceKeyboard.builtIn && !locked && !firstUse && !cards.maximized && !justType.open && !event.isAutoRepeat
+                && (event.key === Qt.Key_Shift || (deviceKeyboard.orangeKey !== "" && event.key === _modifierKey(deviceKeyboard.orangeKey)))) {
             startJustType("");
             return;
         }
@@ -1839,9 +1870,20 @@ FocusScope {
     // Typing in card view starts it, and the first time in card view the
     // "Dismissing Cards" tutorial is up: the first space typed pressed its
     // OK instead ("how do" came out "howdo").
+    // Nor while a field has the keyboard (a text field of the shell's or a
+    // page's editable element, imeClient; on a device, where the shell
+    // does not hear of an app's field, while the platform's keyboard is
+    // up for one): what is typed is the field's,
+    // as the original's focused window kept every key (popup alerts never
+    // took the keyboard focus; SystemUiController::handleKeyEvent,
+    // SystemUiController.cpp:353-365, gave the keys it did not use to the
+    // active window). A popup alert up as an app's field was typed into
+    // took its first space as its button, and went.
+    readonly property bool _alertTakesKeys: notes.alertShown && !shell.locked && !justType.open && imeClient === null
+                                           && platformKeyboardHeight <= 0
     SystemKeys {
         id: alertKeys
-        enabled: notes.alertShown && !shell.locked && !justType.open
+        enabled: shell._alertTakesKeys
         keys: [Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right,
                Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space]
         onPressed: (key, autoRepeat) => shell._dialogKey({ key: key })
@@ -1872,7 +1914,16 @@ FocusScope {
         // (KeyboardShortcuts.js; Settings > Text Assist > Hardware keyboard).
         readonly property var captureChords: [{ key: Qt.Key_P, modifiers: Qt.ControlModifier | Qt.AltModifier },
                                               { key: Qt.Key_P, modifiers: Qt.MetaModifier | Qt.AltModifier }]
-        readonly property var shortcuts: KeyboardShortcuts.scheme(shell.keyboardShortcuts)
+        // Not a chord of the Orange key alone, on a keyboard whose Orange is
+        // a modifier (the Clicks Communicator's 123 key is Alt): Orange
+        // held with a key types that key's Orange character, as the Pre's
+        // did (Orange+N is ",", not Alt+N's notifications).
+        readonly property var shortcuts: {
+            var orange = shell.deviceKeyboard.builtIn ? shell._modifierMask(shell.deviceKeyboard.orangeKey) : 0;
+            return KeyboardShortcuts.scheme(shell.keyboardShortcuts).filter(function (s) {
+                return !orange || s.modifiers !== orange;
+            });
+        }
         // With the gesture area held (the meta key), C, X, V and A are the
         // Edit commands (MetaKeyManager::handleEvent).
         readonly property var metaChords: [{ key: Qt.Key_C, modifiers: 0, action: "copy" },
@@ -2027,13 +2078,35 @@ FocusScope {
         // hardwareKeyboard): Shift and Orange latch for the next key and
         // lock pressed twice; Orange types the keys' alternates; Sym alone
         // shows the symbols (symbolKey).
-        latchingModifiers: DeviceConfig.builtInKeyboard && DeviceConfig.orangeKey !== ""
-            ? (Qt.ShiftModifier | shell._modifierMask(DeviceConfig.orangeKey)) : 0
-        alternates: DeviceConfig.keyboardAlternates
-        symKey: shell._modifierKey(DeviceConfig.symKey)
+        // Shift latches on every built-in keyboard, Orange where there is
+        // one: each its own key, as luna-sysmgr kept them
+        // (WindowServer.cpp:937-950, sShiftDown and aAltDown apart). A
+        // keyboard with no Orange key known (the Minimal Phone 2's) still
+        // latches Shift: one-handed, a key is never held with another.
+        latchingModifiers: shell.deviceKeyboard.builtIn
+            ? (Qt.ShiftModifier | shell._modifierMask(shell.deviceKeyboard.orangeKey)) : 0
+        alternates: shell.deviceKeyboard.alternates
+        symKey: shell._modifierKey(shell.deviceKeyboard.symKey)
         onSymKeyTapped: shell.symbolKey()
         // A swipe across the keys never types (KeySurface).
         suppressTyping: keySurface.suppressKeys
+        // The system's buttons, never dropped (SystemKeys' list: the
+        // simulator's F-keys and Escape beside the device's own).
+        passKeys: systemKeys.keys
+    }
+    // The keyboard built into the device, from its device.json
+    // hardwareKeyboard (DeviceConfig; a test sets its own).
+    property var deviceKeyboard: ({
+        builtIn: DeviceConfig.builtInKeyboard,
+        orangeKey: DeviceConfig.orangeKey,
+        symKey: DeviceConfig.symKey,
+        alternates: DeviceConfig.keyboardAlternates
+    })
+    // The modifiers held down on the keyboard now (not latched or locked):
+    // those reached the app with the keyboard's own keys.
+    function _physicalModifiers() {
+        var a = keyboardAccess;
+        return a.heldModifiers & ~(a.latchedModifiers | a.lockedModifiers);
     }
     function _modifierMask(name) {
         return ({ shift: Qt.ShiftModifier, control: Qt.ControlModifier, alt: Qt.AltModifier, meta: Qt.MetaModifier })[name] || 0;
@@ -2066,16 +2139,20 @@ FocusScope {
         id: keySurface
         mode: shell.locked || shell.firstUse || shell.emergencyShown ? "none"
             : (!cards.maximized && cards.maximizeProgress === 0 && !launcher.open && !justType.open) ? "cards"
-            : shell.imeClient ? "text" : "scroll"
+            : shell.imeClient || shell._appFieldFocused ? "text" : "scroll"
         shift: (shell.keyboardAccess.heldModifiers & Qt.ShiftModifier) !== 0
         keyHeld: shell.keyboardAccess.keysDown > 0
         screenPixelsPerMm: shell.effectiveDensity * 180 / 25.4
         notchMm: DeviceConfig.keySurface.notchMm > 0 ? DeviceConfig.keySurface.notchMm : 2
         onScrolled: (dx, dy, phase) => shell._keySurfaceScroll(dx, dy, phase)
         onCursorStepped: (direction, select) => {
+            var key = direction < 0 ? Qt.Key_Left : Qt.Key_Right;
+            var mods = select ? Qt.ShiftModifier : Qt.NoModifier;
             var t = shell._imeTarget();
             if (t)
-                KeyInjector.sendImeKey(t, direction < 0 ? Qt.Key_Left : Qt.Key_Right, select ? Qt.ShiftModifier : Qt.NoModifier);
+                KeyInjector.sendImeKey(t, key, mods);
+            else if (shell._appFieldFocused && typeof shell.source.sendInputKey === "function")
+                shell.source.sendInputKey(shell._webInput.uid, key, mods, shell._physicalModifiers());
         }
         onCardSwiped: (dx, time) => {
             var w = cards.trackpadSwipe;
@@ -2092,14 +2169,29 @@ FocusScope {
     }
     // The device's surface itself (device.json keySurface; none in the
     // simulator, whose keyboard drawing feeds keySurface directly).
+    readonly property alias keySurfaceInput: keySurfaceInput
     KeySurfaceInput {
         id: keySurfaceInput
         config: DeviceConfig.keySurface
         Component.onCompleted: open()
-        onTouchBegan: (x, y, time) => keySurface.touchBegin(x, y)
-        onTouchMoved: (x, y, time) => keySurface.touchMove(x, y)
-        onTouchEnded: (time) => keySurface.touchEnd()
-        onWheelTurned: (dx, dy, time) => keySurface.wheel(dx, dy)
+        // Each report at its own time (input_event's), not when it is
+        // handled: reports read together (readEvents drains a backlog while
+        // the GUI thread was busy) keep their spacing, so a swipe's speed,
+        // and its flick, are the finger's (_keySurfaceTime).
+        onTouchBegan: (x, y, time) => keySurface.touchBegin(x, y, shell._keySurfaceTime(time, true))
+        onTouchMoved: (x, y, time) => keySurface.touchMove(x, y, shell._keySurfaceTime(time, false))
+        onTouchEnded: (time) => keySurface.touchEnd(shell._keySurfaceTime(time, false))
+        onWheelTurned: (dx, dy, time) => keySurface.wheel(dx, dy, shell._keySurfaceTime(time, !keySurface.touching))
+    }
+    // A report's time on the key surface's clock (its momentum, timers and
+    // key guard run on now()): the evdev clock moved by an offset fixed at
+    // the gesture's first report, so the reports after it keep their
+    // intervals.
+    property real _keySurfaceClockOffset: 0
+    function _keySurfaceTime(time, starts) {
+        if (starts)
+            _keySurfaceClockOffset = keySurface.now() - time;
+        return time + _keySurfaceClockOffset;
     }
     property point _keySurfaceRest: Qt.point(0, 0)
     function _keySurfaceTarget() {
@@ -2424,11 +2516,15 @@ FocusScope {
     }
 
     // A backup brought a layout back: it replaces this one, for the apps
-    // that are installed (LauncherLayout.build keeps those only).
+    // that are installed (LauncherLayout.build keeps those only). "null":
+    // Settings > Device Info > Reset > Reset Home Screen Layout (iOS's; the
+    // reset service, org.webosphoenix.service.reset): the layout built
+    // afresh from the apps, as on a new device, removed apps back and the
+    // user's tabs and groups gone.
     function restoreLauncherLayout(json) {
         var l;
         try { l = JSON.parse(json); } catch (e) { return; }
-        if (!l || typeof l !== "object" || !source || !source.apps)
+        if (l !== null && typeof l !== "object" || !source || !source.apps)
             return;
         setLauncherLayout(LauncherLayout.build(_launcherEntries(), l));
     }
@@ -2461,7 +2557,7 @@ FocusScope {
     // puts it away again (GAPS V8 (1)).
     // A keyboard built into the device (the Clicks Communicator's: device.json
     // hardwareKeyboard.builtIn) is always attached.
-    readonly property bool hardwareKeyboard: !!(system && system.hardwareKeyboard) || DeviceConfig.builtInKeyboard
+    readonly property bool hardwareKeyboard: !!(system && system.hardwareKeyboard) || deviceKeyboard.builtIn
     property bool _keyboardAskedFor: false
     function showVirtualKeyboard() {
         if (!imeClient)
@@ -2706,7 +2802,24 @@ FocusScope {
     // The keyboard is on screen (it slides out with the negative space).
     property bool _imeOwnsSpace: false
     property string _keyboardShownUid: ""         // CardWindow::m_keyboardShownMessageSent
-    property var _webInput: null                  // {uid, state}: the page's focused field
+    // Each card's page's focused field, by window uid: {uid: state}. Per
+    // card, as each of the original's windows kept its own (the IME's
+    // client was the active window's field, IMEController::setClient on a
+    // focus change): a page whose field kept the focus while another card
+    // had the keyboard has it again when back in front, though it says
+    // nothing new (its field never lost the focus). With only the last
+    // page's kept, the Browser's address bar, back in front, had no
+    // keyboard, and a popup alert took its spaces.
+    property var _webInputs: ({})
+    readonly property var _webInput: _focusedWindowUid !== "" && _webInputs[_focusedWindowUid] !== undefined
+                                     ? { uid: _focusedWindowUid, state: _webInputs[_focusedWindowUid] } : null
+    // An app's field has the focus while the shell's keyboard is not the
+    // input method (a device, where maliit-server's is: virtualKeyboard
+    // false, so imeClient stays null): the window source says so
+    // (inputFocusChanged; LsmWindowSource hears it from luna-surfacemanager's
+    // input method) and takes the keys for it (sendInputKey).
+    readonly property bool _appFieldFocused: !virtualKeyboard && !locked && _webInput !== null
+        && _webInput.uid === _focusedWindowUid
     readonly property Item _focusItem: Window.activeFocusItem
     // The window that has the keyboard focus: Just Type's, else the
     // maximized card's, or its modal card's while one is up (CardWindow
@@ -2774,7 +2887,11 @@ FocusScope {
             _hideIMEInternal();
     }
     on_FocusItemChanged: Qt.callLater(_updateImeClient)
-    on_FocusedWindowUidChanged: Qt.callLater(_updateImeClient)
+    on_FocusedWindowUidChanged: {
+        // A flick's coast was the last window's.
+        keySurface.cancelMomentum();
+        Qt.callLater(_updateImeClient);
+    }
     Connections {
         target: lockScreen.unlockPanel
         function onInputClientChanged() { Qt.callLater(shell._updateImeClient); }
@@ -2787,10 +2904,12 @@ FocusScope {
         // client), or the app showed or hid the keyboard itself
         // (PalmSystem.keyboardShow / keyboardHide in manual mode).
         function onInputFocusChanged(uid, focused, state) {
+            var inputs = Object.assign({}, shell._webInputs);
             if (focused)
-                shell._webInput = { uid: uid, state: state || {} };
-            else if (shell._webInput && shell._webInput.uid === uid)
-                shell._webInput = null;
+                inputs[uid] = state || {};
+            else
+                delete inputs[uid];
+            shell._webInputs = inputs;
             Qt.callLater(shell._updateImeClient);
         }
     }
@@ -2848,7 +2967,9 @@ FocusScope {
         } else {
             if (source && typeof source.removeInputFocus === "function")
                 source.removeInputFocus(c.uid);
-            _webInput = null;
+            var inputs = Object.assign({}, _webInputs);
+            delete inputs[c.uid];
+            _webInputs = inputs;
         }
         Qt.callLater(_updateImeClient);
     }
@@ -3595,7 +3716,7 @@ FocusScope {
                                 text: deleteDialog.titleText
                                 color: "#FFFFFF"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: Theme.px(18)
+                                font.pixelSize: Theme.fontPx(18)
                                 font.bold: true
                             }
                             Text {
@@ -3605,7 +3726,7 @@ FocusScope {
                                 text: deleteDialog.messageText
                                 color: "#FFFFFF"
                                 font.family: Theme.fontFamily
-                                font.pixelSize: Theme.px(14)
+                                font.pixelSize: Theme.fontPx(14)
                                 font.bold: true
                             }
                             Column {
@@ -3775,6 +3896,13 @@ FocusScope {
                     // Typing opened the panel (type to unlock): the screen
                     // comes on to show it, off or dimmed.
                     onWakeRequested: backlight.turnOn()
+                    // Each banner said as the lock screen shows it (its
+                    // privacy settings); the notification bar says nothing
+                    // while locked.
+                    Connections {
+                        target: notes
+                        function onBannerStarted() { lockScreen.announceBanner(); }
+                    }
                 }
 
                 // Over the lock screen, under the status bar and the alerts. The
@@ -3815,6 +3943,7 @@ FocusScope {
                 puckId: shell.system && shell.system.puckId ? shell.system.puckId : ""
                 fixedTime: shell.system && shell.system.fixedTime ? shell.system.fixedTime : null
                 twelveHourClock: !(shell.system && shell.system.twentyFourHour)
+                formatLocale: LocaleFormat.formatTag(shell.system ? shell.system.localeInfo : null)
             }
 
             // The volume keys' indicator, centred in the positive space;
@@ -4326,6 +4455,7 @@ FocusScope {
         id: shortcutSheet
         z: 99997
         scheme: shell.keyboardShortcuts
+        shortcuts: systemKeys.shortcuts
         anchors.centerIn: parent
     }
 
@@ -4360,7 +4490,8 @@ FocusScope {
             textFormat: Text.StyledText
             color: Theme.text
             font.family: Theme.fontFamily
-            font.pixelSize: Theme.px(15)
+            font.weight: Theme.textWeight
+            font.pixelSize: Theme.fontPx(15)
             text: {
                 var locked = shell.keyboardAccess.lockedModifiers;
                 return stickyChip.names(stickyChip.mods).map(function (n, i) {

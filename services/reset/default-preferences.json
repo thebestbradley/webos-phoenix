@@ -1,0 +1,123 @@
+{
+    "locale": {
+        "languageCode": "en",
+        "countryCode": "us",
+        "phoneRegion": {
+            "countryCode": "us"
+        }
+    },
+    "region": {
+        "countryCode": "us"
+    },
+    "timeFormat": "HH12",
+    "useNetworkTime": true,
+    "wallpaper": {
+        "wallpaperName": "Northern Lights",
+        "wallpaperFile": "/usr/palm/applications/org.webosphoenix.settings/wallpapers/northern-lights.jpg"
+    },
+    "dockwallpaper": {
+        "wallpaperName": "",
+        "wallpaperFile": ""
+    },
+    "dockModeSoundPref": "systemsettings",
+    "exhibition": {
+        "enabled": true,
+        "startAfter": 0,
+        "nightMode": false,
+        "nightStart": "22:00",
+        "nightEnd": "07:00"
+    },
+    "ringtone": {
+        "name": "Ringtone",
+        "fullPath": "/usr/palm/sounds/ringtone.mp3"
+    },
+    "alerttone": {
+        "name": "alert.wav",
+        "fullPath": "/usr/palm/sounds/alert.wav"
+    },
+    "notificationtone": {
+        "name": "notification.wav",
+        "fullPath": "/usr/palm/sounds/notification.wav"
+    },
+    "systemSounds": true,
+    "airplaneMode": false,
+    "rotationLock": false,
+    "muteSound": false,
+    "showAlertsWhenLocked": true,
+    "lockScreenPreviews": true,
+    "phoenixAnnouncements": true,
+    "notificationRepeat": {
+        "enabled": false,
+        "minutes": 2,
+        "apps": {}
+    },
+    "LEDThrobberEnabled": true,
+    "BlinkNotifications": true,
+    "notificationLight": {
+        "patterns": {},
+        "appColors": {},
+        "quietHours": {
+            "enabled": false,
+            "start": "22:00",
+            "end": "07:00"
+        },
+        "followDnd": false,
+        "chargedColor": "green"
+    },
+    "screenTimeout": 60,
+    "lockTimeout": 0,
+    "enableALS": true,
+    "sysUiEnableNextPrevGestures": true,
+    "appRelaunch": "front",
+    "keyboardShortcuts": "ipad",
+    "x_palm_textinput": {
+        "spellChecking": "autoCorrect",
+        "grammarChecking": "autoCorrect",
+        "shortcutChecking": "autoCorrect",
+        "shortcuts": []
+    },
+    "infiniteCardCyclingEnabled": false,
+    "sysUiEnableMaximizeEdges": false,
+    "sysUiEnableWaveLauncher": true,
+    "showReticleAnimation": true,
+    "animationSpeed": "normal",
+    "gestureSensitivity": "normal",
+    "hapticFeedback": false,
+    "launcherGridDensity": "normal",
+    "showBatteryPercent": false,
+    "keyboardNumberRow": null,
+    "keyboardStyle": "auto",
+    "startupAnimation": "phoenix",
+    "keyboardButton": true,
+    "keyboardButtonSide": "right",
+    "keyboardButtonY": 1,
+    "keyboardButtonHintShown": false,
+    "emailDashboardCycling": false,
+    "browserContentBlocker": false,
+    "browserUserAgent": "mobile",
+    "networkProxy": {
+        "type": "none",
+        "host": "",
+        "port": 0
+    },
+    "dropShareEnabled": false,
+    "firstUse": false,
+    "firstUseComplete": false,
+    "emergencyInfo": {},
+    "accessibility": {
+        "reduceMotion": false,
+        "highContrast": false,
+        "boldText": false,
+        "monoAudio": false,
+        "captions": false,
+        "textSize": 100
+    },
+    "useNetworkTimeZone": true,
+    "devModeUnlocked": false,
+    "hardwareKeyboard": {
+        "layout": "auto",
+        "remap": {}
+    },
+    "x_palm_virtualkeyboard_prefs": "{}",
+    "x_palm_virtualkeyboard_settings": "{}"
+}

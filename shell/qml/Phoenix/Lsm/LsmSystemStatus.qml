@@ -16,11 +16,14 @@
 //   com.palm.telephony, com.palm.wan  a modem's (OSE has none): TTY, HAC,
 //                                   roaming, call forwarding, mobile data
 //   com.webos.service.audio         master/getVolume, master/setVolume
-//   com.webos.settingsservice       picture.backlight: the user's brightness
+//   com.webos.settingsservice       picture.backlight: the user's brightness;
+//                                   localeInfo: the language and region
 //   com.webos.service.systemservice the preferences: the tones, system and
 //                                   keyboard sounds, the time format, alerts
 //                                   when locked, airplane mode, the rotation
-//                                   lock, Settings > Advanced (the tweaks)
+//                                   lock, Settings > Advanced (the tweaks),
+//                                   Settings > Accessibility (reduce motion,
+//                                   text size, bold text, high contrast)
 //   com.palm.display (phoenix-devices) the orientation sensor; com.palm.keys
 //                                   and com.palm.ambientLightSensor, the
 //                                   switches and the light
@@ -108,10 +111,20 @@ QtObject {
     property string notificationtone: "/usr/palm/sounds/notification.wav"
     // timeFormat "HH24" (luna-sysservice's TimePrefsHandler).
     property bool twentyFourHour: false
+    // The language and region: the settings service's localeInfo
+    // (LsmStatus.localeInfo), followed as it changes.
+    property var localeInfo: null
     property bool showAlertsWhenLocked: true
     // The notification light's preferences (NotificationLight.js settings),
     // from LEDThrobberEnabled, BlinkNotifications and notificationLight.
     property var notificationLight: ({})
+    // Settings > Accessibility (LsmStatus.accessibility): the shell's
+    // animations, text size, bold text and contrast (Theme, via Shell.qml),
+    // as SimSystemStatus's.
+    property bool reduceMotion: false
+    property int textSize: 100
+    property bool boldText: false
+    property bool highContrast: false
     // The user's brightness, 0.10-1 (Theme.minimumBrightness up): the system
     // menu's slider and the control center's set it, an app's com.palm.display
     // setProperty {maximumBrightness} too (DeviceServices.setProperties), and
@@ -551,7 +564,7 @@ QtObject {
         _readStartup();
         var prefKeys = LsmStatus.tweakKeys.concat(["rotationLock", "airplaneMode", "muteSound", "ringtone", "alerttone",
                                                    "notificationtone", "systemSounds", "x_palm_virtualkeyboard_prefs",
-                                                   "timeFormat", "showAlertsWhenLocked", "show3GForEvdo",
+                                                   "timeFormat", "showAlertsWhenLocked", "show3GForEvdo", "accessibility",
                                                    "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight"]);
         _call("luna://com.webos.service.systemservice/getPreferences", { keys: prefKeys }, function(r) {
             if (!r || r.returnValue === false)
@@ -576,12 +589,21 @@ QtObject {
                 status.twentyFourHour = r.timeFormat === "HH24";
             if (typeof r.showAlertsWhenLocked === "boolean")
                 status.showAlertsWhenLocked = r.showAlertsWhenLocked;
+            var a11y = LsmStatus.accessibility(r);
+            if (a11y)
+                for (var ak in a11y)
+                    status[ak] = a11y[ak];
             if (typeof r.show3GForEvdo === "boolean")
                 status.show3GForEvdo = r.show3GForEvdo;
             if ("LEDThrobberEnabled" in r || "BlinkNotifications" in r || "blinkNotifications" in r || "notificationLight" in r)
                 status.notificationLight = LsmStatus.notificationLight(status.notificationLight, r);
         }, true);
         _brightnessSubscribe();
+        _call("luna://com.webos.settingsservice/getSystemSettings", { keys: ["localeInfo"] }, function(r) {
+            var info = LsmStatus.localeInfo(r);
+            if (info && JSON.stringify(info) !== JSON.stringify(status.localeInfo))
+                status.localeInfo = info;
+        }, true);
         // The active output's volume (LsmStatus.masterVolumeQuery: not "alsa").
         _call("luna://com.webos.service.audio/master/getVolume", LsmStatus.masterVolumeQuery(), function(r) {
             var v = LsmStatus.masterVolume(r);

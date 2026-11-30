@@ -1524,6 +1524,258 @@
 
     runtime.dispatch = dispatch;
 
+    // ---- Bus permissions: the simulator refuses what ls-hubd would ---------------------
+    //
+    // On a device luna-service2 checks every call: the method's api groups
+    // (the provider's *.api.json, its ACG groups) against the groups the
+    // caller holds (an app's requiredPermissions, a service's *.perm.json),
+    // and a service's role file's "outbound" list against the service it
+    // calls. The simulator's services all run in the page and would answer
+    // anything, so a permission bug showed only on an image (#94, #100,
+    // #102, #106). Here each call a page or a service in the page makes is
+    // checked against the same files, from the table
+    // tools/gen-bus-permissions.py writes from tools/devicecheck/luna.py's
+    // model (the static checker's: the two cannot disagree), served at
+    // /usr/share/phoenix/sim/bus-permissions.json. docs/SIM-PARITY.md,
+    // "Bus permissions".
+    //
+    //   - The caller is the app whose card the page is in: a frame in another
+    //     app's card (Accounts' sign-in pages, Enyo's CrossAppUI) calls with
+    //     that app's groups, as WebAppMgr gives a card's frames the card's
+    //     bridge (#116); a service in the page calls as itself (ctx.caller,
+    //     nodeServiceLuna).
+    //   - A method whose api groups the caller holds none of is refused as
+    //     luna-service2 refuses it: the provider's LSCategoryMethodCall
+    //     answers LSMessageHandlerResultPermissionDenied (luna-service2
+    //     src/libluna-service2/base.c:536-557), the transport replies
+    //     "Denied method call \"<method>\" for category \"<category>\""
+    //     (transport.c:1840-1845) and the caller's callmap makes that
+    //     {returnValue: false, errorCode: -1, errorText}
+    //     (callmap.c:540-590, _LSMessageSetFromError).
+    //   - A method the provider's api files do not name is in no group, and
+    //     _LSSecurityCheckGroup (base.c:370-388) passes no caller for it:
+    //     refused the same way.
+    //   - A call outside a service's outbound list never reaches the
+    //     provider: the hub refuses the name (LS_TRANSPORT_QUERY_NAME_
+    //     PERMISSION_DENIED) and the caller gets "Not permitted to send to
+    //     <service>." (callmap.c:940-949).
+    //   - A service with no api files in the table (the simulator's own,
+    //     what a device answers in the page) is not checked.
+    //
+    // host.json's "busPermissions" says how: "enforce" (the default) refuses,
+    // "log" only warns in the console ("[phoenix-runtime] bus: would
+    // refuse"). PHOENIX_BUS_PERMISSIONS=log in the environment of phoenix-sim
+    // or tools/serve-rootfs.py sets it; with PHOENIX_BUS_LOG=FILE
+    // serve-rootfs.py also writes every refusal pages report to FILE, one JSON
+    // line each (host.json "busPermissionsReport": true).
+    var BUS_DEFAULT_MODE = "enforce";
+    var bus = { table: undefined, mode: undefined, report: false, grants: {}, clients: {}, warned: {} };
+    // The two files are fetched as the page starts, without waiting: a
+    // synchronous request made while the page is being left (the calls sent
+    // at pagehide, above) can hang its navigation where requests are
+    // intercepted (Playwright's route; serve-rootfs.py's --host-json note).
+    // One not here yet is read synchronously, except as the page goes: then
+    // the call goes unchecked.
+    var busFiles = {};
+    function busFetch(path) {
+        try {
+            var x = new XMLHttpRequest();
+            x.open("GET", path, true);
+            x.onload = function () { if (x.status >= 200 && x.status < 300) busFiles[path] = x.responseText; else busFiles[path] = null; };
+            x.onerror = function () { busFiles[path] = null; };
+            x.send();
+        } catch (e) { /* read when needed */ }
+    }
+    function busFile(path) {
+        if (path in busFiles) return { text: busFiles[path] };
+        if (unloading) return null;
+        return { text: PalmSystem.getResource(path) };
+    }
+    busFetch("/usr/share/phoenix/host.json");
+    busFetch("/usr/share/phoenix/sim/bus-permissions.json");
+    // Reads host.json's mode: true once read, false when it cannot be yet
+    // (the page going; its calls go unchecked).
+    function busHost() {
+        if (bus.mode !== undefined) return true;
+        var f = busFile("/usr/share/phoenix/host.json");
+        if (!f) return false;
+        var h = {};
+        try { h = JSON.parse(f.text || "{}") || {}; } catch (e) { h = {}; }
+        bus.mode = h.busPermissions === "enforce" || h.busPermissions === "log" || h.busPermissions === "off"
+            ? h.busPermissions : BUS_DEFAULT_MODE;
+        bus.report = !!h.busPermissionsReport;
+        // A test's own calls, made in an app's page to drive a service
+        // (page.evaluate), are not the app's: serve-rootfs.py --host-json
+        // '{"busGrants": {"<app id>": ["group", ...]}}' gives that app those
+        // groups for the test, said in the test beside its calls.
+        bus.grants = h.busGrants && typeof h.busGrants === "object" ? h.busGrants : {};
+        // Read: true the first time too, or a page's first checked call (a
+        // service's, which no bridge call before it read host.json for)
+        // would go unchecked.
+        return true;
+    }
+    function busTable() {
+        if (bus.table === undefined) {
+            var f = busFile("/usr/share/phoenix/sim/bus-permissions.json");
+            if (!f) return null;
+            try { bus.table = JSON.parse(f.text || "null"); } catch (e) { bus.table = null; }
+            if (!bus.table || !bus.table.services) {
+                console.warn("[phoenix-runtime] bus: no /usr/share/phoenix/sim/bus-permissions.json; calls are not checked");
+                bus.table = null;
+            }
+        }
+        return bus.table;
+    }
+    // The app whose card this page is in: a frame's parents, up to the card.
+    function busPageCaller() {
+        var me = PalmSystem.appIdentifier, w = global;
+        try {
+            while (w.parent && w.parent !== w && w.parent.PalmSystem && w.parent.PalmSystem.appIdentifier &&
+                   w.parent.PalmSystem.appIdentifier !== "com.webos.phoenix.unknown") {
+                w = w.parent;
+                me = w.PalmSystem.appIdentifier;
+            }
+        } catch (e) { /* another origin: the frame is its own */ }
+        return me;
+    }
+    // {groups: {group: true}, outbound: [patterns] or null}. A client the
+    // table does not have (an app installed since) has what everyone has and
+    // its appinfo.json's requiredPermissions, as an installed app gets
+    // (webos_app_generate_security_files; tools/install-rootfs.py
+    // security_files).
+    function busClient(t, caller, service) {
+        var key = (service ? "service " : "app ") + caller;
+        if (bus.clients[key]) return bus.clients[key];
+        var e = ((service ? t.clients : t.apps) || {})[caller], groups = {}, outbound = null;
+        (t.everyone || []).forEach(function (g) { groups[g] = true; });
+        if (!service && Array.isArray(bus.grants[caller]))
+            bus.grants[caller].forEach(function (g) { groups[g] = true; });
+        if (e) {
+            e.groups.forEach(function (g) { groups[g] = true; });
+            if (e.outbound) outbound = e.outbound;
+        } else if (!service) {
+            if (unloading) return { groups: groups, outbound: null };
+            var info = null;
+            try { info = JSON.parse(String(PalmSystem.getResource("/usr/palm/applications/" + caller + "/appinfo.json") || "null").replace(/^﻿/, "")); } catch (x) { info = null; }
+            ((info && info.requiredPermissions) || []).forEach(function (g) { groups[g] = true; });
+        }
+        bus.clients[key] = { groups: groups, outbound: outbound };
+        return bus.clients[key];
+    }
+    // fnmatch's patterns (Python's fnmatchcase, as luna.py matches them).
+    var busGlobs = {};
+    function busGlob(pat) {
+        if (!busGlobs[pat]) {
+            var re = "";
+            for (var i = 0; i < pat.length; i++) {
+                var c = pat.charAt(i);
+                if (c === "*") re += "[\\s\\S]*";
+                else if (c === "?") re += "[\\s\\S]";
+                else if (c === "[" && pat.indexOf("]", i + 2) > 0) {
+                    var j = pat.indexOf("]", i + 2);
+                    var set = pat.slice(i + 1, j).replace(/\\/g, "\\\\");
+                    if (set.charAt(0) === "!") set = "^" + set.slice(1);
+                    re += "[" + set + "]";
+                    i = j;
+                } else re += c.replace(/[.+^${}()|\\\/\[\]-]/g, "\\$&");
+            }
+            busGlobs[pat] = new RegExp("^" + re + "$");
+        }
+        return busGlobs[pat];
+    }
+    // The groups that may call a method: every api entry that names it or a
+    // pattern of it (luna.py method_groups). null: none names it.
+    function busMethodGroups(methods, method) {
+        var found = null;
+        Object.keys(methods).forEach(function (pat) {
+            if (pat === method || busGlob(pat).test(method) || busGlob(pat).test("/" + method)) {
+                found = found || [];
+                methods[pat].forEach(function (g) { if (found.indexOf(g) < 0) found.push(g); });
+            }
+        });
+        return found;
+    }
+    // What the hub would answer instead of the provider, or null. caller:
+    // the app (a page's call) or, with service, the service making the call.
+    function busRefusal(url, caller, service, frameApp) {
+        if (!busHost()) return null;
+        if (bus.mode === "off" || !caller) return null;
+        var t = busTable();
+        if (!t) return null;
+        var m = /^(?:palm|luna):\/\/([^\/]+)(\/.*)?$/.exec(url);
+        if (!m) return null;
+        // A service the table does not have (a package installed since, a
+        // test's) brings perm files the simulator does not read, and the
+        // simulator's stand-ins of OSE's services (the installer) work in the
+        // page with calls a device's do not make: not checked.
+        if (service && !(t.clients || {})[caller]) return null;
+        var who = busClient(t, caller, service);
+        // A page's calls go through the runtime's serviceAliases on a device
+        // too (installDevice); a service's (run-js-service) do not.
+        var name = (!service && t.aliases && t.aliases[m[1]]) || m[1];
+        if (who.outbound && name !== caller && !who.outbound.some(function (o) { return busGlob(o).test(name); }))
+            return { kind: "outbound", service: name, method: "", groups: [],
+                     allowed: busAllowed(t, "outbound:" + caller + "->" + name),
+                     reply: fail(-1, "Not permitted to send to " + name + ".") };
+        var svc = t.services[name];
+        if (!svc) return null;
+        var path = (m[2] || "/").replace(/\/+$/, "").replace(/^\/+/, "");
+        var cut = path.lastIndexOf("/");
+        var category = cut < 0 ? "/" : "/" + path.slice(0, cut), method = cut < 0 ? path : path.slice(cut + 1);
+        var groups = busMethodGroups(svc.methods, path);
+        if (groups && groups.some(function (g) { return who.groups[g]; })) return null;
+        var kind = groups ? "missing-permission" : "unknown-method";
+        return { kind: kind, service: name, method: path, groups: groups || [],
+                 allowed: busAllowed(t, kind === "unknown-method" ? kind + ":" + name + "/" + path
+                                                                 : kind + ":" + caller + (frameApp ? "@" + frameApp : "") + "->" + name + "/" + path),
+                 reply: fail(-1, "Denied method call \"" + method + "\" for category \"" + category + "\"") };
+    }
+    // tools/devicecheck/sim-bus-allowlist.json (in the table as "allow"):
+    // refusals the simulator lets through for now, each with why and who
+    // fixes it. Its ids are fnmatch patterns.
+    function busAllowed(t, id) {
+        var allow = t.allow || {};
+        for (var pat in allow)
+            if (pat === id || busGlob(pat).test(id)) return allow[pat];
+        return null;
+    }
+    // serviceLuna(id): the luna a service run in the page has
+    // (nodeServiceLuna, below), for tests of a service's calls.
+    runtime.bus = { refusal: busRefusal, pageCaller: busPageCaller,
+                    mode: function () { busHost(); return bus.mode; },
+                    serviceLuna: function (id) { return nodeServiceLuna(id); } };
+    // A call's check: true when the hub would refuse it and the simulator
+    // does (reply has had the refusal), false when the call goes on.
+    function busCheck(url, caller, service, reply, stack) {
+        // A frame of another app's card: its own app, for the allowlist's
+        // "<caller>@<frame's app>" ids.
+        var own = !service && PalmSystem.appIdentifier !== caller ? PalmSystem.appIdentifier : "";
+        var r = busRefusal(url, caller, service, own);
+        if (!r) return false;
+        var key = caller + " " + url;
+        if (!bus.warned[key]) {
+            bus.warned[key] = true;
+            console.warn("[phoenix-runtime] bus: " + (r.allowed ? "allowed (tools/devicecheck/sim-bus-allowlist.json: " + r.allowed + ") "
+                                                      : bus.mode === "enforce" ? "refused " : "would refuse ") + caller + " -> " + url +
+                         (r.kind === "outbound" ? " (not in its role's outbound list)"
+                          : r.kind === "unknown-method" ? " (in no api group of " + r.service + ")"
+                          : " (needs one of " + r.groups.join(", ") + ")"));
+            if (bus.report) {
+                try {
+                    var x = new XMLHttpRequest();
+                    x.open("POST", "/__phoenix/bus-denied", true);
+                    x.setRequestHeader("Content-Type", "application/json");
+                    x.send(toJson({ caller: caller, url: url, kind: r.kind, service: r.service, method: r.method,
+                                    groups: r.groups, mode: bus.mode, allowed: r.allowed || null, asService: !!service,
+                                    stack: stack || String(new Error().stack || ""), page: String(global.location && global.location.pathname || "") }));
+                } catch (e) { /* the report is a convenience */ }
+            }
+        }
+        if (bus.mode !== "enforce" || r.allowed) return false;
+        reply(JSON.parse(toJson(r.reply)));
+        return true;
+    }
+
     global.PalmServiceBridge = function () {
         var bridge = this;
         var cancelled = false;
@@ -1532,11 +1784,13 @@
         this.call = function (url, json) {
             var params = {};
             try { params = json ? JSON.parse(json) : {}; } catch (e) { params = {}; }
+            // Where the call was made, for a refusal's report (Bus permissions).
+            var stack = busHost() && bus.report ? String(new Error().stack || "") : null;
             // Responses are always asynchronous, as on a device.
             var id = nextUnsent++;
             var run = function () {
                 delete unsent[id];
-                dispatch(url, params, function (response) {
+                var answer = function (response) {
                     if (cancelled || !bridge.onservicecallback)
                         return;
                     // The app's own handler: what it throws is the app's
@@ -1547,7 +1801,10 @@
                     } catch (e) {
                         setTimeout(function () { throw e; }, 0);
                     }
-                }, ctx);
+                };
+                // The hub's check, as the card's app (Bus permissions, above).
+                if (busCheck(url, busPageCaller(), false, answer, stack)) return;
+                dispatch(url, params, answer, ctx);
             };
             if (unloading) {
                 run();
@@ -2184,7 +2441,23 @@
         // DropShare (Phoenix): files to and from other devices on the
         // network, off until the user allows it (Settings > DropShare).
         dropShareEnabled: false,
-        firstUse: false
+        firstUse: false,
+        // First Use is done (the app sets it as it ends).
+        firstUseComplete: false,
+        // Settings > Emergency Info (First Use's, the lock screen's).
+        emergencyInfo: {},
+        // Settings > Accessibility.
+        accessibility: { reduceMotion: false, highContrast: false, boldText: false, monoAudio: false, captions: false, textSize: 100 },
+        // Settings > Date & Time: the zone from the network.
+        useNetworkTimeZone: true,
+        // Settings' Developer Mode shown (Just Type's Konami code).
+        devModeUnlocked: false,
+        // Settings > Text Assist > Hardware Keyboard: its layout and remapped keys.
+        hardwareKeyboard: { layout: "auto", remap: {} },
+        // The on-screen keyboard's preferences and settings, JSON strings
+        // (LunaSysMgr VirtualKeyboardPreferences.cpp): none set.
+        x_palm_virtualkeyboard_prefs: "{}",
+        x_palm_virtualkeyboard_settings: "{}"
     };
 
     // Settings > Sounds & Ringtones > Repeat alerts, checked.
@@ -2269,8 +2542,9 @@
         var v = a && typeof a.textSize === "number" && isFinite(a.textSize) ? Math.round(a.textSize) : 100;
         return Math.max(50, Math.min(200, v));
     }
-    // The accessibility preference on this page's <html>: its text size and
-    // high contrast (phoenix-high-contrast; @phoenix/ui styles.css).
+    // The accessibility preference on this page's <html>: its text size,
+    // high contrast (phoenix-high-contrast) and bold text
+    // (phoenix-bold-text; @phoenix/ui styles.css).
     function applyAccessibilityToPage(a) {
         try {
             var root = global.document && global.document.documentElement;
@@ -2278,6 +2552,7 @@
             var pct = textSizePercent(a || {});
             if (root.style) root.style.fontSize = pct === 100 ? "" : pct + "%";
             if (root.classList) root.classList.toggle("phoenix-high-contrast", !!(a && a.highContrast));
+            if (root.classList) root.classList.toggle("phoenix-bold-text", !!(a && a.boldText));
         } catch (e) { /* no document */ }
     }
 
@@ -2365,6 +2640,11 @@
         var phone = (pref && typeof pref === "object" && pref.phoneRegion && pref.phoneRegion.countryCode) || region;
         return { ui: ui, region: String(region).toLowerCase(), phoneRegion: String(phone).toLowerCase() };
     }
+
+    // Every saved preference's default: the one table Reset All Settings
+    // goes back to, here and on a device (services/reset's
+    // default-preferences.json, tools/gen-reset-defaults.cjs).
+    runtime.defaultPreferences = function () { return JSON.parse(JSON.stringify(defaultPrefs)); };
 
     function prefs() {
         var p = store.get("prefs", {});
@@ -3412,6 +3692,91 @@
     // Ids unique across pages, so the shell finds the view a picture is of.
     var webViewPrefix = "wv" + Math.random().toString(36).slice(2, 8) + "-";
 
+    // The iframe engine's pages opened for a new card (a link with a target):
+    // identifier -> {url, at}, handed to the new card's page. A normal
+    // card's goes through the store, which the new card's page reads too;
+    // a Private Browsing card's never touches storage: it waits in memory,
+    // in the app's root window (enyo.windows opens every card from it,
+    // enyo-1.0 windows.js:103-123, so it is the new card's opener and the
+    // root of every card), where the new card's page takes it. The record
+    // leaves the store or the root once a card takes it; the page that took
+    // it keeps it in its own memory for a minute, since the card's page
+    // view connects again when Enyo renders it again (a new <object>, a new
+    // adapter). One no card takes goes after a minute, or with the card
+    // that parked it.
+    var FRAME_PENDING_MS = 60000, FRAME_KEY = "webViewPending";
+    runtime.framePrivate = {};   // the root's: private handoffs, in memory only
+    var frameParked = {};        // identifier -> private, the ones this page parked
+    var frameTaken = {};         // identifier -> {url, at}, the ones this page took
+    function frameRoot() {
+        var w = global;
+        try {
+            for (var i = 0; i < 16; i++) {
+                var o = w.opener;
+                if (!o || o === w || o.closed || !o.__phoenixRuntime || !o.__phoenixRuntime.framePrivate) break;
+                w = o;
+            }
+        } catch (e) { /* an opener of another origin: this window is the root */ }
+        return w === global ? runtime.framePrivate : w.__phoenixRuntime.framePrivate;
+    }
+    function framePrune(all, now) {
+        Object.keys(all).forEach(function (k) { if (!(all[k] && now - all[k].at < FRAME_PENDING_MS)) delete all[k]; });
+    }
+    // The stored ones (normal cards'): changed by fn, and gone when none is left.
+    function frameStored(fn) {
+        var all = store.get(FRAME_KEY, null);
+        if (!all) return;
+        var before = toJson(all);
+        fn(all);
+        framePrune(all, Date.now());
+        if (!Object.keys(all).length) store.remove(FRAME_KEY);
+        else if (toJson(all) !== before) store.set(FRAME_KEY, all);
+    }
+    function frameDrop(id) {
+        if (!frameParked.hasOwnProperty(id)) return;
+        var priv = frameParked[id];
+        delete frameParked[id];
+        if (priv) { try { delete frameRoot()[id]; } catch (e) { /* the root is gone, and its records */ } }
+        else frameStored(function (all) { delete all[id]; });
+    }
+    function framePark(url, priv) {
+        var id = "phoenix-frame-" + Date.now().toString(36) + "-" + (nextWebView++);
+        var now = Date.now(), rec = { url: String(url), at: now };
+        if (priv) {
+            var reg = frameRoot();
+            framePrune(reg, now);
+            reg[id] = rec;
+        } else {
+            var all = store.get(FRAME_KEY, null) || {};
+            framePrune(all, now);
+            all[id] = rec;
+            store.set(FRAME_KEY, all);
+        }
+        frameParked[id] = !!priv;
+        setTimeout(function () { frameDrop(id); }, FRAME_PENDING_MS);
+        return id;
+    }
+    function framePending(id) {
+        if (!id) return "";
+        id = String(id);
+        var t = frameTaken[id];
+        if (!t) {
+            var reg = frameRoot();
+            if (reg[id]) { t = reg[id]; delete reg[id]; }
+            else frameStored(function (all) { if (all[id]) { t = all[id]; delete all[id]; } });
+            if (t) {
+                frameTaken[id] = t;
+                setTimeout(function () { delete frameTaken[id]; }, Math.max(0, FRAME_PENDING_MS - (Date.now() - t.at)));
+            }
+        }
+        return t && Date.now() - t.at < FRAME_PENDING_MS ? t.url : "";
+    }
+    // Left over from a page that went before its minute was up.
+    frameStored(function () {});
+    if (global.addEventListener) global.addEventListener("pagehide", function () {
+        Object.keys(frameParked).forEach(frameDrop);
+    });
+
     function WebViewAdapter(node) {
         this.node = node;
         this.id = webViewPrefix + (nextWebView++);
@@ -3454,15 +3819,21 @@
             if (this.connected) return;
             this.connected = true;
             if (nativeWebViews) {
-                this.post("create", { "private": !!this.privateMode });
+                // The identifier: a page another page opened for this card
+                // (createPage; WebAppWindow.qml hands it to this view).
+                this.post("create", { "private": !!this.privateMode, identifier: String(this.pageIdentifier || "") });
                 this.track();
             } else {
+                var opened = framePending(this.pageIdentifier);
                 var frame = this.frame = global.document.createElement("iframe");
                 frame.style.cssText = "border:0;width:100%;height:100%;display:block;background:white";
                 frame.addEventListener("load", function () { self.frameLoaded(); });
                 this.node.appendChild(frame);
             }
-            setTimeout(function () { self.listener("serverConnected"); }, 0);
+            setTimeout(function () {
+                self.listener("serverConnected");
+                if (opened) self.frameNavigate(opened);
+            }, 0);
         },
         // Keep the native view on the object's rectangle, and out of the way
         // while the object is hidden or an Enyo popup (menu, dialog) or the
@@ -3592,7 +3963,16 @@
                 var a = e.target && e.target.closest && e.target.closest("a[href]");
                 if (!a) return;
                 var cookie = self.redirectFor(a.href);
-                if (cookie === null) return;
+                if (cookie === null) {
+                    // A link with a target: a new card (BrowserAdapter's
+                    // createPage), its page waiting for the card's view
+                    // (connect with the identifier: framePending).
+                    var t = String(a.getAttribute("target") || "").toLowerCase();
+                    if (!t || t === "_self" || t === "_parent" || t === "_top") return;
+                    e.preventDefault();
+                    self.listener("createPage", framePark(a.href, !!self.privateMode));
+                    return;
+                }
                 e.preventDefault();
                 self.listener("urlRedirected", a.href, cookie);
             }, false);
@@ -3702,7 +4082,13 @@
             pageFocused: function () {},
             interrogateClicks: function () {},
             setShowClickedLink: function () {},
-            setBlockPopups: function () {},
+            // (block): a script opens a window only from a tap (WebKit's
+            // JavaScriptCanOpenWindowsAutomatically off); BasicWebView sets
+            // it as it connects (BasicWebView.js:171, 244-246).
+            setBlockPopups: function (block) {
+                this.blockPopups = block !== false;
+                if (nativeWebViews) this.post("blockPopups", { on: this.blockPopups });
+            },
             setAcceptCookies: function () {},
             setEnableJavaScript: function () {},
             setMinFontSize: function () {},
@@ -3742,7 +4128,23 @@
             selectAll: function () { this.edit("selectAll"); },
             insertStringAtCursor: function () {},
             selectPopupMenuItem: function () {},
-            sendDialogResponse: function () {},
+            // ("1" accept, "2" accept once, "0" refuse): the answer to the
+            // SSL dialog (dialogSSLConfirm). Chromium shows the page's own
+            // alerts, confirms and prompts, which never reach the app, so
+            // that is the only dialog asked here. Trust Always ("1") keeps
+            // the certificate for the host in the certificate store; in a
+            // Private Browsing card it lets it through for the private
+            // profile's life, as Trust Once does, and keeps nothing.
+            sendDialogResponse: function (response) {
+                var c = this.pendingCert;
+                if (!c) return;
+                this.pendingCert = null;
+                response = String(response);
+                if (response === "1" && this.privateMode) response = "2";
+                if (response === "1" && runtime.certificates && runtime.certificates.trustSite)
+                    runtime.certificates.trustSite(c.host, c.pem);
+                if (nativeWebViews) this.post("dialogResponse", { response: response });
+            },
             inspectUrlAtPoint: function () {},
             getImageInfoAtPoint: function () {},
             saveImageAtPoint: function () {},
@@ -3827,6 +4229,20 @@
             return;
         }
         if (name === "phoenixFindResult") return a.findResult && a.findResult((args || [])[0] || 0, (args || [])[1] || 0);
+        // Whether the page at an address is secure (https, its certificate
+        // not one the user let through): the browser's padlock
+        // (webViewSecure).
+        if (name === "phoenixSecurity") { a.security = { url: String(args[0]), secure: args[1] === null ? null : !!args[1] }; return; }
+        // A certificate Chromium refused, (host, code, pem, sha256): the
+        // browser asks with BrowserServer's callback, dialogSSLConfirm(host,
+        // code, certFile), its file one the certificate manager reads
+        // (getcertificatedetails: View Certificate).
+        if (name === "phoenixCertificateError") {
+            a.pendingCert = { host: String(args[0]), pem: String(args[2]) };
+            var file = runtime.certificates && runtime.certificates.siteFile ? runtime.certificates.siteFile(a.pendingCert.pem) : "";
+            a.listener("dialogSSLConfirm", a.pendingCert.host, args[1], file);
+            return;
+        }
         if (name === "urlTitleChanged") { a.url = args[0]; a.title = args[1]; }
         // A picture of the page as the native view stepped aside for a
         // popup or the share sheet (WebAppWindow.qml): shown in its place
@@ -3841,6 +4257,21 @@
             return;
         }
         a.listener.apply(a, [name].concat(args || []));
+    };
+
+    // Whether the page view showing url says it is secure: true or false
+    // (false for a page whose certificate the user let through: Trust Once,
+    // Trust Always), null while no view shows it (loading, refused);
+    // undefined with the iframe engine, which cannot tell (the address
+    // decides, as it did on webOS: isis-browser AddressInput.js:84).
+    runtime.webViewSecure = function (url) {
+        if (!nativeWebViews) return undefined;
+        var ids = Object.keys(webViews);
+        for (var i = 0; i < ids.length; i++) {
+            var s = webViews[ids[i]].security;
+            if (s && s.url === String(url)) return s.secure;
+        }
+        return null;
     };
 
     // A page view nobody sees, showing some HTML: what Email prints its
@@ -4237,8 +4668,10 @@
             "/usr/palm/public/accounts/com.palm.othermail/com.palm.othermail.json",
             "/usr/palm/public/accounts/com.palm.imap/com.palm.imap.json",
             "/usr/palm/public/accounts/com.palm.pop/com.palm.pop.json",
+            "/usr/palm/public/accounts/com.palm.google/com.palm.google.json",
             "/usr/palm/public/accounts/com.webosphoenix.dav/com.webosphoenix.dav.json",
-            "/usr/palm/public/accounts/com.webosphoenix.webcal/com.webosphoenix.webcal.json"
+            "/usr/palm/public/accounts/com.webosphoenix.webcal/com.webosphoenix.webcal.json",
+            "/usr/palm/public/accounts/com.webosphoenix.icloud/com.webosphoenix.icloud.json"
         ];
         // (The simulated Jabber template that was here is the Jabber connector's now: apps/connectors/xmpp.)
         var PACKAGED = "accountTemplateFiles";   // store: {appId: [paths in the app]}
@@ -4460,6 +4893,9 @@
                 account._rev = put.results[0].rev;
                 credentials.set(account._id, p.credentials || (p.password ? { common: { password: p.password } } : undefined));
                 reply(ok({ result: account }));
+                // The transports are told in the background (handlers/create.js:226-234).
+                dispatch("palm://com.palm.service.accounts/notifyAccountCreated", { accountId: account._id, config: p.config },
+                         function () {}, { cancelled: function () { return false; } });
             },
             "/modifyAccount": function (p, reply) {
                 var account = getAccount(p.accountId), changes = p.object || {};
@@ -4489,11 +4925,26 @@
                 var account = getAccount(p.accountId);
                 if (!account || account.beingDeleted) return reply(fail(-1, "Unable to find account"));
                 callNow("palm://com.palm.db/merge", { objects: [{ _id: account._id, beingDeleted: true }] });
+                // Each of its capability providers is told first (the template's
+                // onDelete: the mail transports remove the account's mail, its
+                // folders and their account), then its objects and credentials go.
+                var template = templateFor(account.templateId);
+                var ids = (account.capabilityProviders || []).map(function (c) { return c.id; });
+                var calls = ((template && template.capabilityProviders) || []).filter(function (cp) { return cp.onDelete && ids.indexOf(cp.id) >= 0; })
+                    .map(function (cp) { return cp.onDelete; }).filter(function (uri, i, all) { return all.indexOf(uri) === i; });
                 setTimeout(function () {
-                    callNow("palm://com.palm.db/del", { query: { where: [{ prop: "accountId", op: "=", val: account._id }] } });
-                    callNow("palm://com.palm.db/del", { ids: [account._id] });
-                    credentials.set(account._id, undefined);
-                    reply(ok({}));
+                    (function next(i) {
+                        if (i < calls.length) {
+                            return dispatch(calls[i], { accountId: account._id }, function (r) {
+                                if (!r || r.returnValue === false) console.warn("[phoenix-runtime] " + calls[i] + " failed: " + toJson(r));
+                                next(i + 1);
+                            }, { cancelled: function () { return false; } });
+                        }
+                        callNow("palm://com.palm.db/del", { query: { where: [{ prop: "accountId", op: "=", val: account._id }] } });
+                        callNow("palm://com.palm.db/del", { ids: [account._id] });
+                        credentials.set(account._id, undefined);
+                        reply(ok({}));
+                    })(0);
                 }, 300);
             },
             "/readCredentials": function (p, reply) {
@@ -4507,10 +4958,48 @@
                 if (p.name) c[p.name] = p.credentials; else c = p.credentials;
                 credentials.set(p.accountId, c);
                 reply(ok({}));
+                // handlers/credentials.js:89-98: the template's onCredentialsChanged and each
+                // enabled capability's, not waited for. (suppressNotifications: Phoenix's own
+                // createAccount and modifyAccount below, which tell them themselves, as the
+                // original's write the key store directly.)
+                var account = !p.suppressNotifications && getAccount(p.accountId), template = account && templateFor(account.templateId);
+                if (!template) return;
+                var enabled = (account.capabilityProviders || []).map(function (cp) { return cp.id; });
+                var calls = [template.onCredentialsChanged].concat((template.capabilityProviders || []).filter(function (cp) {
+                    return enabled.indexOf(cp.id) >= 0;
+                }).map(function (cp) { return cp.onCredentialsChanged; })).filter(Boolean);
+                calls.forEach(function (uri) {
+                    dispatch(uri, { accountId: p.accountId }, function (r) {
+                        if (!r || r.returnValue === false) console.warn("[phoenix-runtime] " + uri + " failed: " + toJson(r));
+                    }, { cancelled: function () { return false; } });
+                });
             },
             "/hasCredentials": function (p, reply) { reply(ok({ value: !!credentials.get(p.accountId) })); },
             "/setApplication": function (p, reply) { reply(ok({})); },
-            "/notifyAccountCreated": function (p, reply) { reply(ok({})); },
+            // handlers/notify-created.js: a second after, each of the account's
+            // capability providers' onCreate with the wizard's config (the
+            // mail transports make their account from it), then onEnabled.
+            "/notifyAccountCreated": function (p, reply) {
+                reply(ok({}));
+                setTimeout(function () {
+                    var account = getAccount(p.accountId), template = account && templateFor(account.templateId);
+                    if (!template) return;
+                    var ids = (account.capabilityProviders || []).map(function (c) { return c.id; });
+                    var cps = (template.capabilityProviders || []).filter(function (cp) { return ids.indexOf(cp.id) >= 0; });
+                    var calls = cps.filter(function (cp) { return cp.onCreate; })
+                        .map(function (cp) { return [cp.onCreate, { accountId: p.accountId, config: p.config }]; })
+                        .concat(cps.filter(function (cp) { return cp.onEnabled; }).map(function (cp) {
+                            return [cp.onEnabled, { accountId: p.accountId, capabilityProviderId: cp.id, enabled: true }];
+                        }));
+                    (function next(i) {
+                        if (i >= calls.length) return;
+                        dispatch(calls[i][0], calls[i][1], function (r) {
+                            if (!r || r.returnValue === false) console.warn("[phoenix-runtime] " + calls[i][0] + " failed: " + toJson(r));
+                            next(i + 1);
+                        }, { cancelled: function () { return false; } });
+                    })(0);
+                }, 1000);
+            },
             "/notifyAccountDeleted": function (p, reply) { reply(ok({})); }
         });
 
@@ -5202,14 +5691,112 @@
             callNow("palm://com.palm.db/merge", { objects: [email] });
             // "Send" at once: the compose card closes as soon as this
             // returns, taking any timer in this page with it.
-            if (!isDraft && account.sentFolderId) {
+            var refused = !isDraft && smtpRefusal(account, email);
+            if (refused) {
+                // The SMTP server refused it: the email stays in the Outbox with
+                // the server's line (mojomail's sendStatus.error; fatalError:
+                // not tried again, a message too large), and a refused login is
+                // the account's error too (its smtpConfig.error, which Email's
+                // EmailAccount.getErrorCode reads) until a send logs in again.
+                callNow("palm://com.palm.db/merge", { objects: [{ _id: id, sendStatus: { error: refused.error, fatalError: refused.fatal,
+                    retryCount: 1 } }] });
+                if (refused.login) callNow("palm://com.palm.db/merge", { objects: [{ _id: account._id,
+                    smtpConfig: Object.assign({}, account.smtpConfig || {}, { error: refused.error }) }] });
+            } else if (!isDraft && account.sentFolderId) {
                 callNow("palm://com.palm.db/merge", { objects: [{ _id: id, folderId: account.sentFolderId,
                     sendStatus: { error: null, fatalError: false, retryCount: 0, sent: true } }] });
+                if (account.smtpConfig && account.smtpConfig.error) callNow("palm://com.palm.db/merge", { objects: [{ _id: account._id,
+                    smtpConfig: Object.assign({}, account.smtpConfig, { error: null }) }] });
             }
             reply(ok({ _id: id, emailId: id }));
         }
 
+        // ---- The stand-ins for mail servers (tools/test-email.cjs: Gmail's) ----
+        // "mailServerStandIns": {"<host>": {logins: {"<user>": "<password>"},
+        // refusals: {"<password>": "<line>"}, refusal: "<line>", disabled:
+        // "<line>" or {"<user>": "<line>"} (every login, or that user's,
+        // refused so: Gmail's IMAP turned off), ports: {"<port>": "ssl" |
+        // "tls" | "none"} (how each port speaks),
+        // maxMessageBytes, tooLarge: "<line>" (SMTP: a message over the
+        // server's SIZE)}}. A host without one takes any login.
+        function standInOf(server) {
+            return store.get("mailServerStandIns", {})[String(server || "").toLowerCase()] || null;
+        }
+        // The server's line refusing this login, or null when it is taken.
+        function loginRefusal(standIn, user, password) {
+            if (!standIn) return null;
+            user = String(user || "").toLowerCase();
+            if (typeof standIn.disabled === "string") return standIn.disabled;
+            if (standIn.disabled && standIn.disabled[user]) return standIn.disabled[user];
+            var logins = standIn.logins || {};
+            if (Object.prototype.hasOwnProperty.call(logins, user) && logins[user] === password) return null;
+            return (standIn.refusals || {})[password] || standIn.refusal || "Invalid credentials";
+        }
+        function storedPassword(accountId, name) {
+            var r = callNow("palm://com.palm.service.accounts/readCredentials", { accountId: accountId, name: name });
+            return r && r.credentials ? r.credentials.password : undefined;
+        }
+        // An email to send, as the account's SMTP server (its stand-in) takes
+        // it: null, or {error: {errorCode, errorText}, fatal, login}. The SMTP
+        // password is the account's "smtp" credentials, else its "common"
+        // (mojomail SmtpAccountAdapter: the same login unless set apart).
+        function smtpRefusal(account, email) {
+            var smtp = account.smtpConfig || {}, standIn = standInOf(smtp.server);
+            if (!standIn) return null;
+            var password = storedPassword(account.accountId, "smtp");
+            if (password === undefined) password = storedPassword(account.accountId, "common");
+            var line = loginRefusal(standIn, smtp.username || account.username, password);
+            if (line) return { error: { errorCode: 1000, errorText: line }, fatal: false, login: true };
+            if (standIn.maxMessageBytes) {
+                var size = 0;
+                (email.parts || []).forEach(function (part) {
+                    if (part.path && part.path.indexOf(FILE_CACHE) !== 0 && runtime.fileManager && runtime.fileManager.sizeNow) size += Math.max(0, runtime.fileManager.sizeNow(part.path));
+                    else if (part.path) size += String(store.get("fileCache", {})[part.path] || "").length;
+                });
+                // Attachments go base64 encoded: 4 bytes for every 3.
+                if (size * 4 / 3 > standIn.maxMessageBytes)
+                    return { error: { errorCode: 6000, errorText: standIn.tooLarge || "552 Message size exceeds fixed maximum message size" }, fatal: true };
+            }
+            return null;
+        }
+
+        // ---- validateAccount (the account wizard's check of a server and login) ----
+        // Answered as mojomail's validators answer: the settings and the
+        // credentials to keep ({common} for IMAP and POP, {smtp} for SMTP;
+        // ImapValidator.cpp:150-200, SmtpValidator.cpp:110-140), or a failure
+        // with the transport's error and the server's own line
+        // (ImapValidator.cpp:283-310: errorCode, mailErrorCode, errorText).
+        // There is no mail server here, so a login is taken as given, unless
+        // the store has a stand-in for the server ("mailServerStandIns":
+        // {"<host>": {logins: {"<user>": "<password>"}, refusals:
+        // {"<password>": "<line>"}, refusal: "<line>"}}, which
+        // tools/test-email.cjs sets for Gmail's servers): then only its
+        // logins are taken, and any other is refused as the server refuses
+        // it, BAD_USERNAME_OR_PASSWORD (1000, "401_UNAUTHORIZED") with that
+        // server's line (mojomail LoginCommand.cpp:86-103 does so for any NO
+        // to LOGIN). The user name logged in with is the config's, as the
+        // transports use it (the wizard tries the address, then the part
+        // before the @: AccountWizard.js:309-343).
+        function validateAccount(credentialsName) {
+            return function (p, reply) {
+                var config = (p && p.config) || {};
+                var standIn = standInOf(config.server);
+                // A server's ports each speak one way ("ports": {"465": "ssl", "587": "tls"}:
+                // Gmail's SMTP): SSL to the STARTTLS port, or the other way, does not connect.
+                var speaks = standIn && standIn.ports && config.port !== undefined && standIn.ports[String(config.port)];
+                if (standIn && standIn.ports && config.port !== undefined && speaks !== String(config.encryption || "none"))
+                    return reply({ returnValue: false, errorCode: "CONNECTION_FAILED", mailErrorCode: 3099,
+                                   errorText: "No " + String(config.encryption || "plain").toUpperCase() + " connection to " + config.server + " on port " + config.port });
+                var line = loginRefusal(standIn, config.username || p.username, p.password);
+                if (line) return reply({ returnValue: false, errorCode: "401_UNAUTHORIZED", mailErrorCode: 1000, errorText: line });
+                var credentials = {};
+                credentials[credentialsName] = { password: p.password };
+                reply(ok({ protocolSettings: clone(p), credentials: credentials }));
+            };
+        }
+
         register(["com.palm.smtp"], {
+            "/validateAccount": validateAccount("smtp"),
             "/sendMail": function (p, reply) { saveEmail(p, !!p.draft, reply); },
             "/saveDraft": function (p, reply) { saveEmail(p, true, reply); },
             "*": function (p, reply) { reply(ok({})); }
@@ -5235,7 +5822,7 @@
         // itself) goes and the new one comes; the transport's capability
         // provider and bus address say whose it is (SyncSession.cpp:144-156).
         var SYNC_STATE_KIND = "com.palm.account.syncstate:1";
-        function setSyncState(transport, accountId, collectionId, state) {
+        function setSyncState(transport, accountId, collectionId, state, error) {
             var where = [{ prop: "capabilityProvider", op: "=", val: transport + ".mail" },
                          { prop: "accountId", op: "=", val: accountId },
                          { prop: "collectionId", op: "=", val: collectionId }];
@@ -5244,8 +5831,14 @@
                 { method: "del", params: { query: { from: SYNC_STATE_KIND, where: where }, purge: true } },
                 { method: "put", params: { objects: [{ _kind: SYNC_STATE_KIND, capabilityProvider: transport + ".mail",
                     busAddress: transport, accountId: accountId, collectionId: collectionId, syncState: state,
-                    errorCode: "", errorText: "", metadata: null }] } }
+                    errorCode: (error && error.errorCode) || "", errorText: (error && error.errorText) || "", metadata: null }] } }
             ] });
+        }
+        function accountSyncState(transport, accountId) {
+            var found = (callNow("palm://com.palm.tempdb/find", { query: { from: SYNC_STATE_KIND, where: [
+                { prop: "capabilityProvider", op: "=", val: transport + ".mail" }, { prop: "accountId", op: "=", val: accountId },
+                { prop: "collectionId", op: "=", val: null }] } }).results || [])[0];
+            return found && found.syncState;
         }
         // A sync of the account's folder (or, initial, the whole account):
         // INITIAL_SYNC or INCREMENTAL_SYNC while it runs, IDLE when done
@@ -5254,11 +5847,32 @@
         // local changes (as SyncLocalChangesCommand runs in a folder's sync).
         var SYNC_MS = 1000;
         function sync(transport, accountId, folderId, initial) {
+            // The login first, as mojomail's sync session (LoginCommand): a
+            // stand-in's server refusing the password kept (an app password
+            // revoked at Google) is the account's error, error {errorCode
+            // 1000 BAD_USERNAME_OR_PASSWORD, errorText: the server's line}
+            // (Email's dashboard and account list show it), and the sync's
+            // state ERROR (401_UNAUTHORIZED: Accounts asks to sign in again);
+            // a login taken again clears it.
+            var account = mailAccount(accountId);
+            var line = account && loginRefusal(standInOf(account.server), account.username, storedPassword(accountId, "common"));
+            if (line) {
+                callNow("palm://com.palm.db/merge", { objects: [{ _id: account._id, error: { errorCode: 1000, errorText: line } }] });
+                setSyncState(transport, accountId, null, "ERROR", { errorCode: "401_UNAUTHORIZED", errorText: line });
+                return;
+            }
+            if (account && account.error) callNow("palm://com.palm.db/merge", { objects: [{ _id: account._id, error: null }] });
+            // ... and the account's ERROR state the refusal wrote (Accounts' warning): a
+            // folder's sync or the account's after it logs in, not only a first sync
+            // (which writes the account's state itself).
+            if (!initial && accountSyncState(transport, accountId) === "ERROR") setSyncState(transport, accountId, null, "IDLE");
             var state = initial ? "INITIAL_SYNC" : "INCREMENTAL_SYNC";
             if (initial) setSyncState(transport, accountId, null, state);
             if (folderId) setSyncState(transport, accountId, folderId, state);
             localChanges();
             setTimeout(function () {
+                // (The account removed meanwhile: its sync ended with it, no state left behind.)
+                if (!mailAccount(accountId)) return;
                 if (folderId) setSyncState(transport, accountId, folderId, "IDLE");
                 if (initial) setSyncState(transport, accountId, null, "IDLE");
             }, SYNC_MS);
@@ -5568,8 +6182,62 @@
             }, { cancelled: function () { return true; }, onCancel: null });
         }
 
+        // ---- A new account (the account wizard's), as the transports make it ----
+        // mojomail's IMAP transport, told an account was created (its
+        // template's onCreate, with the wizard's config), stores its
+        // com.palm.imap.account:1 from that config and the account's user name
+        // (ImapBusDispatcher.cpp:192-205 and 405-490,
+        // ImapAccountAdapter::GetImapAccountFromPayload: server, port,
+        // encryption, the login's user name; sync every 15 minutes and 7 days
+        // of mail unless the config says otherwise), and the SMTP transport
+        // adds the smtpConfig (SmtpBusDispatcher::AccountCreated). The
+        // account's Inbox and Outbox are made at once
+        // (CreateDefaultFoldersCommand.cpp:112-145), its other folders come
+        // from the server's list on the first sync. There is no server here:
+        // the folders are those a stand-in for the server lists
+        // ("mailServerStandIns" {"<host>": {folders: [{name, special}]}},
+        // Gmail's "[Gmail]/Sent Mail" and so on), or else the usual Drafts,
+        // Sent and Trash. POP keeps them all on the device (Inbox, Drafts,
+        // Outbox, Sent, Trash: PopAccountEnableCommand.cpp:143-174).
+        var SPECIAL_FOLDERS = { drafts: "draftsFolderId", sent: "sentFolderId", trash: "trashFolderId" };
+        function createMailAccount(transport, p) {
+            var owner = getObject(p.accountId);
+            var config = p.config || {};
+            if (!owner || !config.server) return null;
+            var pop = transport === "com.palm.pop", kind = pop ? "com.palm.pop" : "com.palm.imap";
+            var standIn = store.get("mailServerStandIns", {})[String(config.server).toLowerCase()] || {};
+            var serverFolders = !pop && standIn.folders || [{ name: "Drafts", special: "drafts" }, { name: "Sent", special: "sent" },
+                                                            { name: "Trash", special: "trash" }];
+            var smtp = clone(config.smtpConfig || {});
+            delete smtp.password;
+            var account = { _kind: kind + ".account:1", accountId: p.accountId, templateId: owner.templateId,
+                            username: config.username || owner.username, email: config.email || owner.username,
+                            server: config.server, port: Number(config.port) || (pop ? 995 : 993), encryption: config.encryption || "ssl",
+                            syncFrequencyMins: config.syncFrequencyMins !== undefined ? config.syncFrequencyMins : 15,
+                            syncWindowDays: config.syncWindowDays !== undefined ? config.syncWindowDays : 7,
+                            smtpConfig: smtp };
+            var folders = [{ name: "INBOX", displayName: "Inbox", special: "inbox", favorite: true }]
+                .concat(serverFolders.map(function (f) {
+                    return { name: f.name, displayName: f.name.slice(f.name.lastIndexOf("/") + 1), special: f.special };
+                }))
+                .concat([{ name: "Outbox", displayName: "Outbox", special: "outbox", local: true }]);
+            var ids = callNow("palm://com.palm.db/reserveIds", { count: folders.length }).ids;
+            folders.forEach(function (f, i) {
+                f._id = ids[i];
+                if (f.special) account[SPECIAL_FOLDERS[f.special] || f.special + "FolderId"] = f._id;
+            });
+            callNow("palm://com.palm.db/put", { objects: [account].concat(folders.map(function (f) {
+                var o = { _id: f._id, _kind: kind + ".folder:1", accountId: p.accountId, parentId: null, displayName: f.displayName,
+                          favorite: !!f.favorite, delimiter: "/", selectable: true };
+                if (!f.local && !pop) o.serverFolderName = f.name;
+                return o;
+            })) });
+            return mailAccount(p.accountId);
+        }
+
         function transportMethods(transport) {
             return {
+                "/validateAccount": validateAccount("common"),
                 "/downloadMessage": function (p, reply) { reply(fail(-1, "The mail server is not available in the Phoenix simulator")); },
                 "/downloadAttachment": function (p, reply) { reply(fail(-1, "The mail server is not available in the Phoenix simulator")); },
                 // A folder's sync (the app opening it, pull to refresh), the
@@ -5583,12 +6251,43 @@
                     var account = p.accountId && mailAccount(p.accountId);
                     if (account) sync(transport, p.accountId, account.inboxFolderId, false);
                 },
-                "/accountCreated": function (p, reply) {
+                // New credentials (Accounts' writeCredentials or modifyAccount): the account
+                // synced again, as mojomail's UpdateAccountCommand queues it
+                // (imap/src/commands/UpdateAccountCommand.cpp:134-140), its login with them.
+                "/credentialsChanged": function (p, reply) {
                     reply(ok({}));
                     var account = p.accountId && mailAccount(p.accountId);
+                    if (account) sync(transport, p.accountId, account.inboxFolderId, false);
+                },
+                "/accountCreated": function (p, reply) {
+                    var account = p.accountId && (mailAccount(p.accountId) || createMailAccount(transport, p));
+                    reply(ok({}));
                     if (account) sync(transport, p.accountId, account.inboxFolderId, true);
                 },
-                // accountEnabled, accountUpdated, credentialsChanged, ...: nothing to do.
+                // The account removed: its mail (and the files of it kept on
+                // the device), its folders, its sync states and the transport's
+                // account go, as mojomail's DeleteAccountCommand does them.
+                "/accountDeleted": function (p, reply) {
+                    var account = p.accountId && mailAccount(p.accountId);
+                    if (!account) return reply(ok({}));
+                    var folders = callNow("palm://com.palm.db/find", { query: { from: "com.palm.folder:1",
+                        where: [{ prop: "accountId", op: "=", val: p.accountId }] } }).results || [];
+                    var cache = store.get("fileCache", {}), cacheChanged = false;
+                    folders.forEach(function (f) {
+                        var emails = callNow("palm://com.palm.db/find", { query: { from: "com.palm.email:1",
+                            where: [{ prop: "folderId", op: "=", val: f._id }] } }).results || [];
+                        emails.forEach(function (e) {
+                            Object.keys(cache).forEach(function (k) { if (k.indexOf(FILE_CACHE + e._id + "/") === 0) { delete cache[k]; cacheChanged = true; } });
+                        });
+                        if (emails.length) callNow("palm://com.palm.db/del", { ids: emails.map(function (e) { return e._id; }), purge: true });
+                    });
+                    if (cacheChanged) store.set("fileCache", cache);
+                    if (folders.length) callNow("palm://com.palm.db/del", { ids: folders.map(function (f) { return f._id; }), purge: true });
+                    callNow("palm://com.palm.db/del", { ids: [account._id], purge: true });
+                    callNow("palm://com.palm.tempdb/del", { query: { from: SYNC_STATE_KIND, where: [{ prop: "accountId", op: "=", val: p.accountId }] }, purge: true });
+                    reply(ok({}));
+                },
+                // accountEnabled, accountUpdated, ...: nothing to do.
                 "*": function (p, reply) { reply(ok({})); }
             };
         }
@@ -6984,6 +7683,11 @@
                 rotationLocked: !!p.rotationLock,
                 rotationLockOrientation: ROTATION_LOCK_ORIENTATIONS.indexOf(p.rotationLock) >= 0 ? p.rotationLock : "",
                 timeFormat: p.timeFormat === "HH24" ? "HH24" : "HH12",
+                // The device's language and region for the shell's strings,
+                // dates and times (LocaleFormat.js, ShellTranslator), as
+                // LunaSysMgr subscribed to localeInfo (luna-sysmgr-common
+                // LocalePreferences.cpp:404-407).
+                localeInfo: (s.settings[""] && s.settings[""].localeInfo) || null,
                 muted: !!s.audio.muted,
                 // What the shell's system sounds follow (SystemSounds.qml):
                 // volumes (master, then pringtones / palerts / pfeedback),
@@ -7045,6 +7749,12 @@
                 keyboardShortcuts: p.keyboardShortcuts === "desktop" ? "desktop" : "ipad",
                 // Settings > Accessibility: the shell's animations.
                 reduceMotion: !!(p.accessibility && p.accessibility.reduceMotion),
+                // ... its text size (a percentage, textSizePercent), bold
+                // text and high contrast: the shell's text and colours
+                // (Theme.textSize, boldText, highContrast).
+                textSize: textSizePercent(p.accessibility || {}),
+                boldText: !!(p.accessibility && p.accessibility.boldText),
+                highContrast: !!(p.accessibility && p.accessibility.highContrast),
                 // ... and the hardware keyboard's sticky, slow and bounce
                 // keys and key repeat (the shell's KeyboardAccess).
                 keyboardAccess: keyboardAccess(p.accessibility || {}),
@@ -7552,6 +8262,18 @@
 
         register(["com.webos.settingsservice"], {
             "/getSystemSettings": function (p, reply, ctx) {
+                // Keys asked for, none of them set: OSE's settingsservice
+                // answers {returnValue: false, errorKey: [the keys]} and
+                // subscribes nothing (PrefsDb8Get::sendResultReply: a
+                // subscription only for the keys it found), so a page that
+                // waits for a later set never hears it, as on a device's
+                // first boot (#91: picture.backlight; shell/qml/Phoenix/Lsm/
+                // LsmStatus.js backlightUnset; docs/SIM-PARITY.md).
+                if (Array.isArray(p.keys) && p.keys.length && !Object.keys(settingsFor(load(), p.category, p.keys)).length) {
+                    var missing = { returnValue: false, errorKey: p.keys.slice(), method: "getSystemSettings" };
+                    if (p.category) missing.category = p.category;
+                    return reply(missing);
+                }
                 watch(p, reply, ctx, function () {
                     var r = ok({ method: "getSystemSettings", settings: settingsFor(load(), p.category, p.keys) });
                     if (p.category) r.category = p.category;
@@ -7584,7 +8306,18 @@
         }
 
         register(["com.webos.service.audio"], {
-            "/master/getVolume": function (p, reply, ctx) { watch(p, reply, ctx, volumeStatus); },
+            // Asked with no soundOutput: the active output's. audiod-pro
+            // refuses a soundOutput here (OSEMasterVolumeManager::getVolume,
+            // OSEMasterVolumeManager.cpp:1045-1057, isValidSoundDevice: error
+            // 204), though master/setVolume takes "alsa"; the device's shell
+            // read no volume until it stopped passing one (#91,
+            // shell/qml/Phoenix/Lsm/LsmStatus.js masterVolumeQuery;
+            // docs/SIM-PARITY.md).
+            "/master/getVolume": function (p, reply, ctx) {
+                if (p.soundOutput !== undefined)
+                    return reply(fail(204, "Volume control is not supported"));
+                watch(p, reply, ctx, volumeStatus);
+            },
             "/master/setVolume": function (p, reply) {
                 var s = load();
                 s.audio.volume = Math.max(0, Math.min(100, p.volume | 0));
@@ -7937,7 +8670,8 @@
         // a passcode the device does not have (or one too weak for it) is
         // "pending" until one is set, then "active": each wrong passcode then
         // costs one of its maxRetries, and the last wipes the device
-        // (com.palm.storage/erase/Wipe). Without a policy, three wrong
+        // (org.webosphoenix.service.reset/fullErase; the original's
+        // com.palm.storage/erase/Wipe). Without a policy, three wrong
         // passcodes in a row hold the next try off for 15 s
         // (Security.cpp:43-44, s_defaultMaxRetries, s_deviceLockOutDuration).
 
@@ -8192,18 +8926,35 @@
                     l.traits = traits("pin", String(p.passCode || ""));
                 save(s);
                 reply(good ? ok({ succeeded: true }) : ok({ succeeded: false, lockedOut: false, retriesLeft: l.numRetries }));
-                // Boom (Security::eraseDevice, :420-432).
-                if (wipe)
-                    dispatch("palm://com.palm.storage/erase/Wipe", {}, function () {}, { cancelled: function () { return false; } });
+                // Boom (Security::eraseDevice, :420-432, which asked
+                // com.palm.storage/erase/Wipe at once): the reset service's
+                // fullErase, its token passed straight back (the policy is
+                // the confirmation), as services/systemmanager does.
+                if (wipe) {
+                    var never = { cancelled: function () { return false; } };
+                    dispatch("luna://org.webosphoenix.service.reset/fullErase", {}, function (r) {
+                        if (r && r.errorCode === 1 && r.token)
+                            dispatch("luna://org.webosphoenix.service.reset/fullErase", { token: r.token }, function () {}, never);
+                    }, never);
+                }
             },
             "*": stub["*"]
         });
 
         // ---- Developer Mode (com.webos.service.devmode, OSE's API) ------------------
         //
-        //   getDevMode {}                 -> {status: "enabled" | "disabled"}
-        //   setDevMode {status}           OSE restarts the device for it; the
+        //   getDevMode {subscribe}        -> {status: "enabled" | "disabled", enabled}
+        //   setDevMode {status} | {enabled} -> {status, enabled, restarting}:
+        //                                 OSE restarts the device for it; the
         //                                 simulator applies it at once
+        //
+        // As the device's provider answers (services/devmode/devmode.js
+        // answer() and setDevMode; docs/SIM-PARITY.md): both forms in every
+        // answer, Phoenix's {status} and OSE's {enabled}, which callers read;
+        // either form taken; a set to what it is already changes nothing,
+        // tells no watcher and says {restarting: false}. A change says
+        // {restarting: true}, as the device's does; the simulator does not
+        // restart for it (docs/SIM-PARITY.md, follow-ups).
         //
         // Settings > Developer Mode asks for the device passcode first
         // (matchDevicePasscode); with Developer Mode on, the Marketplace
@@ -8211,20 +8962,25 @@
         // Terminal's sudo and SSH become possible (docs/TERMINAL.md T4).
         // Wiping the device (erase) turns it off.
         function devMode() { return store.get("devMode", false) ? "enabled" : "disabled"; }
+        function devModeAnswer(r) { r.status = devMode(); r.enabled = r.status === "enabled"; return ok(r); }
         var devModeWatchers = [];
         register(["com.webos.service.devmode"], {
             "/getDevMode": function (p, reply, ctx) {
-                reply(ok({ status: devMode(), subscribed: !!p.subscribe }));
+                reply(devModeAnswer({ subscribed: !!p.subscribe }));
                 if (p.subscribe) devModeWatchers.push({ reply: reply, ctx: ctx });
             },
             "/setDevMode": function (p, reply) {
-                if (p.status !== "enabled" && p.status !== "disabled")
-                    return reply(fail(-1, "status: \"enabled\" or \"disabled\""));
-                store.set("devMode", p.status === "enabled");
+                var want;
+                if (p.status === "enabled" || p.status === "disabled") want = p.status === "enabled";
+                else if (typeof p.enabled === "boolean") want = p.enabled;
+                else return reply(fail("BAD_PARAMS", "status: \"enabled\" or \"disabled\""));
+                if (want === (devMode() === "enabled"))
+                    return reply(devModeAnswer({ restarting: false }));
+                store.set("devMode", want);
                 if (runtime.novaDevModeChanged) runtime.novaDevModeChanged();
-                reply(ok({ status: devMode() }));
+                reply(devModeAnswer({ restarting: true }));
                 devModeWatchers = devModeWatchers.filter(function (w) { return !w.ctx.cancelled(); });
-                devModeWatchers.forEach(function (w) { w.reply(ok({ status: devMode() })); });
+                devModeWatchers.forEach(function (w) { w.reply(devModeAnswer({ subscribed: true })); });
                 // The developer apps come and go (launchPointChanges, and
                 // the shell's launcher: systemStatus devMode).
                 if (runtime.developerGateChanged) runtime.developerGateChanged();
@@ -8232,13 +8988,38 @@
             }
         });
 
-        // ---- Phoenix: erase (no OSE equivalent yet) ---------------------------------
+        // ---- org.webosphoenix.service.reset: reset and erase, by level ---------------
         //
-        // Device Info's reset options, as legacy webOS had them: eraseUserData
-        // ("Erase Apps & Data") removes the apps' data, accounts and settings
-        // but keeps the user's files (the USB drive: /media/internal, its
-        // index); fullErase ("Full Erase") removes those files too. First Use
-        // runs at the next start either way.
+        // The device's service (services/reset/reset.js; docs/APP-RUNTIME.md,
+        // "Reset and erase"), simulated with the same methods, levels, token
+        // and calls, so Settings > Device Info > Reset works in phoenix-sim.
+        // iOS's resets (the owner, 29 November 2026) and webOS's erases:
+        //   resetKeyboardDictionary  x_palm_virtualkeyboard_prefs ForgetWords now;
+        //                            x_palm_textinput's userWords and
+        //                            removedWords empty; shortcuts kept
+        //   resetHomeScreen          the launcher's layout built afresh (a
+        //                            "launcherLayout" host message, "null")
+        //   resetLocationPrivacy     every app's location answer forgotten
+        //   resetNetworkSettings     Wi-Fi profiles, VPN profiles, com.palm.wan's
+        //                            data and roaming, the telephony's roaming
+        //                            and network type, the proxy
+        //   resetSettings            all of those, and the preferences (but the
+        //                            language, region, time zone, wallpapers,
+        //                            First Use's, the keyboards added),
+        //                            brightness and volumes
+        //   eraseUserData            "Erase Apps & Data": the apps' data,
+        //                            accounts and settings; the user's files
+        //                            (the USB drive: /media/internal, its
+        //                            index) kept
+        //   fullErase                "Full Erase" (iOS's Erase All Content and
+        //                            Settings): those files too
+        //   levels / describe        what each clears and keeps
+        // Each level answers errorCode 1 (CONFIRM_REQUIRED) with a token first,
+        // and does it when called again with {token} (one use, that caller,
+        // that level, a minute). Who may call is the hub's (here the bus
+        // permissions: phoenix.reset.management). First Use runs at the next
+        // start after an erase; Full Erase restarts phoenix-sim at once with
+        // nothing on it (SimProcess::eraseAndRestart).
 
         // The user's files: the file manager's tree and the media index.
         var USER_FILE_KEYS = ["phoenix:files:vfs", "phoenix:media:index"];
@@ -8254,18 +9035,6 @@
             } catch (e) { /* ignore */ }
             save(load());
         }
-        register(["org.webosphoenix.service.reset"], {
-            "/eraseUserData": function (p, reply) {
-                eraseStore(true);
-                reply(ok());
-            },
-            "/fullErase": function (p, reply) {
-                fullErase().then(function () {
-                    reply(ok());
-                    restartErased();
-                }, function (e) { reply(fail(-1, "Could not erase the files: " + e)); });
-            }
-        });
         function fullErase() {
             eraseStore(false);
             var media = runtime.mediaFiles;
@@ -8278,6 +9047,216 @@
             if (!/^https?:$/.test(global.location.protocol))
                 host.postToHost("erase", {});
         }
+
+        var RESET_STORES = {
+            preferences: "Preferences (sounds, screen and lock timing, gestures, Just Type, accessibility)",
+            systemSettings: "System settings (brightness)",
+            wifi: "Wi-Fi networks and their passwords", vpn: "VPN profiles",
+            cellular: "Cellular data, data roaming and the network type",
+            keyboard: "Words the keyboard learned and words added to the dictionary",
+            launcher: "The launcher's pages, tabs and dock", location: "Apps' location permissions",
+            accounts: "Accounts and their sign-ins", apps: "Apps you installed",
+            appData: "Apps' data (contacts, messages, memos, calendars)", passcode: "The device's PIN or password",
+            files: "Files on the USB drive (pictures, music, videos, documents)",
+            language: "Language, region and time zone", wallpaper: "Wallpaper", system: "webOS Phoenix itself and its updates"
+        };
+        var ALL_RESETS = ["preferences", "systemSettings", "wifi", "vpn", "cellular", "keyboard", "launcher", "location"];
+        var ERASED = ALL_RESETS.concat(["accounts", "apps", "appData", "passcode", "language", "wallpaper"]);
+        var RESET_LEVELS = [
+            { id: "keyboard", method: "resetKeyboardDictionary", title: "Reset Keyboard Dictionary",
+              summary: "Forgets the words the keyboard learned and the ones you added. Your text shortcuts are kept.", clears: ["keyboard"] },
+            { id: "homeScreen", method: "resetHomeScreen", title: "Reset Home Screen Layout",
+              summary: "Puts the launcher's pages, tabs and dock back as they first were. No app is removed.", clears: ["launcher"] },
+            { id: "locationPrivacy", method: "resetLocationPrivacy", title: "Reset Location & Privacy",
+              summary: "Forgets which apps may use your location; each one asks again.", clears: ["location"] },
+            { id: "network", method: "resetNetworkSettings", title: "Reset Network Settings",
+              summary: "Forgets Wi-Fi networks and passwords, VPN profiles and cellular settings.", clears: ["wifi", "vpn", "cellular"] },
+            { id: "settings", method: "resetSettings", title: "Reset All Settings",
+              summary: "Puts every setting back to its default, network and keyboard settings included. Your data, files, apps, accounts and added keyboards are kept.",
+              clears: ALL_RESETS },
+            { id: "eraseUserData", method: "eraseUserData", title: "Erase Apps & Data",
+              summary: "Erases your apps, accounts, data and settings, then restarts. The files on the USB drive are kept.",
+              clears: ERASED, erases: true },
+            { id: "fullErase", method: "fullErase", title: "Erase All Content and Settings",
+              summary: "Erases everything, the files on the USB drive too, then restarts as new (webOS's Full Erase).",
+              clears: ERASED.concat(["files"]), erases: true }
+        ];
+        function describeLevel(l) {
+            return { id: l.id, method: l.method, title: l.title, summary: l.summary, clears: l.clears.slice(),
+                     keeps: Object.keys(RESET_STORES).filter(function (s) { return l.clears.indexOf(s) < 0; }),
+                     erases: !!l.erases, restarts: !!l.erases };
+        }
+        // services/reset/reset.js KEPT_PREFERENCES: what iOS keeps, and data.
+        var KEPT_PREFS = ["locale", "region", "timeZone", "useNetworkTimeZone", "wallpaper", "dockwallpaper",
+                          "firstUse", "firstUseComplete", "emergencyInfo"];
+        // services/reset/reset.js KEPT_KEYBOARD_PREFS: the keyboards the user
+        // added, in their order (x_palm_virtualkeyboard_prefs keyboards and
+        // installed), kept by Reset All Settings as iOS keeps them; only an
+        // erase clears them (the owner, 30 November 2026: "Reset does not
+        // clear keyboards; the full reset option does. Like iOS."). The
+        // keyboards' other settings go back to their defaults.
+        var KEPT_KEYBOARD_PREFS = ["keyboards", "installed"];
+        runtime.keptKeyboardPrefs = KEPT_KEYBOARD_PREFS.slice();
+        // x_palm_virtualkeyboard_prefs' default with the user's keyboards, or
+        // null when there are none to keep (services/reset/reset.js
+        // withKeptKeyboards).
+        function keptKeyboards(saved) {
+            if (saved === undefined) return null;
+            var cur = keyboardPrefs({ x_palm_virtualkeyboard_prefs: saved }), out = keyboardPrefs(defaultPrefs), any = false;
+            KEPT_KEYBOARD_PREFS.forEach(function (k) {
+                if (Array.isArray(cur[k]) && cur[k].length) { out[k] = cur[k]; any = true; }
+            });
+            return any ? JSON.stringify(out) : null;
+        }
+        var RESET_TOKEN_MS = 60000, resetTokens = {};
+        // What Settings writes to other services than the preferences, put
+        // back by each level through the same service, with a new device's
+        // values (services/reset/reset.js SERVICE_RESETS, which
+        // shared/luna reset.test.ts holds this to).
+        var RESET_SERVICE_CALLS = [
+            {"level":"network","uri":"luna://org.webosphoenix.tethering/setWifi","params":{"enabled":false}},
+            {"level":"network","uri":"luna://org.webosphoenix.tethering/setUsb","params":{"enabled":false}},
+            {"level":"network","uri":"luna://com.palm.certificatemanager/restorecertificates","params":{}},
+            {"level":"locationPrivacy","uri":"luna://com.webos.service.location/setState","params":{"Handler":"gps","state":true}},
+            {"level":"locationPrivacy","uri":"luna://com.webos.service.location/setState","params":{"Handler":"network","state":true}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/master/setVolume","params":{"soundOutput":"alsa","volume":60}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/master/muteVolume","params":{"soundOutput":"alsa","mute":false}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"pringtones","volume":80}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"palerts","volume":70}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"pmedia","volume":60}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"pfeedback","volume":50}},
+            {"level":"settings","uri":"luna://com.webos.service.connectionmanager/setstate","params":{"offlineMode":"disabled"}},
+            {"level":"settings","uri":"luna://com.webos.service.wifi/setstate","params":{"state":"enabled"}},
+            {"level":"settings","uri":"luna://com.webos.service.bluetooth2/adapter/setState","params":{"powered":false}},
+            {"level":"settings","uri":"luna://org.webosphoenix.clipboard/setSettings","params":{"enabled":true,"keyboardKey":true,"maxItems":100,"keepFor":"week","clearOnLock":false,"sensitive":"mask","detectSecrets":true,"excludedApps":[],"prune":false}},
+            {"level":"settings","uri":"luna://org.webosphoenix.trackers/setEnabled","params":{"enabled":true}},
+            {"level":"settings","uri":"luna://org.webosphoenix.trackers/setSensitivity","params":{"sensitivity":"medium"}},
+            {"level":"settings","uri":"luna://org.webosphoenix.trackers/setScanMode","params":{"mode":"balanced"}},
+            {"level":"settings","uri":"luna://com.palm.update/setPreferences","params":{"autoDownload":true}},
+            {"level":"settings","uri":"luna://org.webosphoenix.hardware/setPreferences","params":{"reportEnabled":false}}
+        ];
+        runtime.resetServiceCalls = clone(RESET_SERVICE_CALLS);
+        function resetServices(level) {
+            RESET_SERVICE_CALLS.forEach(function (c) {
+                if (c.level === level) callNow(c.uri, clone(c.params));
+            });
+        }
+
+        // The words added go from x_palm_textinput (its shortcuts stay); the
+        // keyboard forgets what it learned before x_palm_virtualkeyboard_prefs'
+        // ForgetWords (Settings' Forget Learned Words; textAssist forgetWords).
+        function resetKeyboard() {
+            var p = prefs(), ti = clone(p.x_palm_textinput || {});
+            ti.userWords = [];
+            ti.removedWords = {};
+            var kb = keyboardPrefs(p);
+            kb.ForgetWords = Date.now();
+            callNow("luna://com.webos.service.systemservice/setPreferences", { x_palm_textinput: ti, x_palm_virtualkeyboard_prefs: JSON.stringify(kb) });
+        }
+        function resetLauncher() {
+            store.remove("shell:launcherLayout");
+            host.postToHost("launcherLayout", { json: "null" });
+        }
+        function resetLocation() {
+            var P = "luna://org.webosphoenix.service.location/";
+            (callNow(P + "getPermissions", {}).permissions || []).forEach(function (perm) {
+                callNow(P + "removePermission", { appId: perm.appId });
+            });
+            store.remove("location:ignored");
+            resetServices("locationPrivacy");
+        }
+        function resetNetwork() {
+            var W = "luna://com.webos.service.wifi/", V = "luna://com.webos.service.vpn/";
+            (callNow(W + "getprofilelist", {}).profileList || []).forEach(function (e) {
+                callNow(W + "deleteprofile", { profileId: e.wifiProfile.profileId });
+            });
+            (callNow(V + "getProfileList", {}).vpnProfiles || []).forEach(function (e) {
+                callNow(V + "deleteProfile", { vpnProfileName: e.vpnProfileName });
+            });
+            callNow("luna://com.palm.wan/set", { disablewan: "off", roamguard: "enable" });
+            callNow("luna://com.palm.telephony/roamModeSet", { mode: "automatic" });
+            callNow("luna://com.palm.telephony/ratSet", { mode: "automatic" });
+            callNow("luna://com.webos.service.systemservice/setPreferences", { networkProxy: clone(defaultPrefs.networkProxy) });
+            resetServices("network");
+        }
+        // The preferences the user set go (their defaults then answer), but
+        // what iOS keeps too; Text Assist's shortcuts are kept. Every page
+        // and the shell hear the defaults.
+        function resetPreferences() {
+            var saved = store.get("prefs", {}), kept = {}, changed = {};
+            Object.keys(saved).forEach(function (k) {
+                if (KEPT_PREFS.indexOf(k) >= 0) kept[k] = saved[k];
+                else changed[k] = k in defaultPrefs ? clone(defaultPrefs[k]) : null;
+            });
+            // The keyboards the user added are kept; their settings go back.
+            var keyboards = keptKeyboards(saved.x_palm_virtualkeyboard_prefs);
+            if (keyboards) {
+                kept.x_palm_virtualkeyboard_prefs = keyboards;
+                changed.x_palm_virtualkeyboard_prefs = keyboards;
+            }
+            var shortcuts = saved.x_palm_textinput && saved.x_palm_textinput.shortcuts;
+            if (shortcuts) {
+                kept.x_palm_textinput = clone(defaultPrefs.x_palm_textinput);
+                kept.x_palm_textinput.shortcuts = shortcuts;
+                changed.x_palm_textinput = kept.x_palm_textinput;
+            }
+            store.set("prefs", kept);
+            if (Object.keys(changed).length) {
+                applyMotion();
+                prefWatchers.forEach(function (w) { w(changed); });
+                host.postToHost("preferences", changed);
+            }
+            // Brightness, as the device's settings service resets it.
+            callNow("luna://com.webos.settingsservice/resetSystemSettings", { category: "picture", keys: ["backlight"] });
+            // The volumes, Mute all sounds, the radios, ... through their services.
+            resetServices("settings");
+        }
+        var resetLive = {
+            keyboard: resetKeyboard, homeScreen: resetLauncher, locationPrivacy: resetLocation, network: resetNetwork,
+            settings: function () { resetPreferences(); resetNetwork(); resetKeyboard(); resetLauncher(); resetLocation(); }
+        };
+        function resetErase(l, reply) {
+            callNow("luna://org.webosphoenix.service.oauth/wipe", {});
+            callNow("luna://org.webosphoenix.service.index/wipe", {});
+            if (l.id === "eraseUserData") {
+                eraseStore(true);
+                resetLauncher();
+                // First Use at the next start (sim.qml keeps firstuse/done).
+                host.postToHost("preferences", { firstUseComplete: false });
+                return reply(ok({ level: l.id, restarting: true }));
+            }
+            fullErase().then(function () {
+                reply(ok({ level: l.id, restarting: true }));
+                restartErased();
+            }, function (e) { reply(fail(4, "Could not erase the files: " + e)); });
+        }
+        var resetMethods = {
+            "/levels": function (p, reply) { reply(ok({ levels: RESET_LEVELS.map(describeLevel), stores: clone(RESET_STORES) })); },
+            "/describe": function (p, reply) { reply(ok({ levels: RESET_LEVELS.map(describeLevel), stores: clone(RESET_STORES) })); }
+        };
+        RESET_LEVELS.forEach(function (l) {
+            resetMethods["/" + l.method] = function (p, reply, ctx) {
+                var caller = String((ctx && ctx.caller) || PalmSystem.appIdentifier || ""), t = Date.now();
+                Object.keys(resetTokens).forEach(function (k) { if (resetTokens[k].until < t) delete resetTokens[k]; });
+                if (!p.token) {
+                    var token = Math.random().toString(16).slice(2) + t.toString(16);
+                    resetTokens[token] = { caller: caller, level: l.id, until: t + RESET_TOKEN_MS };
+                    var ask = fail(1, "Confirm " + l.title + ": call " + l.method + " again with this token");
+                    ask.token = token;
+                    ask.expiresIn = RESET_TOKEN_MS;
+                    ask.level = describeLevel(l);
+                    return reply(ask);
+                }
+                var held = resetTokens[String(p.token)];
+                if (!held || held.caller !== caller || held.level !== l.id)
+                    return reply(fail(2, "That confirmation is not for " + l.title + ", or it expired"));
+                delete resetTokens[String(p.token)];
+                if (l.erases) return resetErase(l, reply);
+                resetLive[l.id]();
+                reply(ok({ level: l.id, restarting: false, skipped: [] }));
+            };
+        });
+        register(["org.webosphoenix.service.reset"], resetMethods);
 
         // ---- com.palm.storage: erase and USB drive mode (storaged) -------------------
         //
@@ -11589,6 +12568,18 @@
                 if (runtime.mediaFiles && p) runtime.mediaFiles.remove(p);
                 if (n) { delete v.nodes[p]; delete v.mediaSeen[p]; save(v); }
                 return Promise.resolve();
+            },
+            // A folder and all in it (a drive account's copies of its files, when it is removed).
+            removeTree: function (path) {
+                var p = norm(path), v = load();
+                if (!p || p === "/") return Promise.reject(new Error("Not a folder to remove: " + path));
+                var gone = Object.keys(v.nodes).filter(function (k) { return k === p || k.indexOf(p + "/") === 0; });
+                gone.forEach(function (k) {
+                    if (runtime.mediaFiles && v.nodes[k].media) runtime.mediaFiles.remove(k);
+                    delete v.nodes[k]; delete v.mediaSeen[k];
+                });
+                if (gone.length) { touch(v, parentOf(p)); save(v); }
+                return Promise.resolve();
             }
         };
         function viaDrives(name) {
@@ -11863,6 +12854,11 @@
 
         var urls = {};
         runtime.fileManager = {
+            /** A file's size now, without waiting (-1: no such file): the mail transports' check of an attachment. */
+            sizeNow: function (path) {
+                var p = norm(path), n = p && load().nodes[p];
+                return n && n.t === "f" && n.size >= 0 ? n.size : -1;
+            },
             /** A URL to show a file: its rootfs path, a blob: URL or a data: URL. */
             url: function (path) {
                 var p = norm(path);
@@ -12257,10 +13253,11 @@
             var out = [];
             systemList().forEach(function (c) {
                 var o = st.system[c.certificateId] || {};
-                if (!o.removed) out.push({ certificateId: c.certificateId, der: c.der, trusted: o.trusted !== false, system: true });
+                if (!o.removed) out.push({ certificateId: c.certificateId, der: c.der, trusted: o.trusted !== false, system: true, sites: [] });
             });
             st.user.forEach(function (c) {
-                out.push({ certificateId: c.certificateId, der: b64Bytes(c.der), trusted: c.trusted !== false, system: false });
+                out.push({ certificateId: c.certificateId, der: b64Bytes(c.der), trusted: c.trusted !== false, system: false,
+                           sites: siteNames(c.sites) });
             });
             return out;
         }
@@ -12279,13 +13276,74 @@
             return { certificateId: c.certificateId, certificateFilename: filename(c),
                      commonname: p.subject.commonname || "", organization: p.subject.organization || "",
                      issuer: displayName(p.issuer), startdate: p.startdate, expiredate: p.expiredate,
-                     trusted: c.trusted, system: c.system, isCA: p.isCA };
+                     trusted: c.trusted, system: c.system, isCA: p.isCA, sites: c.sites || [] };
         }
         function find(p) {
-            return all().filter(function (c) {
+            var c = all().filter(function (c) {
                 return (p.certificateId !== undefined && String(c.certificateId) === String(p.certificateId))
                     || (p.certificateFilename && filename(c) === p.certificateFilename);
             })[0] || null;
+            if (!c && p.certificateFilename && siteCerts[p.certificateFilename])
+                c = { certificateId: "site-" + p.certificateFilename.replace(/^.*\//, "").replace(/\.pem$/, ""), der: siteCerts[p.certificateFilename],
+                      trusted: false, system: false, sites: [], site: true };
+            return c;
+        }
+
+        // ---- Sites' certificates (the browser's SSL dialog) ---------------------------------
+        // A site's certificate that the page view refused, shown by the
+        // browser's View Certificate (getcertificatedetails {certificateFilename},
+        // isis-browser CertificateDetail.js:198), and Trust Always: the
+        // certificate kept in the store, trusted for that host
+        // ({sites: [host]}), so the page view lets it through again for that
+        // host only, until the user distrusts or removes it in Settings >
+        // Certificate Manager.
+        var siteCerts = {};     // file -> der, for this page's life
+        function pemDer(pem) { return certsIn(new Uint8Array(String(pem).split("").map(function (ch) { return ch.charCodeAt(0) & 0xff; })))[0] || null; }
+        function siteFile(pem) {
+            var der = pemDer(pem);
+            if (!der) return "";
+            var file = "/var/luna/data/browser/certificates/" + sha(der, false).replace(/:/g, "").toLowerCase() + ".pem";
+            siteCerts[file] = der;
+            return file;
+        }
+        // A site is a host name, without the port: Chromium lets a
+        // certificate through for a host on every port of it (it keeps
+        // the exception by request_url().host(), ssl_manager.cc), so the
+        // store trusts it by host name too. A site kept with a port
+        // before is that host's.
+        function siteName(host) {
+            var m = /^(\[[^\]]*\]|[^:]*)/.exec(String(host || "").toLowerCase());
+            return m ? m[1] : "";
+        }
+        // A certificate's sites by host name, once each: what Settings
+        // lists, what the shell is told and what siteTrusted matches.
+        function siteNames(sites) {
+            var out = [];
+            (sites || []).forEach(function (h) { h = siteName(h); if (h && out.indexOf(h) < 0) out.push(h); });
+            return out;
+        }
+        function siteTrusted(host, sha256) {
+            host = siteName(host);
+            return !!host && all().some(function (c) {
+                return !c.system && c.trusted && c.sites.indexOf(host) >= 0 && sha(c.der, false) === String(sha256).toUpperCase();
+            });
+        }
+        function trustSite(host, pem) {
+            host = siteName(host);
+            var der = pemDer(pem);
+            if (!host || !der) return false;
+            try { parse(der); } catch (e) { return false; }
+            var st = load(), mine = null;
+            st.user.forEach(function (u) { if (!mine && sameDer(b64Bytes(u.der), der)) mine = u; });
+            if (!mine) {
+                mine = { certificateId: "user-" + st.nextId++, der: bytesB64(der), trusted: true, added: Date.now(), sites: [] };
+                st.user.push(mine);
+            }
+            mine.sites = siteNames(mine.sites);
+            if (mine.sites.indexOf(host) < 0) mine.sites.push(host);
+            mine.trusted = true;
+            save(st);
+            return true;
         }
         function sameDer(a, b) {
             if (a.length !== b.length) return false;
@@ -12296,6 +13354,17 @@
         function save(st) {
             store.set(KEY, st);
             watchers = watchers.filter(function (w) { return w(); });
+            // phoenix-sim's page views: Chromium keeps a certificate it was
+            // told to accept for its profile's life, so the shell has to
+            // know when the store stops trusting one for a site
+            // (WebAppWindow.qml _certificateGate).
+            var sites = [];
+            all(st).forEach(function (c) {
+                if (c.system || !c.trusted || !c.sites.length) return;
+                var fp = sha(c.der, false);
+                c.sites.forEach(function (h) { sites.push({ host: h, sha256: fp }); });
+            });
+            host.postToHost("certificateSites", { sites: sites });
         }
         function listReply() {
             var list = all().map(summary).sort(function (a, b) {
@@ -12320,6 +13389,7 @@
                 r.certificateFilename = filename(c);
                 r.trusted = c.trusted;
                 r.system = c.system;
+                r.sites = c.sites || [];
                 r.fingerprints = { sha256: sha(c.der, false), sha1: sha(c.der, true) };
                 r.pem = "-----BEGIN CERTIFICATE-----\n" + bytesB64(c.der).replace(/(.{64})/g, "$1\n").replace(/\n$/, "") + "\n-----END CERTIFICATE-----\n";
                 reply(r);
@@ -12377,7 +13447,8 @@
             }
         });
         runtime.certificates = { parse: function (der) { return parse(der); }, sha256: function (b) { return sha(b, false); },
-                                 sha1: function (b) { return sha(b, true); }, certsIn: certsIn };
+                                 sha1: function (b) { return sha(b, true); }, certsIn: certsIn,
+                                 siteFile: siteFile, siteTrusted: siteTrusted, trustSite: trustSite };
     })();
 
     // ================================================================================
@@ -12491,9 +13562,23 @@
 
         var ticketSeq = store.get("downloads:ticket", 0);
         var running = {};
-        function history() { return store.get(HISTORY_KEY, []); }
+        // A Private Browsing card's downloads (download {phoenixPrivate:
+        // true}, Phoenix's): in this page's list only, never stored, so
+        // their addresses go with the card. The file itself is saved, as
+        // the user asked.
+        var privateDownloads = [];
+        function stored() { return store.get(HISTORY_KEY, []); }
+        function history() {
+            return privateDownloads.concat(stored()).sort(function (a, b) { return b.ticket - a.ticket; });
+        }
         function remember(rec) {
-            var h = history().filter(function (x) { return x.ticket !== rec.ticket; });
+            if (rec.phoenixPrivate) {
+                privateDownloads = privateDownloads.filter(function (x) { return x.ticket !== rec.ticket; });
+                privateDownloads.unshift(rec);
+                privateDownloads = privateDownloads.slice(0, 50);
+                return;
+            }
+            var h = stored().filter(function (x) { return x.ticket !== rec.ticket; });
             h.unshift(rec);
             store.set(HISTORY_KEY, h.slice(0, 50));
         }
@@ -12545,6 +13630,7 @@
             store.set("downloads:ticket", ticketSeq);
             var rec = { ticket: ticket, url: url, target: path, destPath: dir + "/", destFile: name, mimetype: p.mime || "",
                         owner: PalmSystem.appIdentifier || "", amountReceived: 0, amountTotal: 0, completed: false };
+            if (p.phoenixPrivate === true) rec.phoenixPrivate = true;
             var job = running[ticket] = { aborted: false, progressId: "dl-" + Date.now().toString(36) + "-" + ticket };
             remember(rec);
             reply(ok({ ticket: ticket, url: url, target: path, subscribed: !!p.subscribe }));
@@ -12642,14 +13728,16 @@
                 });
             },
             "/clearHistory": function (p, reply) {
-                store.set(HISTORY_KEY, p.owner ? history().filter(function (h) { return h.owner !== p.owner; }) : []);
+                var others = function (h) { return h.owner !== p.owner; };
+                privateDownloads = p.owner ? privateDownloads.filter(others) : [];
+                store.set(HISTORY_KEY, p.owner ? stored().filter(others) : []);
                 reply(ok());
             }
         };
         register(["com.webos.service.downloadmanager", "com.palm.downloadmanager"], dm);
         runtime.downloads = {
             list: history,
-            reset: function () { store.set(HISTORY_KEY, []); }
+            reset: function () { privateDownloads = []; store.set(HISTORY_KEY, []); }
         };
 
         // ---- Audio focus -------------------------------------------------------------------
@@ -12751,7 +13839,9 @@
     // so the location service asks for the creator's permission. db8 watch
     // triggers (com.palm.db/watch) are not subscribed yet (syncTriggers):
     // those activities wait, as before.
-    // Activities with neither a schedule nor a trigger run when started (below).
+    // Activities with neither a schedule nor a trigger run when started (below);
+    // interval schedules run on their grid, again after each complete
+    // ("Interval schedules", below).
     // One requirement is honoured: requirements {charging: true} holds an
     // activity until the charger is connected (System Updates' "install at
     // next charge"); it fires then, or at once if it already is.
@@ -12803,6 +13893,107 @@
                                           : Date.UTC(f[0], f[1], f[2], f[3], f[4], f[5]);
         }
 
+        // ---- Interval schedules ----
+        // {interval, precise?, relative?, skip?, start?, end?}, as OSE's
+        // activitymanager runs them (webosose/activitymanager 4f8e10a,
+        // src/activitymanager/activity/):
+        //   - the interval "<n>d<n>h<n>m<n>s" (any letter case); without
+        //     precise only 5m, 10m, 15m, 20m, 30m, 1h, 3h, 6h, 12h or whole
+        //     days (schedule/IntervalSchedule.cpp:179-244); start and end
+        //     only with precise, relative only with precise
+        //     (ActivityExtractor.cpp:519-547);
+        //   - the next run is the first point of the interval's grid after
+        //     now: a plain interval's grid starts at the scheduler's "smart
+        //     base", a random time between 23:00 and 05:00 so that devices
+        //     spread out (AbstractScheduleManager.cpp:40), a precise one's at
+        //     its start (1970-01-02 without one, Schedule.cpp:27), a relative
+        //     one's at its last finish (IntervalSchedule.cpp:56-73, 95-98,
+        //     287-290, 312-319); in local time unless start or end is UTC
+        //     (ActivityExtractor.cpp:554-570; here a start or end is UTC
+        //     unless it says local: true, as parseStart reads it);
+        //   - one that slipped, its start (or its last finish) more than an
+        //     interval before the next point, runs at once, unless skip
+        //     (IntervalSchedule.cpp:74-88);
+        //   - when it is completed it is queued again for its next point,
+        //     with or without restart, until its end is less than an
+        //     interval away (Activity.cpp:1229-1238 shouldRestart,
+        //     IntervalSchedule.cpp:119-147).
+        var DAY_ONE = 24 * 3600 * 1000;
+        function intervalMs(str, smart) {
+            var m = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i.exec(String(str || ""));
+            if (!m) throw new Error("Failed to parse scheduling interval");
+            var secs = (+(m[4] || 0)) + (+(m[3] || 0)) * 60 + (+(m[2] || 0)) * 3600 + (+(m[1] || 0)) * 86400;
+            if (!secs) throw new Error("Duration must be non-zero");
+            if (!smart) return secs * 1000;
+            if (secs % 60) throw new Error("Only durations of even minutes may be specified");
+            var mins = secs / 60;
+            if ([5, 10, 15, 20, 30, 60, 180, 360, 720].indexOf(mins) >= 0 || mins % 1440 === 0) return secs * 1000;
+            throw new Error("Interval must be a number of days<n>d, or one of: 12h, 6h, 3h, 1h, 20m, 30m, 15m, 10m or 5m");
+        }
+        // Checks a schedule as the activity manager does: an error's text, or "".
+        function scheduleError(sc) {
+            if (!sc || sc.interval === undefined) return "";
+            if (typeof sc.interval !== "string") return "Interval must be specified as a string";
+            try { intervalMs(sc.interval, !sc.precise); } catch (e) { return e.message; }
+            if (!sc.precise && (sc.start || sc.end)) return "Unless precise time is specified, time intervals may not specify a start or end time";
+            if (!sc.precise && sc.relative) return "An interval schedule can be specified as normal, precise, or precise and relative.";
+            if (sc.start && parseStart(sc) === null) return "Invalid schedule start: " + sc.start;
+            if (sc.end && parseStart({ start: sc.end, local: sc.local }) === null) return "Invalid schedule end: " + sc.end;
+            return "";
+        }
+        // Local time is kept as if it were UTC (the activity manager's
+        // m_local times), so a grid in local time lands on local hours.
+        function frameOffset(sc, t) {
+            var given = String(sc.start || sc.end || "");
+            var local = !given || (!!sc.local && !/Z$/.test(given));
+            return local ? -new Date(t).getTimezoneOffset() * 60000 : 0;
+        }
+        function smartBase(st) {
+            if (typeof st.smartBase !== "number") st.smartBase = (23 * 3600 + Math.floor(Math.random() * 6 * 3600)) * 1000;
+            return st.smartBase;
+        }
+        // When a schedule is next due (ms), or null: a start time's, or an
+        // interval's next point.
+        function scheduleDue(st, a, now) {
+            var sc = a.schedule;
+            if (!sc) return null;
+            if (sc.interval === undefined) return parseStart(sc);
+            if (scheduleError(sc)) return null;     // stored before schedules were checked
+            now = now === undefined ? Date.now() : now;
+            var iv = intervalMs(sc.interval, !sc.precise), off = frameOffset(sc, now), cur = now + off;
+            var start = sc.start ? parseStart(sc) + off : DAY_ONE;
+            var last = typeof a.lastFinished === "number" ? a.lastFinished : null;   // in the frame
+            var fromLast = !!sc.precise && !!sc.relative && last !== null;
+            var base = !sc.precise ? smartBase(st) : fromLast ? last : start;
+            // A start is due at its start; a finish is not: a relative
+            // schedule runs again its interval after it last finished
+            // (IntervalSchedule.cpp:312-319 getBaseStartTime, 56-73), so a
+            // reschedule in the millisecond it finished (cur === base) is
+            // still an interval away. (The original counts whole seconds, so
+            // there a reschedule in the second it finished falls to the
+            // "else m_nextStart = start" branch, IntervalSchedule.cpp:65-72,
+            // and is due at its finish; the next start meant is the finish
+            // plus the interval.)
+            var next = cur > base || (fromLast && cur === base) ? base + (Math.floor((cur - base) / iv) + 1) * iv : base;
+            if (!sc.skip) {
+                if (last === null) {
+                    if (start !== DAY_ONE && next - start > iv) next = cur;
+                } else if (next - last > iv) next = cur;
+            }
+            return next - off;
+        }
+        // Whether a completed interval activity goes on (its end not reached).
+        // `due` is the start that just ran: the original compares m_end with
+        // m_nextStart when the activity finishes (IntervalSchedule.cpp:140-147,
+        // from Activity.cpp:1229-1238), and works out the next start only
+        // after, when it is queued again (Schedule.cpp:85-98). So it goes on
+        // while the next point, an interval after that start, is before its end.
+        function shouldReschedule(sc, due) {
+            if (!sc || sc.interval === undefined || scheduleError(sc) || due === null) return false;
+            if (!sc.end) return true;
+            return parseStart({ start: sc.end, local: sc.local }) - due > intervalMs(sc.interval, !sc.precise);
+        }
+
         function find(st, p) {
             if (p.activityName && st.byName[p.activityName]) return st.byName[p.activityName];
             for (var n in st.byName)
@@ -12824,13 +14015,18 @@
             var st = load();
             var old = st.byName[a.name];
             if (old && !p.replace) { reply(fail(17, "Activity with that name already exists")); return; }
-            var due = a.schedule ? parseStart(a.schedule) : null;
-            if (a.schedule && a.schedule.start && due === null) { reply(fail(22, "Invalid schedule start: " + a.schedule.start)); return; }
+            var bad = scheduleError(a.schedule);
+            if (bad) { reply(fail(22, bad)); return; }
+            if (a.schedule && a.schedule.interval === undefined && a.schedule.start && parseStart(a.schedule) === null) {
+                reply(fail(22, "Invalid schedule start: " + a.schedule.start));
+                return;
+            }
             var entry = {
                 activityId: st.nextId++, name: a.name, description: a.description, type: a.type,
                 schedule: a.schedule || null, callback: a.callback || null, creator: (ctx && ctx.caller) || PalmSystem.appIdentifier,
-                due: p.start === false ? null : due, fired: false
+                due: null, fired: false
             };
+            if (p.start !== false) entry.due = scheduleDue(st, entry);
             if (a.trigger) {
                 entry.trigger = a.trigger;
                 entry.started = p.start !== false;
@@ -12852,7 +14048,17 @@
         function complete(p, reply) {
             var st = load(), a = find(st, p);
             if (!a) { reply(fail(2, "Activity not found")); return; }
-            if (p.restart) {
+            if (a.schedule && a.schedule.interval !== undefined) {
+                // Finished now (informActivityFinished), in the schedule's frame.
+                var fin = Date.now();
+                a.lastFinished = fin + frameOffset(a.schedule, fin);
+            }
+            if (p.schedule) {
+                var bad = scheduleError(p.schedule);
+                if (bad) { reply(fail(22, bad)); return; }
+            }
+            var ran = typeof a.due === "number" ? a.due : scheduleDue(st, a);
+            if (p.restart || (a.callback && shouldReschedule(p.schedule || a.schedule, ran))) {
                 if (p.schedule) a.schedule = p.schedule;
                 if (p.callback) a.callback = p.callback;
                 if (p.trigger) a.trigger = p.trigger;
@@ -12860,7 +14066,7 @@
                     a.started = true;
                     a.gen = (a.gen || 0) + 1;     // a new subscription
                 }
-                a.due = a.schedule ? parseStart(a.schedule) : null;
+                a.due = scheduleDue(st, a);
                 a.fired = false;
             } else {
                 delete st.byName[a.name];
@@ -13775,6 +14981,11 @@
             // A subscription: onReply for each reply until cancel().
             subscribe: function (uri, params, onReply) {
                 var stopped = false;
+                // The hub checks a service's calls as the service's
+                // (Bus permissions); without a caller, the page's own.
+                if (busCheck(uri, caller || busPageCaller(), !!caller, function (r) {
+                    setTimeout(function () { if (!stopped) onReply(r); }, 0);
+                })) return function () { stopped = true; };
                 dispatch(uri, clone(params || {}), function (r) {
                     if (!stopped) setTimeout(function () { if (!stopped) onReply(r); }, 0);
                 }, { cancelled: function () { return stopped; }, onCancel: null, caller: caller });
@@ -13783,6 +14994,10 @@
             call: function (uri, params) {
                 return new Promise(function (resolve) {
                     var done = false;
+                    if (busCheck(uri, caller || busPageCaller(), !!caller, function (r) {
+                        done = true;
+                        setTimeout(function () { resolve(r); }, 0);
+                    })) return;
                     dispatch(uri, clone(params || {}), function (r) {
                         if (done) return;
                         done = true;
@@ -13902,13 +15117,21 @@
         }
         // The sheet over the card in front: the top page of this card (a
         // sign-in page is a frame in the Accounts card).
-        function sheet(url, prefix) {
+        function sheetRuntime() {
             var top = global;
             try { if (global.top && global.top.__phoenixRuntime && global.top.__phoenixRuntime.signInSheet) top = global.top; } catch (e) { top = global; }
-            var rt = top.__phoenixRuntime || runtime;
+            return top.__phoenixRuntime || runtime;
+        }
+        function sheet(url, prefix) {
+            var rt = sheetRuntime();
             if (!rt.signInSheet) return Promise.reject(Object.assign(new Error("No sign-in sheet in this page"), { errorCode: "UNSUPPORTED" }));
             return rt.signInSheet(url, prefix);
         }
+        // What each open sign-in was shown in (its provider address ->
+        // "card" | "sheet"), so cancel {} closes that one: the browser
+        // sheet by default, the card with the flag or for a relay sign-in
+        // (Codex on #117: cancel answered CANCELED and left both open).
+        var shownIn = {};
 
         // ---- The Sign In card's pieces in this page --------------------------------------
 
@@ -14002,11 +15225,29 @@
                         del: function (id) { var all = store.get(KEYS, {}); delete all[id]; store.set(KEYS, all); return Promise.resolve(); },
                         wipe: function () { store.set(KEYS, {}); return Promise.resolve(); }
                     },
+                    // A relay sign-in goes the Sign In card's way (a loopback
+                    // redirect) even when the sheet is the default: the relay
+                    // takes only http://127.0.0.1[:port]/oauth/callback
+                    // (docs/SYNERGY-CONNECTORS.md; Codex on #122).
                     redirect: function (requested, opts) {
-                        return useCard() ? fakeLoopback(requested, opts) : Promise.resolve({ redirectUri: requested });
+                        return useCard() || (opts && opts.relay) ? fakeLoopback(requested, opts) : Promise.resolve({ redirectUri: requested });
                     },
                     sheet: function (url, redirectUri, pending) {
-                        return useCard() ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
+                        var inCard = useCard() || loadModule("loopback.js").isLoopback(redirectUri);
+                        var shown = inCard ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
+                        shownIn[url] = inCard ? "card" : "sheet";
+                        var gone = function () { delete shownIn[url]; };
+                        shown.then(gone, gone);
+                        return shown;
+                    },
+                    // cancel {}: what this sign-in opened closes. The card
+                    // holds one sign-in at a time (signincard.js), so one still
+                    // open there is the card's current or queued one.
+                    closeSheet: function (url) {
+                        var where = shownIn[url];
+                        delete shownIn[url];
+                        if (where === "card" && card) card.cancel();
+                        else if (where === "sheet") { var rt = sheetRuntime(); if (rt.closeSignInSheet) rt.closeSignInSheet(url); }
                     },
                     // The card's page is another page: what it asks is in the store.
                     card: {
@@ -14022,6 +15263,9 @@
                         randomBytes: function (n) { return global.crypto.getRandomValues(new Uint8Array(n)); },
                         sha256: function (bytes) { return subtle.digest("SHA-256", bytes).then(function (d) { return new Uint8Array(d); }); }
                     },
+                    // Phoenix's token relay, as on a device (services/oauth/service.js):
+                    // the account service adds the account's token.
+                    relay: function (params) { return nodeServiceLuna(SERVICE).call("luna://org.webosphoenix.service.account/tokenRelay", params); },
                     // A connector's sign-in page (its template's customUI app)
                     // signs in for the template's service.
                     mayActFor: function (caller, owner) {
@@ -14039,12 +15283,14 @@
                 // The addresses follow the way chosen (redirectUri {}).
                 Object.defineProperty(env, "redirectUri", { get: function () { return useCard() ? LOOPBACK : sheetRedirectUri(); } });
                 Object.defineProperty(env, "fixedRedirectUri", { get: function () { return useCard() ? FIXED_LOOPBACK : sheetRedirectUri(); } });
+                env.relayRedirectUri = LOOPBACK;
+                env.relayFixedRedirectUri = FIXED_LOOPBACK;
                 methods = loadModule("oauthservice.js").createOAuthService(env);
             }
             return methods;
         }
         var serviceMethods = {};
-        ["authorize", "token", "forget", "client", "redirectUri", "pending", "wipe"].forEach(function (name) {
+        ["authorize", "token", "forget", "client", "redirectUri", "pending", "wipe", "cancel"].forEach(function (name) {
             serviceMethods["/" + name] = function (p, reply, ctx) {
                 var m;
                 try { m = service(); } catch (e) { return reply(fail("UNKNOWN_ERROR", String(e.message || e))); }
@@ -14716,7 +15962,7 @@
                             try { m = hosted[service].load(); } catch (e) { return; }
                             var cap = m.def.capabilities[cp.id];
                             if (!cap || !cap.watch) return;
-                            nodeServiceLuna(PalmSystem.appIdentifier).call("luna://" + service + "/" + cap.watch.method, { messageId: messageId });
+                            nodeServiceLuna(service).call("luna://" + service + "/" + cap.watch.method, { messageId: messageId });
                         };
                         return true;
                     });
@@ -14806,7 +16052,7 @@
         var LOCK_MS = 5 * 60 * 1000;
 
         var loadModule = nodeServiceLoader(SERVICE_DIR, "DAV service");
-        var luna = nodeServiceLuna();
+        var luna = nodeServiceLuna(SERVICE);   // as itself, as on a device (Bus permissions)
         var request = proxiedRequest;
 
         var methods = null, shippedSources = null, preinstalledInfo = null;
@@ -14816,6 +16062,15 @@
                 methods = davservice.createDavService({
                     luna: luna,
                     request: request,
+                    // The account presets' hosts (iCloud's; apps/dav/service/lib/presets.js),
+                    // if the image's /etc/palm/dav/presets.json names others: the
+                    // simulator's store "systemConfig:dav/presets.json" first (the
+                    // tests' stand-ins), as the connectors' settings.
+                    presetHosts: function () {
+                        var kept = store.get("systemConfig:dav/presets.json", null);
+                        if (kept) return kept;
+                        try { return JSON.parse(PalmSystem.getResource("/etc/palm/dav/presets.json") || "null"); } catch (e) { return null; }
+                    },
                     log: function (m) { console.info("[dav] " + m); }
                 });
             }
@@ -14911,10 +16166,13 @@
         }
 
         // Calls one callback per provider, one after another; failures are logged.
+        // The accounts service makes these calls on a device (app-services'
+        // notify-created.js, modify.js), so the hub checks them as its.
+        var accountsLuna = nodeServiceLuna("com.palm.service.accounts");
         function notify(calls) {
             return calls.reduce(function (p, c) {
                 return p.then(function () {
-                    return luna.call(c.address, c.params).then(function (r) {
+                    return accountsLuna.call(c.address, c.params).then(function (r) {
                         if (!r || r.returnValue === false) console.warn("[phoenix-runtime] " + c.address + " failed: " + toJson(r));
                     });
                 });
@@ -15022,7 +16280,7 @@
             account._id = put.results[0].id;
             account._rev = put.results[0].rev;
             var creds = p.credentials || (p.password ? { common: { password: p.password } } : null);
-            if (creds) callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: creds });
+            if (creds) callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: creds, suppressNotifications: true });
             reply(ok({ result: account }));
             var ids = account.capabilityProviders.map(function (c) { return c.id; });
             setTimeout(function () {
@@ -15044,7 +16302,7 @@
             if (changes.capabilityProviders) merge.capabilityProviders = providersFor(template, changes.capabilityProviders);
             callNow("palm://com.palm.db/merge", { objects: [merge] });
             if (changes.credentials)
-                callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: changes.credentials });
+                callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: changes.credentials, suppressNotifications: true });
             reply(ok({}));
             var calls = [];
             if (merge.capabilityProviders) {
@@ -15113,8 +16371,8 @@
     //
     // db8's internal/preBackup and internal/postRestore are in its block.
     // The daily activity has an interval schedule, which the simulated
-    // activity manager does not run (no background process); "scheduled"
-    // can be called directly.
+    // activity manager runs at its time ("Interval schedules"); "scheduled"
+    // can also be called directly.
     (function backupService() {
         var SERVICE = "org.webosphoenix.service.backup";
         var SERVICE_DIR = "/usr/palm/services/" + SERVICE + "/";
@@ -15322,7 +16580,7 @@
     (function appInstaller() {
         var PACKAGES_DIR = "/usr/palm/services/org.webosphoenix.service.packages/";
         var loadModule = nodeServiceLoader(PACKAGES_DIR, "Packages service");
-        var luna = nodeServiceLuna();
+        var luna = nodeServiceLuna("com.webos.appInstallService");   // OSE's installer, as itself
         var ipkReader = null;
         var browserGzip = {
             gunzip: function (bytes) { return streamBytes(bytes, new DecompressionStream("gzip")); },
@@ -15922,16 +17180,11 @@
         var methods = null, shippedSources = null, preinstalledInfo = null, platformCatalog = null;
         function service() {
             if (!methods) {
-                // Its installs reach the installer as this service's (ctx.caller),
-                // which then takes a first-party connector (firstParty).
-                var asPage = nodeServiceLuna(), asService = nodeServiceLuna(SERVICE);
+                // Its calls are this service's (ctx.caller), as on a device: the
+                // installer then takes a first-party connector (firstParty), and
+                // the hub checks them against its perm files (Bus permissions).
                 methods = loadModule("packagesservice.js").createPackagesService({
-                    luna: {
-                        call: asPage.call,
-                        subscribe: function (uri, params, onReply) {
-                            return (/^luna:\/\/com\.webos\.appInstallService\//.test(uri) ? asService : asPage).subscribe(uri, params, onReply);
-                        }
-                    },
+                    luna: nodeServiceLuna(SERVICE),
                     request: proxiedRequest,
                     requestBytes: proxiedRequestBytes,
                     crypto: { sha256: digest("SHA-256"), sha512: digest("SHA-512"),
@@ -16255,7 +17508,7 @@
                     },
                     text: function (path) { return PalmSystem.getResource(SAMPLE + "licences/" + path.split("/").pop()) || null; }
                 },
-                luna: nodeServiceLuna(),
+                luna: nodeServiceLuna(SERVICE),
                 log: function (m) { console.info("[hardware] " + m); }
             });
             methods.watch(function (r) { watchers.slice().forEach(function (w) { w(r); }); });
@@ -17039,7 +18292,7 @@
                     var p = store.get("power", { percent: 76, charger: "none" });
                     return Promise.resolve({ percent: p.percent, charging: p.charger !== "none" });
                 },
-                luna: nodeServiceLuna(),
+                luna: nodeServiceLuna("com.palm.update"),
                 requestBytes: requestBytes,
                 // No notices check as the service starts: the sample notices
                 // would be in every fresh simulator's screenshots. The Updates
@@ -17576,6 +18829,12 @@
             return showSheet("signin", { url: url, redirectPrefix: prefix }).then(function (r) {
                 return r && r.action === "redirect" && typeof r.url === "string" && r.url.indexOf(prefix) === 0 ? r.url : null;
             });
+        };
+        // The OAuth service's cancel {}: that sign-in's sheet closes, as its
+        // own Cancel would (null); another sheet open since is left alone.
+        runtime.closeSignInSheet = function (url) {
+            if (open && open.frame.getAttribute("data-phoenix-sheet") === "signin" && open.request && open.request.url === url)
+                closeSheet({ action: "cancel" });
         };
 
         // The app menu's Share (and anything else in the page): the sheet.
@@ -19565,7 +20824,9 @@
     //   addCategory {name} -> {category}, renameCategory {id, name},
     //   deleteCategory {id} (its clips stay, in no category),
     //   reorderCategories {ids}
-    //   getSettings {subscribe?} -> {settings}, setSettings {...some keys} -> {settings}
+    //   getSettings {subscribe?} -> {settings}, setSettings {...some keys, prune?} -> {settings}
+    //       (prune: false, Reset All Settings: the clips stay; the limits apply
+    //       to the clips copied from then on)
     //
     // Clip: {id, type: "text" | "link" | "image", text?, title?, image? (a
     // data: URL or a path), source (app id), time, pinned, category,
@@ -19675,11 +20936,17 @@
             return out;
         }
         // Expiry and the size limit, for the history only.
+        // Settings put back without touching the clips (setSettings {prune:
+        // false}: Reset All Settings, which keeps the user's data): the new
+        // limits apply to the clips copied from then on, and the older ones
+        // stay until the user changes a setting or clears them.
+        var PRUNE_FROM_KEY = "clipboard:pruneFrom";
         function prune(limit) {
             var s = settings(), now = Date.now(), keep = KEEP[s.keepFor], max = limit !== undefined ? limit : s.maxItems;
+            var from = store.get(PRUNE_FROM_KEY, 0) || 0;
             var n = 0, gone = 0;
             allClips().forEach(function (c) {
-                if (saved(c)) return;
+                if (saved(c) || (c.time || 0) < from) return;
                 if ((keep && now - (c.time || 0) > keep) || ++n > max) {
                     store.remove(CLIP + c.id);
                     gone++;
@@ -19992,6 +21259,12 @@
                 if (bad) return reply(fail(-1, bad));
                 store.set(SETTINGS_KEY, cur);
                 var s = settings();
+                if (p.prune === false) {
+                    store.set(PRUNE_FROM_KEY, Date.now());
+                    changed();
+                    return reply(ok({ settings: s }));
+                }
+                store.remove(PRUNE_FROM_KEY);
                 if (!s.enabled) {
                     // Off: the history goes (saved clips stay).
                     allClips().forEach(function (c) { if (!saved(c)) store.remove(CLIP + c.id); });
@@ -21518,7 +22791,7 @@
     //                      medications, notes, organDonor, contacts: [{personId,
     //                      name, number, relation}], showWhenLocked}
     //   accessibility      Settings > Accessibility: {reduceMotion,
-    //                      highContrast, monoAudio, captions, textSize (a
+    //                      highContrast, boldText, monoAudio, captions, textSize (a
     //                      percentage, 100 the default: every page's root
     //                      font size, applyAccessibilityToPage); the hardware
     //                      keyboard's stickyKeys, slowKeys (ms, 0 off),
@@ -21581,10 +22854,6 @@
         var sys = runtime.services["com.webos.service.systemservice"];
         var sm = runtime.services["com.palm.systemmanager"];
         var setPrefs = sys["/setPreferences"];
-
-        defaultPrefs.firstUseComplete = false;
-        defaultPrefs.emergencyInfo = {};
-        defaultPrefs.accessibility = { reduceMotion: false, highContrast: false, monoAudio: false, captions: false, textSize: 100 };
 
         var nobody = { cancelled: function () { return false; } };
         function setPreferences(p) { setPrefs(p, function () {}, nobody); }

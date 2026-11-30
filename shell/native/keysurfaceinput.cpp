@@ -20,7 +20,7 @@ namespace {
 // The kernel's codes (include/uapi/linux/input-event-codes.h), spelled out
 // so feed() and its tests build anywhere.
 constexpr int kEvSyn = 0x00, kEvKey = 0x01, kEvRel = 0x02, kEvAbs = 0x03;
-constexpr int kSynReport = 0, kBtnTouch = 0x14a;
+constexpr int kSynReport = 0, kSynDropped = 3, kBtnTouch = 0x14a;
 constexpr int kRelHWheel = 0x06, kRelWheel = 0x08, kRelWheelHiRes = 0x0b, kRelHWheelHiRes = 0x0c;
 constexpr int kAbsX = 0x00, kAbsY = 0x01, kAbsMtSlot = 0x2f, kAbsMtX = 0x35, kAbsMtY = 0x36, kAbsMtTrackingId = 0x39;
 
@@ -125,6 +125,16 @@ bool KeySurfaceInput::open()
 
 void KeySurfaceInput::close()
 {
+    // Gone with a finger down: that touch ends (no event will).
+    if (m_down) {
+        m_down = false;
+        m_touching = false;
+        emit touchEnded(QDateTime::currentMSecsSinceEpoch());
+    }
+    m_slot = 0;
+    m_moved = false;
+    m_dropping = false;
+    m_wheelX = m_wheelY = 0;
     delete m_notifier;
     m_notifier = nullptr;
 #ifdef __linux__
@@ -160,10 +170,37 @@ void KeySurfaceInput::readEvents()
 void KeySurfaceInput::feed(int type, int code, int value, qreal timeMs)
 {
     if (type == kEvSyn) {
-        if (code == kSynReport)
+        if (code == kSynDropped) {
+            // The kernel's buffer overran: what was lost may be the lift.
+            // The touch ends here (else it stays down, and the keyboard's
+            // keys dropped, until the next one), the rest of the frame is
+            // ignored up to its SYN_REPORT (linux Documentation/input/
+            // event-codes.rst, SYN_DROPPED), and a finger still down counts
+            // again only from a new contact.
+            m_dropping = true;
+            m_touching = false;
+            m_moved = false;
+            m_wheelX = m_wheelY = 0;
+            if (m_down) {
+                m_down = false;
+                emit touchEnded(timeMs);
+            }
+            return;
+        }
+        if (code == kSynReport) {
+            if (m_dropping) {
+                m_dropping = false;
+                m_moved = false;
+                m_touching = false;
+                m_wheelX = m_wheelY = 0;
+                return;
+            }
             sync(timeMs);
+        }
         return;
     }
+    if (m_dropping)
+        return;
     if (type == kEvRel) {
         if (m_kind.isEmpty())
             setKind(QStringLiteral("wheel"));

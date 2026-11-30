@@ -2,6 +2,7 @@ module Phoenix.Shell
 singleton Theme 1.0 Theme.qml
 Shell 1.0 Shell.qml
 ActionButton 1.0 ActionButton.qml
+ContrastOutline 1.0 ContrastOutline.qml
 MemoryAlert 1.0 MemoryAlert.qml
 EarbudsArt 1.0 EarbudsArt.qml
 EarbudsAlert 1.0 EarbudsAlert.qml
@@ -13,6 +14,7 @@ ShortcutSheet 1.0 ShortcutSheet.qml
 ArtBorderImage 1.0 ArtBorderImage.qml
 ArtTiledImage 1.0 ArtTiledImage.qml
 AppIcon 1.0 AppIcon.qml
+AppKindHighlight 1.0 AppKindHighlight.qml
 AssistantBird 1.0 AssistantBird.qml
 AssistantOverlay 1.0 AssistantOverlay.qml
 BackdropBlur 1.0 BackdropBlur.qml

@@ -15,7 +15,10 @@ ArtBorderImage {
     property string scheme: "ipad"
     property bool shown: false
     readonly property bool mac: Qt.platform.os === "osx"
-    readonly property var entries: KS.scheme(scheme).concat([
+    // The scheme's shortcuts in effect (the shell leaves out a built-in
+    // keyboard's Orange chords, which type).
+    property var shortcuts: KS.scheme(scheme)
+    readonly property var entries: shortcuts.concat([
         { label: qsTr("Just Type"), text: qsTr("Search key") },
         { label: qsTr("Card view"), text: mac ? qsTr("Card view key") : qsTr("Super, on its own") },
         { label: qsTr("Screen capture"), text: mac ? "⌘⌥P" : "Ctrl+Alt+P" }
@@ -40,7 +43,7 @@ ArtBorderImage {
             text: qsTr("Keyboard Shortcuts")
             color: "#FFFFFF"
             font.family: Theme.fontFamily
-            font.pixelSize: Theme.px(18)
+            font.pixelSize: Theme.fontPx(18)
             font.bold: true
             bottomPadding: Theme.px(4)
         }
@@ -54,7 +57,8 @@ ArtBorderImage {
                     text: modelData.label
                     color: "#FFFFFF"
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.px(15)
+                    font.weight: Theme.textWeight
+                    font.pixelSize: Theme.fontPx(15)
                     anchors.verticalCenter: parent.verticalCenter
                 }
                 Text {
@@ -63,7 +67,7 @@ ArtBorderImage {
                     text: modelData.text !== undefined ? modelData.text : KS.keyText(modelData, sheet.mac)
                     color: "#BFC4C8"
                     font.family: Theme.fontFamily
-                    font.pixelSize: Theme.px(15)
+                    font.pixelSize: Theme.fontPx(15)
                     font.bold: true
                 }
             }

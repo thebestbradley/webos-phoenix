@@ -26,7 +26,12 @@
 // it, with its keys pinned; --seed publishes a sample catalog (a web app
 // package, a connector), an update for phoenix-sim and a revocation list.
 //
-// require("./server.cjs").start({port, token, interval}) -> Promise<mock>:
+// require("./server.cjs").start({port, token, interval, signInPage}) -> Promise<mock>:
+// signInPage: GET <api>/oauth/authorize shows a sign-in page (Allow, Deny:
+// a form that POSTs back) as the real platform's does, instead of
+// approving at once; a page in the device's sign-in sheet or card
+// (tools/test-signin-card-sim.cjs) is then the person's to answer.
+//
 // {url, feeds, api, servers(), keys, publishUpdate, publishCatalog,
 //  publishRevocations, approve, deny, rotate, state, close}; state.locations
 //  is the account's shared position (/v1/me/location, /v1/conformance/location).
@@ -303,6 +308,13 @@ function start(opts) {
             if (what === "revocations") return send(res, 200, publishRevocations(b));
             if (what === "approve") return send(res, approve(b.user_code) ? 200 : 404, { ok: true });
             if (what === "deny") return send(res, deny(b.user_code) ? 200 : 404, { ok: true });
+            // The website's "Disconnect" for a device ({deviceId}): gone, and its tokens revoked.
+            if (what === "disconnect") {
+                if (!st.devices.delete(b.deviceId)) return error(res, 404, "No such device", "NOT_FOUND");
+                for (const [t, r] of st.tokens) if (r.device === b.deviceId) st.tokens.delete(t);
+                for (const [t, r] of st.refresh) if (r.device === b.deviceId) st.refresh.delete(t);
+                return send(res, 200, { ok: true });
+            }
             if (what === "rotate") return send(res, 200, { key: rotate(b.scope) });
             if (what === "keys") return send(res, 200, { catalogRoot: keys.catalogRoot.publicKey, catalog: keys.catalog.publicKey,
                                                           updatesRoot: keys.updatesRoot.publicKey, updates: keys.updates.publicKey,
@@ -325,6 +337,12 @@ function start(opts) {
 
         // -- OpenID Connect discovery and OAuth (Passport) --
         if (p === ".well-known/openid-configuration") {
+            // state.deviceOnly: a server that offers only the device code (as
+            // Phoenix-Web-Services under its preview lock does,
+            // DiscoveryController::metadata): no authorization_endpoint.
+            if (st.deviceOnly) return send(res, 200, { issuer: issuer(), token_endpoint: apiUrl() + "oauth/token",
+                                                       device_authorization_endpoint: apiUrl() + "oauth/device/code", revocation_endpoint: apiUrl() + "oauth/revoke",
+                                                       grant_types_supported: ["urn:ietf:params:oauth:grant-type:device_code", "refresh_token"] });
             return send(res, 200, { issuer: issuer(), authorization_endpoint: apiUrl() + "oauth/authorize", token_endpoint: apiUrl() + "oauth/token",
                                     device_authorization_endpoint: apiUrl() + "oauth/device/code", revocation_endpoint: apiUrl() + "oauth/revoke",
                                     userinfo_endpoint: apiUrl() + "v1/me", response_types_supported: ["code"],
@@ -365,6 +383,33 @@ function start(opts) {
                 return send(res, 200, issue(c.user, c.scope));
             }
             return send(res, 400, { error: "unsupported_grant_type" });
+        }
+        if (p === "oauth/authorize" && req.method === "GET" && opts.signInPage) {
+            // The sign-in page (signInPage): Allow or Deny, posted back below.
+            const q = url.searchParams;
+            if (q.get("code_challenge_method") !== "S256" || !q.get("code_challenge")) return error(res, 400, "PKCE (S256) is required", "BAD_REQUEST");
+            const esc = (v) => String(v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" }[c]));
+            const fields = ["client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method"]
+                .map((k) => "<input type=\"hidden\" name=\"" + k + "\" value=\"" + esc(q.get(k) || "") + "\">").join("");
+            return send(res, 200, "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\">" +
+                "<title>Sign in (mock)</title><style>body{font-family:sans-serif;margin:0}h1{background:#333;color:#fff;margin:0;padding:16px;font-size:20px}" +
+                "p{margin:16px}button{font-size:16px;padding:10px 18px;margin:0 0 0 16px}</style></head><body><h1>Mock Phoenix platform</h1>" +
+                "<p>Sign in to this device as test@example.org (" + esc(q.get("scope") || "") + ")?</p>" +
+                "<form method=\"post\" action=\"" + esc(apiUrl() + "oauth/authorize") + "\">" + fields +
+                "<button id=\"allow\" name=\"decision\" value=\"allow\" type=\"submit\">Allow</button>" +
+                "<button id=\"deny\" name=\"decision\" value=\"deny\" type=\"submit\">Deny</button></form></body></html>",
+                { "Content-Type": "text/html; charset=utf-8" });
+        }
+        if (p === "oauth/authorize" && req.method === "POST" && opts.signInPage) {
+            if (!b.redirect_uri || !b.code_challenge) return error(res, 400, "PKCE (S256) is required", "BAD_REQUEST");
+            const to = new URL(b.redirect_uri);
+            if (b.decision === "allow") {
+                const code = rand();
+                st.authCodes.set(code, { challenge: b.code_challenge, redirectUri: b.redirect_uri, user: "u_test", scope: b.scope || "" });
+                to.searchParams.set("code", code);
+            } else to.searchParams.set("error", "access_denied");
+            if (b.state) to.searchParams.set("state", b.state);
+            return send(res, 302, null, { Location: to.href });
         }
         if (p === "oauth/authorize" && req.method === "GET") {
             // The sign-in page: the mock approves at once for the test user.
@@ -496,7 +541,17 @@ function start(opts) {
             if (x[2] && req.method === "POST") { c.expiresAt = iso(now() + 3 * DAY); return send(res, 200, { channelId: x[1], expiresAt: c.expiresAt }); }
             if (!x[2] && req.method === "DELETE") { st.channels.delete(x[1]); return send(res, 204, null); }
         }
-        if ((x = m(/^v1\/oauth-broker\/([a-z0-9-]+)\/(redeem|refresh)$/)) && req.method === "POST") {
+        if ((x = m(/^v1\/oauth-broker\/([a-z0-9-]+)\/(redeem|refresh|exchange)$/)) && req.method === "POST") {
+            // The token relay (Phoenix-Web-Services OAuthTokenRelayController): its allow-list, the
+            // device's loopback redirect and an RFC 7636 verifier.
+            if (x[2] !== "redeem" && ["box", "linkedin", "todoist"].indexOf(x[1]) < 0) return error(res, 404, "The relay does not sign in to this provider.", "UNKNOWN_PROVIDER");
+            if (x[2] === "exchange") {
+                if (typeof b.code !== "string" || !b.code || !/^[A-Za-z0-9._~-]{43,128}$/.test(String(b.code_verifier || "")) ||
+                    !/^http:\/\/127\.0\.0\.1(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?\/oauth\/callback$/.test(String(b.redirect_uri || "")))
+                    return error(res, 422, "code, code_verifier and the loopback redirect_uri are required", "VALIDATION");
+                if (b.code === "refused") return error(res, 400, "The provider refused the grant.", "PROVIDER_REFUSED");
+                return send(res, 200, { access_token: "provider_at_" + rand(4), refresh_token: "provider_rt_" + rand(4), token_type: "bearer", expires_in: 3600 });
+            }
             if (x[2] === "redeem") {
                 const h = st.broker.get(b.handle);
                 if (!h || h.expires < now()) return error(res, 404, "No such handle", "NOT_FOUND");

@@ -15,6 +15,12 @@ WEBOS_TARGET_MACHINE_IMPL = "hardware"
 # bbappend in meta-phoenix).
 MACHINEOVERRIDES =. "phoenix-mobile:"
 
+# webOS's clang-built recipes (libpbnjson-clang, webruntime-clang, ...) take
+# GCC's tune flags; a big.LITTLE tune's -mcpu=cortex-a72.cortex-a53 (the
+# PinePhone Pro; a76.a55 on the Fairphone 6 and Odin 2 Portal) stops clang.
+# The class gives them the tune's own clang choice (classes/phoenix-clang-tune.bbclass).
+INHERIT += "phoenix-clang-tune"
+
 # OSE's GStreamer media stack (g-media-pipeline, media-resource-calculator,
 # media-codec-interface) is built only for OSE's own machines: their
 # COMPATIBLE_MACHINE lists qemux86(-64) and raspberrypi3/4 only,

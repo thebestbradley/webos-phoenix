@@ -23,5 +23,8 @@
     ],
     "phoenix.packages.sideload": [
         "org.webosphoenix.service.packages/sideload"
+    ],
+    "phoenix.packages.query": [
+        "org.webosphoenix.service.packages/listInstalled"
     ]
 }

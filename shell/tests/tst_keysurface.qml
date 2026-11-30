@@ -47,8 +47,16 @@ Item {
         id: shell
         anchors.fill: parent
         formFactor: "phone"
-        source: SimWindowSource { id: windows }
-        system: SimSystemStatus {}
+        source: SimWindowSource {
+            id: windows
+            // As LsmWindowSource's: the keys for an app's field (a device's).
+            property var inputKeys: []
+            function sendInputKey(uid, key, modifiers, held) {
+                inputKeys.push({ uid: uid, key: key, modifiers: modifiers, held: held });
+                return true;
+            }
+        }
+        system: SimSystemStatus { id: sys }
     }
 
     TestCase {
@@ -60,6 +68,8 @@ Item {
             surface.shift = false;
             surface.keyHeld = false;
             surface.stopMomentum();
+            // The keys free again after the last test's swipe (keyGuard).
+            tryVerify(function () { return !surface.suppressKeys; }, 1000);
             root.scrolls = [];
             root.steps = [];
             root.cardMoves = [];
@@ -124,6 +134,80 @@ Item {
             init();
             drag(10, 20, 10, 10, 20, 100);
             verify(!surface.coasting);
+        }
+
+        // A fast swipe, then the finger held still on the keys, then
+        // lifted: no flick. A touch that stops moving sends no events, so
+        // the speed of the last move is old news (Android's
+        // VelocityTracker: ASSUME_POINTER_STOPPED_TIME, 40 ms). A wheel's
+        // touch ends by its quiet timer, its last notch being the lift: it
+        // still coasts.
+        function test_staleVelocityDoesNotFlick() {
+            surface.touchBegin(10, 20, 1000);
+            surface.touchMove(10, 10, 1020);       // 10 mm in 20 ms
+            surface.touchEnd(2020);                // a second later
+            verify(!surface.coasting, "held still, then lifted: no momentum");
+            compare(root.scrolls[root.scrolls.length - 1].phase, Qt.ScrollEnd);
+            // Lifted as it moved: a flick.
+            init();
+            surface.touchBegin(10, 20, 1000);
+            surface.touchMove(10, 10, 1020);
+            surface.touchEnd(1030);
+            verify(surface.coasting, "a real flick coasts");
+            surface.stopMomentum();
+            // A quick wheel turn coasts after its quiet end.
+            init();
+            for (var i = 0; i < 6; ++i)
+                surface.wheel(0, -120, 1000 + i * 8);
+            tryVerify(function () { return !surface.touching; }, 1000);
+            verify(surface.coasting, "a wheel's flick coasts");
+            surface.stopMomentum();
+        }
+
+        // The shell's mode changing under a swipe (a card maximized, a
+        // field focused) does not change the swipe: card view's swipe
+        // still ends (cardSwipeEnded), a scroll still gets its ScrollEnd.
+        function test_swipeKeepsItsMode() {
+            surface.mode = "cards";
+            surface.touchBegin(30, 10, 1000);
+            surface.touchMove(20, 10, 1100);
+            surface.mode = "scroll";
+            surface.touchMove(15, 10, 1200);
+            surface.touchEnd(1210);
+            compare(root.cardEnds, 1, "card view's swipe ended");
+            compare(root.scrolls.length, 0, "and scrolled nothing");
+            init();
+            surface.mode = "scroll";
+            surface.touchBegin(10, 20, 1000);
+            surface.touchMove(10, 10, 1500);
+            surface.mode = "cards";
+            surface.touchMove(10, 5, 1800);
+            surface.touchEnd(1810);
+            compare(root.scrolls[0].phase, Qt.ScrollBegin);
+            compare(root.scrolls[root.scrolls.length - 1].phase, Qt.ScrollEnd, "the scroll ended");
+            compare(root.cardMoves.length, 0);
+        }
+
+        // The device's surface going away with a finger down ends the
+        // touch (no touch left held, the keys dropped for good).
+        function test_inputGoneEndsTheTouch() {
+            input.kind = "touch";
+            input.unitsPerMm = 1;
+            ended.clear();
+            input.feed(3, 0x39, 1, 0);
+            input.feed(3, 0x35, 10, 0);
+            input.feed(3, 0x36, 10, 0);
+            input.feed(0, 0, 0, 0);
+            input.close();
+            compare(ended.count, 1);
+            // And the next one starts afresh.
+            began.clear();
+            input.feed(3, 0x39, 2, 10);
+            input.feed(3, 0x35, 12, 10);
+            input.feed(0, 0, 0, 10);
+            compare(began.count, 1);
+            input.feed(3, 0x39, -1, 20);
+            input.feed(0, 0, 0, 20);
         }
 
         // In a text field, sideways moves the cursor a character every
@@ -291,6 +375,253 @@ Item {
             }
             ks.touchEnd();
             tryCompare(cv, "position", 2, 2000);
+        }
+
+        // On a device the shell's keyboard is not the input method
+        // (virtualKeyboard false: no imeClient), and the window source tells
+        // of an app's field (LsmWindowSource, from the compositor's input
+        // method): a sideways swipe moves its cursor, the arrows going
+        // through the source; the field gone, it scrolls again.
+        function test_appFieldWithoutTheShellsKeyboard() {
+            compare(shell.virtualKeyboard, false);
+            while (windows.cards.count > 0)
+                windows.close(windows.cards.get(0).uid);
+            shell.unlock();
+            var uid = windows.launch("org.webosphoenix.email", "");
+            shell.cardView.maximize();
+            tryVerify(function() { return shell.maximized; }, 2000);
+            var ks = shell.keySurface;
+            compare(ks.mode, "scroll");
+            windows.inputFocusChanged(uid, true, {});
+            compare(shell.imeClient, null);
+            compare(ks.mode, "text");
+            windows.inputKeys = [];
+            var mm = ks.cursorStep * 2.5;
+            ks.touchBegin(20, 10);
+            for (var i = 1; i <= 10; ++i)
+                ks.touchMove(20 + (ks.lockDistance + mm) * i / 10, 10);
+            ks.touchEnd();
+            verify(windows.inputKeys.length >= 2);
+            windows.inputKeys.forEach(function(k) {
+                compare(k.uid, uid);
+                compare(k.key, Qt.Key_Right);
+                compare(k.modifiers, Qt.NoModifier);
+            });
+            windows.inputFocusChanged(uid, false, {});
+            compare(ks.mode, "scroll");
+            windows.close(uid);
+            shell.cardView.maximizeProgress = 0;
+        }
+
+        // The device's reports keep their own times (input_event's): a fast
+        // swipe whose reports were read together, in one millisecond (the
+        // GUI thread busy), still flicks; its speed is the reports'.
+        function test_deviceReportsKeepTheirTimes() {
+            while (windows.cards.count > 0)
+                windows.close(windows.cards.get(0).uid);
+            shell.unlock();
+            var uid = windows.launch("org.webosphoenix.email", "");
+            shell.cardView.maximize();
+            tryVerify(function() { return shell.maximized; }, 2000);
+            var ks = shell.keySurface, input = shell.keySurfaceInput;
+            compare(ks.mode, "scroll");
+            input.kind = "touch";
+            input.unitsPerMm = 10;
+            // A finger at 20 mm, then up 5 mm every 10 ms, then lifted:
+            // fed at once, as readEvents() drains a backlog.
+            var t0 = 5000000;
+            function report(y, t, lift) {
+                if (lift) {
+                    input.feed(3, 0x39, -1, t);
+                } else {
+                    input.feed(3, 0x2f, 0, t);
+                    if (y === 200)
+                        input.feed(3, 0x39, 7, t);
+                    input.feed(3, 0x35, 100, t);
+                    input.feed(3, 0x36, y, t);
+                }
+                input.feed(0, 0, 0, t);
+            }
+            report(200, t0);
+            report(150, t0 + 10);
+            report(100, t0 + 20);
+            report(50, t0 + 30);
+            report(0, t0 + 30, true);
+            verify(!ks.touching);
+            verify(ks.coasting, "a fast swipe coasts, whenever its reports are read");
+            ks.stopMomentum();
+            // The same swipe held still a second before the lift (its
+            // report's time, read with the rest): no flick.
+            t0 += 100000;
+            report(200, t0);
+            report(150, t0 + 10);
+            report(100, t0 + 20);
+            report(50, t0 + 30);
+            report(0, t0 + 1030, true);
+            verify(!ks.touching);
+            verify(!ks.coasting, "held still, then lifted: no momentum");
+            windows.close(uid);
+            shell.cardView.maximizeProgress = 0;
+        }
+
+        // A key typed while a flick coasts (after the lift's guard) is
+        // typed: it stops the coast and is not dropped.
+        function test_keyDuringCoastIsTyped() {
+            drag(10, 20, 10, 8, 6, 8);
+            verify(surface.coasting);
+            // The guard's end, however late its timer is delivered (a
+            // fixed wait(keyGuard + 50) saw it still running on a busy
+            // macOS runner); the coast never ends by itself here
+            // (autoMomentum false), so a coast that dropped keys would
+            // fail this.
+            tryVerify(function () { return !surface.suppressKeys; }, 5000, "a coast alone drops no keys");
+            verify(surface.coasting, "still coasting after the guard");
+            surface.keyPressed();
+            verify(!surface.coasting);
+            verify(!surface.suppressKeys, "the key that stopped it is not dropped");
+        }
+        // The same with the finger landing first, as a touch to type does
+        // (and a click on the simulator's drawn keyboard: its press is the
+        // touch, its release the key): the landing stops the coast but
+        // arms no guard, so the key it types is not dropped.
+        function test_touchToTypeDuringCoastIsTyped() {
+            drag(10, 20, 10, 8, 6, 8);
+            verify(surface.coasting);
+            // As above: the guard's end, not a fixed time.
+            tryVerify(function () { return !surface.suppressKeys; }, 5000, "a coast alone drops no keys");
+            verify(surface.coasting, "still coasting after the guard");
+            surface.touchBegin(10, 20, 2000);
+            verify(!surface.coasting, "the finger landing stops the coast");
+            surface.keyPressed();
+            verify(!surface.suppressKeys, "the key it types is not dropped");
+            surface.touchEnd(2050);
+            verify(!surface.suppressKeys);
+        }
+
+        // The mode changing under a coast (the screen locked, a card
+        // maximized) stops it: the momentum is the last swipe's, not the
+        // new surface's.
+        function test_modeChangeStopsTheCoast() {
+            drag(10, 20, 10, 8, 6, 8);
+            verify(surface.coasting);
+            surface.mode = "none";
+            verify(!surface.coasting);
+        }
+
+        // Events the kernel dropped (SYN_DROPPED) may have held the lift:
+        // the touch ends rather than staying down (and the keys dropped)
+        // for good, and what follows up to the next SYN_REPORT is ignored.
+        function test_inputDroppedEventsEndTheTouch() {
+            input.kind = "touch";
+            input.unitsPerMm = 10;
+            began.clear(); moved.clear(); ended.clear();
+            input.feed(3, 0x2f, 0, 0);
+            input.feed(3, 0x39, 5, 0);
+            input.feed(3, 0x35, 100, 0);
+            input.feed(3, 0x36, 50, 0);
+            input.feed(0, 0, 0, 0);
+            compare(began.count, 1);
+            input.feed(0, 3, 0, 10);                // SYN_DROPPED
+            compare(ended.count, 1);
+            input.feed(3, 0x36, 90, 10);            // part of the dropped frame
+            input.feed(0, 0, 0, 10);
+            compare(moved.count, 0);
+            // The finger still there, no new contact: nothing until one.
+            input.feed(3, 0x36, 70, 20);
+            input.feed(0, 0, 0, 20);
+            compare(began.count, 1);
+            compare(moved.count, 0);
+            input.feed(3, 0x39, -1, 30);
+            input.feed(0, 0, 0, 30);
+            compare(ended.count, 1);
+            input.feed(3, 0x39, 6, 40);
+            input.feed(3, 0x35, 100, 40);
+            input.feed(3, 0x36, 50, 40);
+            input.feed(0, 0, 0, 40);
+            compare(began.count, 2);
+            input.feed(3, 0x39, -1, 50);
+            input.feed(0, 0, 0, 50);
+        }
+
+        // The system's buttons go on during a swipe and its guard: Volume
+        // changes the volume (the keys a swipe drops are the typing ones),
+        // and a button pressed as the finger lands does not make the touch
+        // a key press.
+        function test_systemKeysDuringASwipe() {
+            shell.unlock();
+            var ks = shell.keySurface;
+            ks.stopMomentum();
+            tryVerify(function () { return !shell.keyboardAccess.suppressTyping; }, 1000);
+            ks.touchBegin(10, 10);
+            keyPress(Qt.Key_VolumeUp);
+            keyRelease(Qt.Key_VolumeUp);
+            compare(ks.axis, "", "a system button is not a key of the keyboard");
+            ks.touchMove(10, 20);
+            verify(shell.keyboardAccess.suppressTyping);
+            var v = sys.volume;
+            keyClick(Qt.Key_VolumeDown);
+            verify(sys.volume < v, "volume changes during a swipe");
+            ks.touchEnd();
+            verify(shell.keyboardAccess.suppressTyping);
+            v = sys.volume;
+            keyClick(Qt.Key_VolumeUp);
+            verify(sys.volume > v, "and during its guard");
+            compare(shell.keyboardAccess.keysDown, 0);
+            tryVerify(function () { return !shell.keyboardAccess.suppressTyping; }, 1000);
+        }
+
+        // A coast is the window's it began in: another taking the focus
+        // (Just Type opened over the card) stops it.
+        function test_focusChangeStopsTheCoast() {
+            while (windows.cards.count > 0)
+                windows.close(windows.cards.get(0).uid);
+            shell.unlock();
+            var uid = windows.launch("org.webosphoenix.email", "");
+            shell.cardView.maximize();
+            tryVerify(function() { return shell.maximized; }, 2000);
+            var ks = shell.keySurface;
+            compare(ks.mode, "scroll");
+            var t = ks.now();
+            ks.touchBegin(10, 20, t);
+            for (var i = 1; i <= 6; ++i)
+                ks.touchMove(10, 20 - 2 * i, t + 8 * i);
+            ks.touchEnd(t + 48);
+            verify(ks.coasting);
+            shell.startJustType("");
+            verify(!ks.coasting, "Just Type took the focus: no coast");
+            shell.goHome ? shell.goHome() : shell.gestureBack();
+            tryVerify(function () { return !shell.justTypeOpen; }, 2000);
+            windows.close(uid);
+            shell.cardView.maximizeProgress = 0;
+        }
+
+        // Selecting with a Shift held down on the keyboard: the app has it
+        // already, so the source is told (held) and does not send its own.
+        function test_physicalShiftReachesTheSource() {
+            while (windows.cards.count > 0)
+                windows.close(windows.cards.get(0).uid);
+            shell.unlock();
+            var uid = windows.launch("org.webosphoenix.email", "");
+            shell.cardView.maximize();
+            tryVerify(function() { return shell.maximized; }, 2000);
+            var ks = shell.keySurface;
+            windows.inputFocusChanged(uid, true, {});
+            compare(ks.mode, "text");
+            windows.inputKeys = [];
+            keyPress(Qt.Key_Shift);
+            ks.touchBegin(20, 10);
+            for (var i = 1; i <= 10; ++i)
+                ks.touchMove(20 + (ks.lockDistance + ks.cursorStep * 2.5) * i / 10, 10);
+            ks.touchEnd();
+            keyRelease(Qt.Key_Shift);
+            verify(windows.inputKeys.length >= 2);
+            windows.inputKeys.forEach(function(k) {
+                compare(k.modifiers, Qt.ShiftModifier);
+                compare(k.held & Qt.ShiftModifier, Qt.ShiftModifier);
+            });
+            windows.inputFocusChanged(uid, false, {});
+            windows.close(uid);
+            shell.cardView.maximizeProgress = 0;
         }
 
         // The keys a swipe would type are dropped while it lasts.

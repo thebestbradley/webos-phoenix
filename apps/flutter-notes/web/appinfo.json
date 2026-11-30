@@ -4,6 +4,9 @@
     "vendor": "webOS Phoenix",
     "type": "web",
     "main": "index.html",
+    "requiredPermissions": [
+        "database.operation"
+    ],
     "title": "Notes (Flutter)",
     "icon": "icon.png",
     "splashicon": "icon-256x256.png",

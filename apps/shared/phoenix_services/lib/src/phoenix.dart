@@ -350,7 +350,14 @@ class PhoenixActivities {
         'name': name,
         'description': name,
         'type': {'foreground': true, 'persist': true},
-        'schedule': {'interval': ?every, if (at != null) 'start': activityDate(at)},
+        // An interval counted from a start time must be precise: the activity
+        // manager refuses `start` on an interval without it (webosose/
+        // activitymanager ActivityExtractor.cpp:519-547, IntervalSchedule.cpp:179-244).
+        'schedule': {
+          'interval': ?every,
+          if (at != null) 'start': activityDate(at),
+          if (every != null && at != null) 'precise': true,
+        },
         'callback': {
           'method': 'palm://com.palm.applicationManager/launch',
           'params': {'id': _p.app.id, 'params': params},
@@ -361,7 +368,10 @@ class PhoenixActivities {
 
   Future<void> cancel(String name) async {
     try {
-      await _p.request('luna://com.palm.activitymanager/complete', {'activityName': name});
+      // cancel, not complete: complete queues an interval activity again for
+      // its next point (webosose/activitymanager Activity.cpp:1229-1238,
+      // IntervalSchedule.cpp:119-147).
+      await _p.request('luna://com.palm.activitymanager/cancel', {'activityName': name});
     } on LunaException {
       // none: fine
     }
