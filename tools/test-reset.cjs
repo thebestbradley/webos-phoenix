@@ -124,11 +124,12 @@ async function main() {
         // Reset Keyboard Dictionary.
         await run("resetKeyboardDictionary");
         await page.waitForSelector("[data-testid='reset-done']");
-        let p = await prefs(["x_palm_textinput", "screenTimeout"]);
-        check(p.x_palm_textinput.userWords.length === 0 && p.x_palm_textinput.ForgetWords > 0 && p.x_palm_textinput.shortcuts.length === 1
+        let p = await prefs(["x_palm_textinput", "x_palm_virtualkeyboard_prefs", "screenTimeout"]);
+        const forgot = JSON.parse(p.x_palm_virtualkeyboard_prefs).ForgetWords;
+        check(p.x_palm_textinput.userWords.length === 0 && forgot > 0 && p.x_palm_textinput.shortcuts.length === 1
               && p.screenTimeout === 300, "Reset Keyboard Dictionary: the words go, the shortcuts and the other settings stay");
-        check(host.some((m) => m.type === "preferences" && m.payload.x_palm_textinput && m.payload.x_palm_textinput.ForgetWords > 0),
-              "... and the shell's keyboard hears it");
+        check(host.some((m) => m.type === "systemStatus" && m.payload.textAssist && m.payload.textAssist.forgetWords === forgot),
+              "... and the shell's keyboard hears it (textAssist forgetWords)");
         await shot("2-keyboard-done");
 
         // Reset Network Settings.

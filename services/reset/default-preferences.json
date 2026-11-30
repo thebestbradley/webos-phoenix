@@ -89,5 +89,23 @@
         "port": 0
     },
     "dropShareEnabled": false,
-    "firstUse": false
+    "firstUse": false,
+    "firstUseComplete": false,
+    "emergencyInfo": {},
+    "accessibility": {
+        "reduceMotion": false,
+        "highContrast": false,
+        "boldText": false,
+        "monoAudio": false,
+        "captions": false,
+        "textSize": 100
+    },
+    "useNetworkTimeZone": true,
+    "devModeUnlocked": false,
+    "hardwareKeyboard": {
+        "layout": "auto",
+        "remap": {}
+    },
+    "x_palm_virtualkeyboard_prefs": "{}",
+    "x_palm_virtualkeyboard_settings": "{}"
 }

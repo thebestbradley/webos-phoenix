@@ -14,7 +14,6 @@ import Module from "node:module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import vm from "node:vm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
@@ -34,7 +33,8 @@ function fresh() {
             wallpaper: { wallpaperName: "Mine", wallpaperFile: "/media/internal/Pictures/mine.jpg" },
             networkProxy: { type: "manual", host: "proxy.example", port: 3128 },
             x_palm_textinput: { spellChecking: "off", shortcuts: [{ shortcut: "omw", text: "on my way" }],
-                                userWords: ["Zorp"], removedWords: { blah: 1 }, ForgetWords: 0 },
+                                userWords: ["Zorp"], removedWords: { blah: 1 } },
+            x_palm_virtualkeyboard_prefs: JSON.stringify({ TapSounds: false }),
         } as Record<string, Any>,
         settings: { picture: { backlight: 20 } } as Record<string, Any>,
         wifi: [1, 2],
@@ -143,7 +143,7 @@ const onBus: Record<string, (s: State) => boolean> = {
     wifi: (s) => s.wifi.length > 0,
     vpn: (s) => s.vpn.length > 0,
     cellular: (s) => s.wan.disablewan === "on" || s.roamMode !== "automatic" || s.rat !== "automatic" || s.prefs.networkProxy.type !== "none",
-    keyboard: (s) => s.prefs.x_palm_textinput.userWords.length > 0 && !s.prefs.x_palm_textinput.ForgetWords,
+    keyboard: (s) => s.prefs.x_palm_textinput.userWords.length > 0 && !JSON.parse(s.prefs.x_palm_virtualkeyboard_prefs).ForgetWords,
     launcher: (s) => s.launcher === "mine",
     location: (s) => s.location.length > 0,
     accounts: (s) => s.oauth,
@@ -257,17 +257,39 @@ describe("org.webosphoenix.service.reset: what each level clears and keeps", () 
         let d = device();
         await d.run("resetKeyboardDictionary");
         expect(d.state.prefs.x_palm_textinput).toEqual({ spellChecking: "off", shortcuts: [{ shortcut: "omw", text: "on my way" }],
-                                                          userWords: [], removedWords: {}, ForgetWords: 1_000_000 });
+                                                          userWords: [], removedWords: {} });
+        // The keyboard's own preferences: what it learned before now goes; its other settings stay.
+        expect(JSON.parse(d.state.prefs.x_palm_virtualkeyboard_prefs)).toEqual({ TapSounds: false, ForgetWords: 1_000_000 });
         d = device();
         await d.run("resetSettings");
         expect(d.state.prefs.x_palm_textinput).toMatchObject({ spellChecking: "autoCorrect", shortcuts: [{ shortcut: "omw", text: "on my way" }],
-                                                                userWords: [], ForgetWords: 1_000_000 });
+                                                                userWords: [] });
+        // Reset All Settings: the keyboard's settings back to none, then what it learned forgotten.
+        expect(JSON.parse(d.state.prefs.x_palm_virtualkeyboard_prefs)).toEqual({ ForgetWords: 1_000_000 });
         // Every preference Phoenix has a default for, back to it, but what iOS keeps too.
         expect(d.state.prefs.screenTimeout).toBe(reset.DEFAULT_PREFERENCES.screenTimeout);
         expect(d.state.prefs.animationSpeed).toBe("normal");
         expect(d.state.prefs.locale.languageCode).toBe("fr");
         expect(d.state.prefs.wallpaper.wallpaperName).toBe("Mine");
         expect(d.state.wan).toEqual({ disablewan: "off", roamguard: "enable" });
+    });
+
+    it("Reset All Settings puts back every preference but what it keeps: textSize 160, reduceMotion, one value for each other key", async () => {
+        const d = device();
+        const kept = new Set(reset.KEPT_PREFERENCES);
+        const D = reset.DEFAULT_PREFERENCES as Record<string, Any>;
+        const odd = (v: Any): Any => typeof v === "boolean" ? !v : typeof v === "number" ? v + 7
+            : typeof v === "string" ? v + "-changed" : v === null ? true : Array.isArray(v) ? [...v, "x"]
+            : typeof v === "object" ? { ...v, changed: true } : "changed";
+        for (const k of Object.keys(D)) if (!kept.has(k)) d.state.prefs[k] = odd(D[k]);
+        d.state.prefs.accessibility = { reduceMotion: true, highContrast: false, boldText: false, monoAudio: false, captions: false, textSize: 160 };
+        expect(Object.keys(D)).toEqual(expect.arrayContaining(["accessibility", "hardwareKeyboard", "x_palm_virtualkeyboard_settings", "devModeUnlocked"]));
+        await d.run("resetSettings");
+        for (const k of Object.keys(D)) {
+            if (kept.has(k) || k === "x_palm_textinput" || k === "x_palm_virtualkeyboard_prefs") continue;   // the dictionary's, above
+            expect(d.state.prefs[k], k).toEqual(D[k]);
+        }
+        expect(d.state.prefs.accessibility).toMatchObject({ textSize: 100, reduceMotion: false });
     });
 
     it("a service the device does not have is skipped and named; the rest is done", async () => {
@@ -365,26 +387,6 @@ describe("org.webosphoenix.service.reset: the erase at boot", () => {
         expect(fs.readdirSync(path.join(root, "data/overlay/var/work"))).toEqual([]);
         expect(fs.readdirSync(path.join(root, "data/phoenix"))).toEqual(["updates"]);
         expect(exists(root, "data/rauc/central.raucs")).toBe(true);
-    });
-});
-
-describe("org.webosphoenix.service.reset: the preferences' defaults", () => {
-    it("are the simulator's (runtime/phoenix-runtime.js defaultPrefs), but the computer's time zone", () => {
-        const src = fs.readFileSync(path.join(__dirname, "../../runtime/phoenix-runtime.js"), "utf8");
-        const start = src.indexOf("var defaultPrefs = {") + "var defaultPrefs = ".length;
-        let depth = 0, i = start, quote: string | null = null;
-        for (;; i++) {
-            const c = src[i];
-            if (quote) { if (c === "\\") { i++; continue; } if (c === quote) quote = null; continue; }
-            if (c === '"' || c === "'") quote = c;
-            else if (c === "/" && src[i + 1] === "/") i = src.indexOf("\n", i);
-            else if (c === "{") depth++;
-            else if (c === "}" && --depth === 0) break;
-        }
-        const runtime = vm.runInNewContext("(" + src.slice(start, i + 1) + ")", { PalmSystem: { TZ: "Etc/UTC" } });
-        delete runtime.timeZone;
-        expect(JSON.parse(JSON.stringify(runtime))).toEqual(reset.DEFAULT_PREFERENCES);
-        for (const k of ["locale", "region", "timeZone", "wallpaper", "firstUse"]) expect(reset.KEPT_PREFERENCES).toContain(k);
     });
 });
 

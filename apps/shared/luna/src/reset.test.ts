@@ -123,9 +123,10 @@ describe("the simulator's org.webosphoenix.service.reset", () => {
         expect(ti.shortcuts).toEqual([{ shortcut: "omw", text: "on my way" }]);
         expect(ti.spellChecking).toBe("off");
         expect(ti.userWords).toEqual([]);
-        expect(ti.ForgetWords).toBeGreaterThanOrEqual(before);
+        const kb = JSON.parse((await luna(SYS + "getPreferences", { keys: ["x_palm_virtualkeyboard_prefs"] })).x_palm_virtualkeyboard_prefs);
+        expect(kb.ForgetWords).toBeGreaterThanOrEqual(before);
         // The shell hears it (its keyboard's forgetWordsAt).
-        expect(hostMessages.some((m) => m.type === "preferences" && (m.payload.x_palm_textinput as Any)?.ForgetWords === ti.ForgetWords)).toBe(true);
+        expect(([...hostMessages].reverse().find((m) => m.type === "systemStatus")?.payload as Any)?.textAssist?.forgetWords).toBe(kb.ForgetWords);
     });
 
     it("Reset All Settings: the shell and the pages hear the defaults", async () => {
@@ -141,5 +142,31 @@ describe("the simulator's org.webosphoenix.service.reset", () => {
         await plant();
         await deviceReset.run("eraseUserData", await deviceReset.confirmation("eraseUserData"));
         expect(hostMessages.some((m) => m.type === "preferences" && m.payload.firstUseComplete === false)).toBe(true);
+    });
+});
+
+describe("a security policy's last try in the simulator", () => {
+    it("erases through the reset service's fullErase with its token, not com.palm.storage's Wipe", async () => {
+        const rt = (window as unknown as { __phoenixRuntime: Any }).__phoenixRuntime;
+        const seen: Any[] = [];
+        const reset = rt.services["org.webosphoenix.service.reset"], storage = rt.services["com.palm.storage"];
+        const realErase = reset["/fullErase"], realWipe = storage["/erase/Wipe"];
+        reset["/fullErase"] = (p: Any, reply: Any, ctx: Any) => { seen.push({ uri: "fullErase", p }); return realErase(p, reply, ctx); };
+        storage["/erase/Wipe"] = (p: Any, reply: Any) => { seen.push({ uri: "Wipe" }); return realWipe(p, reply); };
+        try {
+            await luna("luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: "2468" });
+            await luna("luna://com.palm.db/put", { objects: [{ _kind: "com.palm.securitypolicy:1", devicePasswordEnabled: true,
+                maxDevicePasswordFailedAttempts: 2, minDevicePasswordLength: 4 }] });
+            await luna("luna://com.palm.systemmanager/getSecurityPolicy");
+            for (let i = 0; i < 2; i++) await luna("luna://com.palm.systemmanager/matchDevicePasscode", { passCode: "0000" });
+            await new Promise((r) => setTimeout(r, 50));
+            expect(seen.map((s) => s.uri)).toEqual(["fullErase", "fullErase"]);
+            expect(seen[0].p).toEqual({});
+            expect(typeof seen[1].p.token).toBe("string");
+            expect((await luna("luna://com.palm.systemmanager/getDeviceLockMode")).lockMode).toBe("none");
+        } finally {
+            reset["/fullErase"] = realErase;
+            storage["/erase/Wipe"] = realWipe;
+        }
     });
 });

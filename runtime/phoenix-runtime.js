@@ -2407,7 +2407,23 @@
         // DropShare (Phoenix): files to and from other devices on the
         // network, off until the user allows it (Settings > DropShare).
         dropShareEnabled: false,
-        firstUse: false
+        firstUse: false,
+        // First Use is done (the app sets it as it ends).
+        firstUseComplete: false,
+        // Settings > Emergency Info (First Use's, the lock screen's).
+        emergencyInfo: {},
+        // Settings > Accessibility.
+        accessibility: { reduceMotion: false, highContrast: false, boldText: false, monoAudio: false, captions: false, textSize: 100 },
+        // Settings > Date & Time: the zone from the network.
+        useNetworkTimeZone: true,
+        // Settings' Developer Mode shown (Just Type's Konami code).
+        devModeUnlocked: false,
+        // Settings > Text Assist > Hardware Keyboard: its layout and remapped keys.
+        hardwareKeyboard: { layout: "auto", remap: {} },
+        // The on-screen keyboard's preferences and settings, JSON strings
+        // (LunaSysMgr VirtualKeyboardPreferences.cpp): none set.
+        x_palm_virtualkeyboard_prefs: "{}",
+        x_palm_virtualkeyboard_settings: "{}"
     };
 
     // Settings > Sounds & Ringtones > Repeat alerts, checked.
@@ -2590,6 +2606,11 @@
         var phone = (pref && typeof pref === "object" && pref.phoneRegion && pref.phoneRegion.countryCode) || region;
         return { ui: ui, region: String(region).toLowerCase(), phoneRegion: String(phone).toLowerCase() };
     }
+
+    // Every saved preference's default: the one table Reset All Settings
+    // goes back to, here and on a device (services/reset's
+    // default-preferences.json, tools/gen-reset-defaults.cjs).
+    runtime.defaultPreferences = function () { return JSON.parse(JSON.stringify(defaultPrefs)); };
 
     function prefs() {
         var p = store.get("prefs", {});
@@ -8184,7 +8205,8 @@
         // a passcode the device does not have (or one too weak for it) is
         // "pending" until one is set, then "active": each wrong passcode then
         // costs one of its maxRetries, and the last wipes the device
-        // (com.palm.storage/erase/Wipe). Without a policy, three wrong
+        // (org.webosphoenix.service.reset/fullErase; the original's
+        // com.palm.storage/erase/Wipe). Without a policy, three wrong
         // passcodes in a row hold the next try off for 15 s
         // (Security.cpp:43-44, s_defaultMaxRetries, s_deviceLockOutDuration).
 
@@ -8439,9 +8461,17 @@
                     l.traits = traits("pin", String(p.passCode || ""));
                 save(s);
                 reply(good ? ok({ succeeded: true }) : ok({ succeeded: false, lockedOut: false, retriesLeft: l.numRetries }));
-                // Boom (Security::eraseDevice, :420-432).
-                if (wipe)
-                    dispatch("palm://com.palm.storage/erase/Wipe", {}, function () {}, { cancelled: function () { return false; } });
+                // Boom (Security::eraseDevice, :420-432, which asked
+                // com.palm.storage/erase/Wipe at once): the reset service's
+                // fullErase, its token passed straight back (the policy is
+                // the confirmation), as services/systemmanager does.
+                if (wipe) {
+                    var never = { cancelled: function () { return false; } };
+                    dispatch("luna://org.webosphoenix.service.reset/fullErase", {}, function (r) {
+                        if (r && r.errorCode === 1 && r.token)
+                            dispatch("luna://org.webosphoenix.service.reset/fullErase", { token: r.token }, function () {}, never);
+                    }, never);
+                }
             },
             "*": stub["*"]
         });
@@ -8499,8 +8529,9 @@
         // "Reset and erase"), simulated with the same methods, levels, token
         // and calls, so Settings > Device Info > Reset works in phoenix-sim.
         // iOS's resets (the owner, 29 November 2026) and webOS's erases:
-        //   resetKeyboardDictionary  x_palm_textinput: ForgetWords now, userWords
-        //                            and removedWords empty; shortcuts kept
+        //   resetKeyboardDictionary  x_palm_virtualkeyboard_prefs ForgetWords now;
+        //                            x_palm_textinput's userWords and
+        //                            removedWords empty; shortcuts kept
         //   resetHomeScreen          the launcher's layout built afresh (a
         //                            "launcherLayout" host message, "null")
         //   resetLocationPrivacy     every app's location answer forgotten
@@ -8589,15 +8620,21 @@
                      keeps: Object.keys(RESET_STORES).filter(function (s) { return l.clears.indexOf(s) < 0; }),
                      erases: !!l.erases, restarts: !!l.erases };
         }
-        var KEPT_PREFS = ["locale", "region", "timeZone", "wallpaper", "dockwallpaper", "firstUse", "firstUseComplete"];
+        // services/reset/reset.js KEPT_PREFERENCES: what iOS keeps, and data.
+        var KEPT_PREFS = ["locale", "region", "timeZone", "useNetworkTimeZone", "wallpaper", "dockwallpaper",
+                          "firstUse", "firstUseComplete", "emergencyInfo"];
         var RESET_TOKEN_MS = 60000, resetTokens = {};
 
+        // The words added go from x_palm_textinput (its shortcuts stay); the
+        // keyboard forgets what it learned before x_palm_virtualkeyboard_prefs'
+        // ForgetWords (Settings' Forget Learned Words; textAssist forgetWords).
         function resetKeyboard() {
-            var ti = clone(prefs().x_palm_textinput || {});
-            ti.ForgetWords = Date.now();
+            var p = prefs(), ti = clone(p.x_palm_textinput || {});
             ti.userWords = [];
             ti.removedWords = {};
-            callNow("luna://com.webos.service.systemservice/setPreferences", { x_palm_textinput: ti });
+            var kb = keyboardPrefs(p);
+            kb.ForgetWords = Date.now();
+            callNow("luna://com.webos.service.systemservice/setPreferences", { x_palm_textinput: ti, x_palm_virtualkeyboard_prefs: JSON.stringify(kb) });
         }
         function resetLauncher() {
             store.remove("shell:launcherLayout");
@@ -22155,10 +22192,6 @@
         var sys = runtime.services["com.webos.service.systemservice"];
         var sm = runtime.services["com.palm.systemmanager"];
         var setPrefs = sys["/setPreferences"];
-
-        defaultPrefs.firstUseComplete = false;
-        defaultPrefs.emergencyInfo = {};
-        defaultPrefs.accessibility = { reduceMotion: false, highContrast: false, boldText: false, monoAudio: false, captions: false, textSize: 100 };
 
         var nobody = { cancelled: function () { return false; } };
         function setPreferences(p) { setPrefs(p, function () {}, nobody); }

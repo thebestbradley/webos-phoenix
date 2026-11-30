@@ -127,17 +127,21 @@ LEVELS.forEach(function (l) {
 });
 var METHODS = ["levels", "describe"].concat(LEVELS.map(function (l) { return l.method; }));
 
-// Phoenix's preferences and their defaults: the system service's keys
-// Settings and the shell set (the simulator's are its runtime's defaultPrefs,
-// which reset.test.ts holds this to). luna-sysservice has no reset of its
-// own, so Reset All Settings sets each back. Kept by it, as iOS keeps them:
-// the language, region and time zone, the wallpapers, First Use's.
+// Every saved preference's default: generated from the one table, the
+// simulator's runtime's (tools/gen-reset-defaults.cjs; runtime
+// defaultPrefs). luna-sysservice has no reset of its own, so Reset All
+// Settings sets each back. Kept by it, as iOS keeps them: the language,
+// region and time zone (and taking the zone from the network), the
+// wallpapers; and what is data, not a setting: First Use's, Emergency Info.
+// apps/shared/luna/src/preferences-reset.test.ts fails when a writer (an
+// app, the shell, a service) sets a key that is in neither list.
 var DEFAULT_PREFERENCES = require("./default-preferences.json");
-var KEPT_PREFERENCES = ["locale", "region", "timeZone", "wallpaper", "dockwallpaper", "firstUse", "firstUseComplete"];
-// Phoenix's own settingsservice categories (meta-phoenix
-// phoenix-settingsservice-conf phoenix.description.json); the "" category's
-// localeInfo (the language) is kept.
-var SETTINGS_CATEGORIES = ["picture"];
+var KEPT_PREFERENCES = ["locale", "region", "timeZone", "useNetworkTimeZone", "wallpaper", "dockwallpaper",
+                        "firstUse", "firstUseComplete", "emergencyInfo"];
+// The settings service's keys Phoenix writes: brightness is reset (its
+// description is Phoenix's, meta-phoenix phoenix-settingsservice-conf); the
+// language (localeInfo) and the units (Language & Region) are kept.
+var SYSTEM_SETTINGS = { reset: { picture: ["backlight"] }, kept: { "": ["localeInfo", "measurementUnits"] } };
 
 function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function describe(l) {
@@ -173,15 +177,22 @@ function createReset(deps) {
         return r.returnValue !== false;
     }
     function resetKeyboard(skipped) {
-        return ask("luna://com.webos.service.systemservice/getPreferences", { keys: ["x_palm_textinput"] }).then(function (r) {
+        var keys = ["x_palm_textinput", "x_palm_virtualkeyboard_prefs"];
+        return ask("luna://com.webos.service.systemservice/getPreferences", { keys: keys }).then(function (r) {
             if (!needed(r, "keyboard", skipped)) return;
+            // The words added to the dictionary go (Text Assist's shortcuts stay).
             var ti = r.x_palm_textinput && typeof r.x_palm_textinput === "object" ? clone(r.x_palm_textinput) : {};
-            // The keyboard drops what it learned before ForgetWords
-            // (VirtualKeyboard.qml _forgetIfAsked; MaliitKeyboard.qml forgetWordsAt).
-            ti.ForgetWords = now();
             ti.userWords = [];
             ti.removedWords = {};
-            return ask("luna://com.webos.service.systemservice/setPreferences", { x_palm_textinput: ti })
+            // The keyboard drops what it learned before ForgetWords, in its
+            // own preferences (a JSON string; Settings' Forget Learned Words:
+            // DeviceKeyboard.js textAssist forgetWords, VirtualKeyboard.qml
+            // _forgetIfAsked).
+            var kb = r.x_palm_virtualkeyboard_prefs;
+            if (typeof kb === "string") { try { kb = JSON.parse(kb); } catch (e) { kb = null; } }
+            kb = kb && typeof kb === "object" ? kb : {};
+            kb.ForgetWords = now();
+            return ask("luna://com.webos.service.systemservice/setPreferences", { x_palm_textinput: ti, x_palm_virtualkeyboard_prefs: JSON.stringify(kb) })
                 .then(function (s) { needed(s, "keyboard", skipped); });
         });
     }
@@ -257,9 +268,9 @@ function createReset(deps) {
             if (!Object.keys(set).length) return;
             return ask("luna://com.webos.service.systemservice/setPreferences", set).then(function (s) { needed(s, "preferences", skipped); });
         }).then(function () {
-            return SETTINGS_CATEGORIES.reduce(function (p, category) {
+            return Object.keys(SYSTEM_SETTINGS.reset).reduce(function (p, category) {
                 return p.then(function () {
-                    return ask("luna://com.webos.settingsservice/resetSystemSettings", { category: category })
+                    return ask("luna://com.webos.settingsservice/resetSystemSettings", { category: category, keys: SYSTEM_SETTINGS.reset[category] })
                         .then(function (x) { needed(x, "systemSettings", skipped); });
                 });
             }, Promise.resolve());
@@ -333,7 +344,7 @@ function createReset(deps) {
 
 module.exports = {
     SERVICE: SERVICE, GROUP: GROUP, METHODS: METHODS, LEVELS: LEVELS, STORES: STORES, TOKEN_MS: TOKEN_MS,
-    DEFAULT_PREFERENCES: DEFAULT_PREFERENCES, KEPT_PREFERENCES: KEPT_PREFERENCES,
+    DEFAULT_PREFERENCES: DEFAULT_PREFERENCES, KEPT_PREFERENCES: KEPT_PREFERENCES, SYSTEM_SETTINGS: SYSTEM_SETTINGS,
     CONFIRM_REQUIRED: CONFIRM_REQUIRED, BAD_TOKEN: BAD_TOKEN, DENIED: DENIED, FAILED: FAILED,
     createReset: createReset
 };
