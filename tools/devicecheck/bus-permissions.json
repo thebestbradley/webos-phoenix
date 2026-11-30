@@ -4295,6 +4295,9 @@
     "authorize": [
      "oauth.signin"
     ],
+    "cancel": [
+     "oauth.signin"
+    ],
     "client": [
      "oauth.signin"
     ],
