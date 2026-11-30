@@ -14,7 +14,7 @@ import "../qml/Phoenix/Sim/PageViews.js" as PageViews
 Item {
     id: root
 
-    Component { id: fakeView; QtObject { property string viewId: ""; property QtObject owner: null } }
+    Component { id: fakeView; QtObject { property string viewId: ""; property QtObject owner: null; property var queued: [] } }
 
     TestCase {
         name: "PageViews"
@@ -42,6 +42,91 @@ Item {
             verify(PageViews.closed(iv));
             verify(!PageViews.closed(iv), "once");
             verify(!PageViews.closed("phoenix-page-nope"));
+        }
+
+        // What a parked page does waits for its card (PageViews.queue), in
+        // order; the card's adapter gets it once (flush), after the state
+        // the card replays itself (report(): the address, the title, the
+        // padlock).
+        function test_queueOrder() {
+            const v = fakeView.createObject(root);
+            PageViews.queue(v, "loadStarted", []);
+            PageViews.queue(v, "mimeNotSupported", ["application/zip", "http://x/a.zip"]);
+            PageViews.queue(v, "createPage", ["phoenix-page-9"]);
+            PageViews.queue(v, "urlRedirected", ["sms:1", "c"]);
+            PageViews.queue(v, "loadStopped", []);
+            const out = PageViews.flush(v);
+            compare(out.map((e) => e.name), ["loadStarted", "mimeNotSupported", "createPage", "urlRedirected", "loadStopped"]);
+            compare(out[1].args, ["application/zip", "http://x/a.zip"]);
+            compare(PageViews.flush(v), [], "delivered once");
+            compare(v.queued.length, 0);
+        }
+
+        // The page's state is coalesced (the last of each); a new load
+        // makes the one before it history; one-shot events all stay.
+        function test_queueCoalesce() {
+            const v = fakeView.createObject(root);
+            PageViews.queue(v, "loadStarted", []);
+            PageViews.queue(v, "loadProgressChanged", [10]);
+            PageViews.queue(v, "mimeNotSupported", ["application/pdf", "http://x/a.pdf"]);
+            PageViews.queue(v, "loadProgressChanged", [100]);
+            PageViews.queue(v, "mainDocumentLoadFailed", ["", -3, "http://x/a.pdf", "aborted"]);
+            PageViews.queue(v, "loadStopped", []);
+            PageViews.queue(v, "loadStarted", []);
+            PageViews.queue(v, "loadProgressChanged", [40]);
+            PageViews.queue(v, "loadProgressChanged", [80]);
+            PageViews.queue(v, "loadStopped", []);
+            PageViews.queue(v, "documentLoadFinished", []);
+            const out = PageViews.flush(v);
+            compare(out.map((e) => e.name), ["mimeNotSupported", "loadStarted", "loadProgressChanged", "loadStopped", "documentLoadFinished"]);
+            compare(out[2].args, [80], "the last progress");
+            verify(PageViews.hasLoadEvent(out));
+            verify(!PageViews.hasLoadEvent([{ name: "mimeNotSupported", args: [] }]));
+        }
+
+        // What the card replays as a snapshot is not delivered again: the
+        // address and title (report()), and a certificate question (the
+        // view's pendingCert, which the card asks itself).
+        function test_queueSnapshot() {
+            const v = fakeView.createObject(root);
+            PageViews.queue(v, "phoenixSecurity", ["http://x/", null]);
+            PageViews.queue(v, "urlTitleChanged", ["http://x/", "A", false, false]);
+            PageViews.queue(v, "phoenixCertificateError", ["x", 18, "pem", "AB"]);
+            PageViews.queue(v, "urlTitleChanged", ["http://x/b", "B", true, false]);
+            PageViews.queue(v, "phoenixFindResult", [1, 3]);
+            compare(PageViews.flush(v).map((e) => e.name), ["phoenixFindResult"], "the card's snapshot has the rest");
+        }
+
+        // A page that never gets its card cannot grow its queue without
+        // bound: the oldest one-shot events go first, the state stays.
+        function test_queueCap() {
+            const v = fakeView.createObject(root);
+            PageViews.queue(v, "loadStarted", []);
+            for (let i = 0; i < PageViews.QUEUE_MAX + 10; ++i)
+                PageViews.queue(v, "urlRedirected", ["sms:" + i, "c"]);
+            PageViews.queue(v, "loadStopped", []);
+            compare(v.queued.length, PageViews.QUEUE_MAX);
+            const out = PageViews.flush(v);
+            compare(out[0].name, "loadStarted", "the load's state stays");
+            compare(out[1].args[0], "sms:12", "the oldest went");
+            compare(out[out.length - 2].args[0], "sms:" + (PageViews.QUEUE_MAX + 9));
+            compare(out[out.length - 1].name, "loadStopped");
+        }
+
+        // A parked page that goes (closed before its card came, or with the
+        // window that parked it) takes its queue with it.
+        function test_queueDrop() {
+            const opener = fakeView.createObject(root);
+            const v = fakeView.createObject(root), w = fakeView.createObject(root, { owner: opener });
+            PageViews.park(v);
+            PageViews.park(w);
+            PageViews.queue(v, "mimeNotSupported", ["a", "b"]);
+            PageViews.queue(w, "createPage", ["phoenix-page-1"]);
+            verify(PageViews.drop(v));
+            compare(v.queued.length, 0, "dropped");
+            compare(PageViews.flush(v), []);
+            compare(PageViews.release(opener), [w]);
+            compare(w.queued.length, 0, "released");
         }
 
         // A window closing takes the pages it parked that no card took,

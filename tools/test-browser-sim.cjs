@@ -38,6 +38,11 @@
 //   private   Private Browsing keeps the card's Block Popups.
 //   orphan    a page opened in a new card keeps working once the card that
 //             opened it is closed (the view is not the opener's).
+//   new-card download  a target=_blank link to an attachment: the new
+//             page's first act is a download, before the new card's view
+//             connects; it waits for the card (PageViews.queue) and reaches
+//             the new card's browser as mimeNotSupported, which downloads it
+//             (com.palm.downloadmanager), not the opener's.
 //   new-card certificate  a link to a site with a self-signed certificate
 //             opened in a new card: its page is refused before the card's
 //             view connects, and the new card's browser asks (its SSL
@@ -83,9 +88,16 @@ async function until(fn, ms) {
     return null;
 }
 
+// The requests for the site's attachment (/files/...).
+const fileGets = [];
 // A site with a page and a 404 page of its own.
 function site() {
     const server = http.createServer((req, res) => {
+        if (req.url.startsWith("/files/")) {
+            fileGets.push(req.url);
+            res.writeHead(200, { "Content-Type": "application/zip", "Content-Disposition": "attachment; filename=report.zip", "Cache-Control": "no-store" });
+            return res.end(Buffer.from("PK\x05\x06" + "\0".repeat(18), "binary"));
+        }
         const missing = req.url.startsWith("/missing");
         res.writeHead(missing ? 404 : 200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
         if (req.url.startsWith("/opener")) return res.end(opener());
@@ -107,6 +119,7 @@ function opener() {
 function links(q) {
     return "<!doctype html><title>Links</title><h1>Links</h1>"
         + "<a id=blank target=_blank href=/child?orphan>new card</a>"
+        + "<a id=file target=_blank href=/files/report.zip>a file</a>"
         + "<a id=tls target=_blank href=\"" + (q.get("to") || "") + "\">https</a>";
 }
 function child(q) {
@@ -478,6 +491,25 @@ async function main() {
         shot("browser-orphan.png");
         await orphan.evaluate(`window.close(), true`);
         await until(async () => (await dt.count(APP)) === cards - 1, 20000);
+
+        // ---- New-card download: the new page's first act is a download ----
+        await app.evaluate(go(base + "/links?download"));
+        const dlView = await dt.page(/\/links\?download$/, 20000);
+        check(!!dlView && !!await until(() => dlView.evaluate(`document.readyState === "complete"`), 20000), "new-card download: a page with a link to a file");
+        const dlCards = await dt.count(APP);
+        fileGets.length = 0;
+        if (dlView) await dlView.evaluate(`document.getElementById("file").click(), true`, true);
+        check(await until(async () => (await dt.count(APP)) === dlCards + 1, 20000), "new-card download: the link opens a new card");
+        const isDl = `!!enyo.$.browserApp && enyo.$.browserApp.downloads.some((d) => String(d.url).endsWith("/files/report.zip"))`;
+        const dlCard = await until(() => cardWhere(isDl), 30000);
+        check(!!dlCard, "new-card download: the new card's browser gets the file (mimeNotSupported) and downloads it");
+        const dlDone = dlCard && await until(() => dlCard.evaluate(
+            `(__phoenixRuntime.downloads.list() || []).some((d) => d.destFile === "report.zip" && d.completed) || null`), 20000);
+        check(!!dlDone && fileGets.length >= 2, `new-card download: ... with Phoenix's download manager, which fetches it (${fileGets.length} requests)`);
+        check(await app.evaluate(isDl) === false, "new-card download: the opener's browser does not");
+        shot("browser-new-card-download.png");
+        if (dlCard) await dlCard.evaluate(`window.close(), true`);
+        await until(async () => (await dt.count(APP)) === dlCards, 20000);
 
         // ---- New-card certificate: asked in the new card ----
         const newCardCert = async (url, answer) => {

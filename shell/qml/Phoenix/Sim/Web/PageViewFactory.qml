@@ -64,15 +64,21 @@ QtObject {
             // factory's, not the window's (above).
             property Item owner: null
             // A page another page opened, waiting for its card (PageViews.park):
-            // what it does is not told to anyone until the card takes it.
+            // what it does waits for the card (queued, PageViews.queue), which
+            // is told once it takes the view (WebAppWindow _webView "create").
             property bool parked: false
+            property var queued: []
             // A page another page opened (window.open, a link with a
             // target), in its own card once taken: window.close() closes it.
             property bool opened: false
             // An event for the app's adapter of this view (enyo WebView's
-            // BrowserAdapter callbacks), through the window it is in.
+            // BrowserAdapter callbacks), through the window it is in; while
+            // the view is parked, for the card that takes it (in order, at
+            // most PageViews.QUEUE_MAX, the page's state coalesced).
             function send(name, args) {
-                if (page.owner && !page.parked)
+                if (page.parked)
+                    PageViews.queue(page, name, args);
+                else if (page.owner)
                     page.owner._webViewEvent(page.viewId, name, args);
             }
             // A certificate error the user is asked about (the browser's

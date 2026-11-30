@@ -11,6 +11,9 @@
 //     Browser.js:331 openNewCardWithIdentifier), whose page view then
 //     connected with that identifier (Browser.js:121 setIdentifier,
 //     BasicWebView.js:158 setPageIdentifier) and showed the new page;
+//   - what such a page does while it waits (PageViews.queue): told to its
+//     card's adapter once the card takes it (flush), as BrowserAdapter's
+//     callbacks reached the page view that connected with the identifier;
 //   - the hosts whose certificate the user let through (Trust Once, Trust
 //     Always): Chromium keeps the exception for the profile's life and
 //     asks no more, and their pages are not secure (no padlock);
@@ -26,6 +29,62 @@ function park(view) {
     var id = "phoenix-page-" + (_next++);
     _parked[id] = view;
     return id;
+}
+
+// ---- What a parked page does, for its card ----
+// A parked view's events (view.send: enyo BasicWebView's BrowserAdapter
+// callbacks) have no adapter to go to yet: the opener's app has no view of
+// that identifier. They wait on the view (view.queued, [{name, args}]) in
+// order and go to the card's adapter when the card takes the view
+// (WebAppWindow _webView "create"), once. So a page whose first act is a
+// download (a target=_blank link to an attachment) still reaches the new
+// card's browser as mimeNotSupported, a page it opens as createPage.
+//
+//   - the card replays the page's state itself first (the view's report():
+//     phoenixSecurity and urlTitleChanged, with what it shows then), so the
+//     queue keeps none of those (SNAPSHOT); nor the certificate question,
+//     which waits as the view's pendingCert and the card asks itself;
+//   - the load's state is coalesced: the last progress, and a new load
+//     (loadStarted) makes the one before it history (LOAD), as the browser
+//     only shows the page it has now;
+//   - the rest are one-shot (mimeNotSupported, createPage, urlRedirected,
+//     pageMessage, phoenixFindResult, ...): each delivered once, in order;
+//   - at most QUEUE_MAX wait: past that the oldest one-shot goes, so a page
+//     no card takes cannot grow it without bound;
+//   - the queue goes with the view when it is dropped or released.
+var QUEUE_MAX = 100;
+var SNAPSHOT = { phoenixSecurity: true, urlTitleChanged: true, phoenixCertificateError: true };
+var LOAD = { loadStarted: true, loadProgressChanged: true, loadStopped: true, documentLoadFinished: true, mainDocumentLoadFailed: true };
+
+function queue(view, name, args) {
+    if (SNAPSHOT[name])
+        return;
+    var q = (view.queued || []).filter(function (e) {
+        if (name === "loadStarted")
+            return !LOAD[e.name];
+        return name !== "loadProgressChanged" || e.name !== name;
+    });
+    q.push({ name: name, args: args || [] });
+    while (q.length > QUEUE_MAX) {
+        var i = 0;
+        while (i < q.length && LOAD[q[i].name])
+            ++i;
+        q.splice(i < q.length ? i : 0, 1);
+    }
+    view.queued = q;
+}
+
+// What waited, for the card's adapter, once.
+function flush(view) {
+    var q = view.queued || [];
+    view.queued = [];
+    return q;
+}
+
+// Whether the events have the page's load state (the card replays a
+// finished load itself only when they have none).
+function hasLoadEvent(events) {
+    return (events || []).some(function (e) { return LOAD[e.name] === true; });
 }
 
 // The parked view for identifier, once; null when there is none (or the
@@ -50,6 +109,7 @@ function drop(view) {
         if (_parked[id] === view) {
             delete _parked[id];
             _closed[id] = true;
+            view.queued = [];
             return true;
         }
     }
@@ -74,6 +134,7 @@ function release(owner) {
         } catch (e) { /* gone already */ }
         if (mine) {
             delete _parked[id];
+            v.queued = [];
             out.push(v);
         }
     }

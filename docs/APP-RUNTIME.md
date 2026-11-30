@@ -1604,9 +1604,17 @@ https, its certificate not one let through (compat `phoenix-browser.js`,
 
 **What a page view does, against the app's own page.** The page view
 (`Phoenix/Sim/Web/PageViewFactory.qml`) and the window's own view (`WebAppWindow.qml`
-`view`) answer Qt WebEngine's requests as follows; a page waiting for its
-card (parked) tells nobody until the card takes it, which then hears its
-address, title and loading state.
+`view`) answer Qt WebEngine's requests as follows. A page waiting for its
+card (parked) has no adapter to tell yet: what it does waits on the view
+(`PageViews.queue`), and the card that takes it hears it once
+(`PageViews.flush`), after its address, title and padlock (`report()`)
+and before its certificate question (the view's `pendingCert`). The
+address, title and padlock are not queued (the card replays them); the
+load is coalesced (the last progress; a new load replaces the one
+before it); everything else (`mimeNotSupported`, `createPage`,
+`urlRedirected`, `pageMessage`, `phoenixFindResult`) is one-shot, in
+order. At most 100 wait (the oldest one-shot goes first), and the queue
+goes with a parked view that is dropped or released.
 
 | Request | The app's own page | A page view |
 | --- | --- | --- |
@@ -1627,7 +1635,8 @@ address, title and loading state.
 | Favicon | not used | not used: BrowserAdapter had no icon callback; the browser makes bookmark icons from a picture of the page (`Browser.js:496`, `generateIconFromFile`) |
 
 Tests: `tools/test-browser-sim.cjs` (windows, permissions, new-card
-certificate), `shell/tests/tst_pageviews.qml` (`test_drop`).
+download, new-card certificate), `shell/tests/tst_pageviews.qml`
+(`test_drop`, `test_queue*`).
 
 **Downloads.** A file the page view does not show (a PDF, a link with
 `download`) is not downloaded by Chromium: phoenix-sim's view hands it

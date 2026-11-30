@@ -236,7 +236,7 @@ Item {
     function _bridgeMessage(v, text) {
         const json = v.bridge ? PageBridge.message(text, v.bridge.nonce) : null;
         if (json !== null && _bridgeShown(v))
-            _webViewEvent(v.viewId, "pageMessage", [json]);
+            v.send("pageMessage", [json]);
     }
     function _bridgePost(v, json) {
         const js = PageBridge.deliverScript(json);
@@ -628,7 +628,9 @@ Item {
                 return;
             }
             // A page another page opened (createPage), waiting for this
-            // card's view: it moves here and reports what it shows.
+            // card's view: it moves here and reports what it shows, then
+            // what it did meanwhile (PageViews.queue: a download, a page it
+            // opened, its load), each once.
             const opened = p.identifier ? PageViews.take(p.identifier) : null;
             if (opened) {
                 opened.parent = win;
@@ -636,13 +638,16 @@ Item {
                 opened.viewId = p.id;
                 opened.parked = false;
                 _webViews[p.id] = opened;
+                const waited = PageViews.flush(opened);
                 opened.report();
-                if (!opened.loading) {
-                    _webViewEvent(p.id, "loadStopped", []);
-                    _webViewEvent(p.id, "documentLoadFinished", []);
+                // A page that loaded without a load to tell (none queued).
+                if (!opened.loading && !PageViews.hasLoadEvent(waited)) {
+                    opened.send("loadStopped", []);
+                    opened.send("documentLoadFinished", []);
                 }
+                waited.forEach((e) => opened.send(e.name, e.args));
                 // Its certificate, refused before it came here: this
-                // card's browser asks (_certificateError).
+                // card's browser asks (_certificateError; never queued).
                 if (opened.pendingCert)
                     _askCertificate(opened);
                 return;
