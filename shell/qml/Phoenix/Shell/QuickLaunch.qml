@@ -89,7 +89,16 @@ Item {
         return null;
     }
 
+    // A change to an app's fields (its kind, once the Marketplace's record
+    // comes: AppKind.js) reaches pinned.
+    property int _appsRevision: 0
+    Connections {
+        target: ql.apps
+        ignoreUnknownSignals: true
+        function onDataChanged() { ql._appsRevision++; }
+    }
     readonly property var pinned: {
+        void _appsRevision;
         var list = [];
         var ids = (dock || []).slice(0, Theme.quickLaunchMaxItems - 1);
         for (var i = 0; i < ids.length; ++i) {

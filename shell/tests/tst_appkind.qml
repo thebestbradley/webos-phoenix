@@ -8,6 +8,7 @@
 import QtQuick
 import QtTest
 import Phoenix.Shell
+import Phoenix.Native
 import "../qml/Phoenix/Shell/AppKind.js" as AppKind
 
 Item {
@@ -47,6 +48,59 @@ Item {
             // Android apps: Waydroid's ids (docs/ANDROID.md).
             compare(AppKind.kindOf({ appId: "waydroid.org.fdroid.fdroid", type: "native" }), "android");
             compare(AppKind.kindOf({ appId: "org.example.droid", type: "android" }), "android");
+        }
+
+        // Every way an app reaches the launcher, with the fields its entry
+        // has (SimWindowSource._webEntry, LsmWindowSource.rebuildApps):
+        // appKind, the Marketplace's own record of where it came from
+        // (packagesservice.js listInstalled, availability.kindOf); framework,
+        // what its start page loads (AppFramework.of); type, appinfo.json's.
+        function test_kindOfEveryWayIn_data() {
+            return [
+                { tag: "built-in Phoenix app", e: { appId: "org.webosphoenix.settings", type: "web" }, kind: "phoenix" },
+                { tag: "built-in original (Enyo 1)", e: { appId: "com.palm.app.calculator", type: "web", framework: "enyo1" }, kind: "legacy" },
+                { tag: "built-in original (Mojo)", e: { appId: "com.palm.app.calendar", type: "web", framework: "mojo" }, kind: "legacy" },
+                { tag: "App Museum II, a third party's Enyo app", e: { appId: "com.example.classicnotes", type: "web", appKind: "legacy" }, kind: "legacy" },
+                { tag: "App Museum II, before the shell has the record", e: { appId: "com.example.classicnotes", type: "web", framework: "enyo1" }, kind: "legacy" },
+                { tag: "Preware feed", e: { appId: "org.webosinternals.tweaks", type: "web", appKind: "legacy" }, kind: "legacy" },
+                { tag: "catalog web app (.ipk)", e: { appId: "com.example.notes", type: "web", appKind: "web" }, kind: "web" },
+                { tag: "catalog Phoenix app", e: { appId: "org.webosphoenix.podcasts", type: "web", appKind: "phoenix" }, kind: "phoenix" },
+                { tag: "catalog app with native code", e: { appId: "com.example.sync", type: "web", appKind: "native" }, kind: "native" },
+                { tag: "installed site (PWA)", e: { appId: "org.webosphoenix.pwa.lichess", type: "web", main: "https://lichess.org/", appKind: "web" }, kind: "web" },
+                { tag: "installed site, no record yet", e: { appId: "org.webosphoenix.pwa.lichess", type: "web", main: "https://lichess.org/" }, kind: "web" },
+                { tag: "developer push (nova, palm-install): Enyo 1", e: { appId: "com.example.devapp", type: "web", framework: "enyo1" }, kind: "legacy" },
+                { tag: "developer push: Mojo", e: { appId: "com.example.mojoapp", type: "web", framework: "mojo" }, kind: "legacy" },
+                { tag: "developer push: today's web app", e: { appId: "com.example.devapp", type: "web" }, kind: "web" },
+                { tag: "sideloaded to a development catalog", e: { appId: "com.example.local", type: "web", appKind: "local" }, kind: "web" },
+                { tag: "sideloaded Enyo 1 app", e: { appId: "com.example.local", type: "web", appKind: "local", framework: "enyo1" }, kind: "legacy" },
+                { tag: ".ipk with a native program", e: { appId: "org.example.terminal", type: "native" }, kind: "native" },
+                { tag: "PDK game (.ipk)", e: { appId: "com.example.game", type: "pdk" }, kind: "legacy" },
+                { tag: "Flatpak", e: { appId: "org.gnome.Maps", type: "flatpak" }, kind: "native" },
+                { tag: "Waydroid", e: { appId: "waydroid.org.fdroid.fdroid", type: "native" }, kind: "android" }
+            ];
+        }
+        function test_kindOfEveryWayIn(data) {
+            compare(AppKind.kindOf(data.e), data.kind);
+        }
+
+        // What an app's start page loads (shell/native/appframework.h):
+        // Palm's Mojo (mojo.js, or Mojo's sources.json file
+        // list) and Enyo 1 (Palm's .../enyo/1.0/framework/enyo.js; the core
+        // apps' 0.10) are the original's; Enyo 2 and anything else are not.
+        function test_frameworkOfAStartPage() {
+            var dir = Qt.resolvedUrl("appkind-apps/");
+            compare(AppFramework.of(dir + "mojo/", "index.html"), "mojo");
+            compare(AppFramework.of(dir + "mojo-sources/", ""), "mojo");
+            compare(AppFramework.of(dir + "enyo1/", "start.html"), "enyo1");
+            compare(AppFramework.of(dir + "enyo1/", "index.html"), "", "its start page is appinfo.json's main");
+            compare(AppFramework.of(dir + "enyo2/", "index.html"), "");
+            compare(AppFramework.of(dir + "react/", "index.html"), "");
+            compare(AppFramework.of(dir + "missing/", "index.html"), "");
+            compare(AppFramework.of(dir + "react/", "https://example.org/"), "", "a site's page is not read");
+            // The original apps themselves (the submodules, as the simulator lists them).
+            var core = Qt.resolvedUrl("../../third_party/core-apps/");
+            compare(AppFramework.of(core + "com.palm.app.calculator/", "index.html"), "enyo1");
+            compare(AppFramework.of(core + "com.palm.app.calendar/", "index.html"), "enyo1", "Enyo 1 beside Palm's mojoloader.js");
         }
 
         // One tint per kind, each its own; the web's is the focus blue.

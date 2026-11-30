@@ -723,6 +723,31 @@ Item {
             tryVerify(function() { return !shell.justTypeOpen; }, 1000);
         }
 
+        // A third party's classic Enyo app from the App Museum (its id not
+        // Palm's, its appinfo.json type "web"): the Marketplace's record of
+        // where it came from (listInstalled appKind "legacy") makes it a
+        // classic webOS app, in the launcher and its menu, once the shell
+        // has it (SimWindowSource.refreshInstalledKinds).
+        function test_marketplaceClassicAppIsClassic() {
+            addEntry({ appId: "com.example.classicnotes", title: "Classic Notes", type: "web" });
+            shell.setLauncherLayout(LauncherLayout.move(shell.launcherLayout, "com.example.classicnotes", 0, 0));
+            tryVerify(function() { return cellOf("com.example.classicnotes") && cellOf("com.example.classicnotes").index === 0; }, 1000);
+            compare(cellOf("com.example.classicnotes").kind, "web", "no record yet: by its files, a web app");
+            windows.applyInstalledKinds([{ id: "com.example.classicnotes", appKind: "legacy", kind: "classic" },
+                                         { id: "com.example.gone", appKind: "native" }]);
+            tryCompare(cellOf("com.example.classicnotes"), "kind", "legacy", 1000);
+            var h = cellHighlight("com.example.classicnotes");
+            verify(Qt.colorEqual(h.tint, "#B48CE6"));
+            holdForMenu(iconPoint(0));
+            var header = findChild(iconMenu(), function(o) { return o.objectName === "iconMenuKind"; });
+            compare(header.text, "Classic webOS app");
+            iconMenu().open = false;
+            // Removed through the Marketplace: its record goes with it.
+            windows.applyInstalledKinds([]);
+            tryCompare(cellOf("com.example.classicnotes"), "kind", "web", 1000);
+            removeEntry("com.example.classicnotes");
+        }
+
         // The dock's keyboard ring and its hover take the app's tint too;
         // the launcher button's ring stays the focus blue.
         function test_dockHighlightTintedByKind() {

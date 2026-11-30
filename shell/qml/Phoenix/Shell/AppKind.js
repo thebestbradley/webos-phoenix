@@ -9,7 +9,23 @@
 // web, native), whose rules kindOf follows (availability.js kindOf), plus
 // Android apps, which Waydroid lists as "waydroid.<package>"
 // (docs/ANDROID.md, LuneOS's patched Waydroid). "local" (sideloaded) is
-// the catalog's to know; on the device such an app is web or native.
+// the catalog's to know; in the launcher such an app is placed by its
+// files like any other.
+//
+// What places an app, first to last (kindOf):
+//   1. Waydroid's id, or appinfo.json type "android": Android.
+//   2. appKind: the Marketplace's own record of where an app it installed
+//      came from (packagesservice.js listInstalled, availability.kindOf:
+//      the App Museum's and Preware's apps are legacy whatever their id),
+//      which both app lists carry (SimWindowSource, LsmWindowSource
+//      refreshInstalledKinds).
+//   3. An installed site (org.webosphoenix.pwa.*, an http(s) start page): web.
+//   4. Phoenix's ids: Phoenix.
+//   5. The original's: appinfo.json type "pdk" (the PDK's native games),
+//      framework "mojo" or "enyo1" (its start page loads Palm's Mojo or
+//      Enyo 1: shell/native/appframework.h), or Palm's and HP's ids.
+//   6. appinfo.json types of native programs: Linux.
+//   7. Anything else: web.
 //
 // The palette, one tint per kind (on the launcher's dark wallpaper and
 // the dock's glass; drawn at 14% for hover, 19% for focus, 31% pressed,
@@ -48,7 +64,14 @@ var LEGACY_ID = /^com\.(palm|hp)\./;
 // native SDK: a classic webOS app.
 var NATIVE_TYPES = ["native", "native_builtin", "native_appshell", "flatpak", "appimage"];
 
-// e: a launcher entry {appId or id, type (appinfo.json "type"), main}.
+// The Marketplace's kinds it takes from an entry's appKind ("local" says
+// only that it was sideloaded).
+var MARKETPLACE_KINDS = ["phoenix", "legacy", "web", "native"];
+// Palm's frameworks (AppFramework.of).
+var LEGACY_FRAMEWORKS = ["mojo", "enyo1"];
+
+// e: a launcher entry {appId or id, type (appinfo.json "type"), main,
+// appKind (the Marketplace's), framework (AppFramework.of)}.
 function kindOf(e) {
     if (!e)
         return "";
@@ -58,11 +81,13 @@ function kindOf(e) {
         return "";
     if (/^waydroid\./.test(id) || type === "android")
         return "android";
+    if (MARKETPLACE_KINDS.indexOf(String(e.appKind || "")) >= 0)
+        return String(e.appKind);
     if (PWA_ID.test(id) || /^https?:\/\//i.test(String(e.main || "")))
         return "web";
     if (PHOENIX_ID.test(id))
         return "phoenix";
-    if (type === "pdk" || LEGACY_ID.test(id))
+    if (type === "pdk" || LEGACY_FRAMEWORKS.indexOf(String(e.framework || "")) >= 0 || LEGACY_ID.test(id))
         return "legacy";
     if (NATIVE_TYPES.indexOf(type) >= 0)
         return "native";
