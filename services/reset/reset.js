@@ -137,8 +137,13 @@ var METHODS = ["levels", "describe"].concat(LEVELS.map(function (l) { return l.m
 // apps/shared/luna/src/preferences-reset.test.ts fails when a writer (an
 // app, the shell, a service) sets a key that is in neither list.
 var DEFAULT_PREFERENCES = require("./default-preferences.json");
+// The kill switch's record (killSwitchApplied, killSwitchPrior: what the
+// shell did for the switch's position and the setting as it was before) is
+// the hardware's state, not a setting: the shell reads it at start only
+// (LsmSystemStatus.qml), so a reset under it would leave the next boot out
+// of step with the switch. Its job (deviceKeys) is a setting and is reset.
 var KEPT_PREFERENCES = ["locale", "region", "timeZone", "useNetworkTimeZone", "wallpaper", "dockwallpaper",
-                        "firstUse", "firstUseComplete", "emergencyInfo"];
+                        "firstUse", "firstUseComplete", "emergencyInfo", "killSwitchApplied", "killSwitchPrior"];
 // The keyboards the user added, in their order, are kept too, as iOS's
 // Reset All Settings keeps Settings > General > Keyboard > Keyboards; only
 // an erase clears them (the owner, 30 November 2026: "Reset does not clear
