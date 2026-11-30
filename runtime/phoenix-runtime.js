@@ -3374,22 +3374,89 @@
     var webViewPrefix = "wv" + Math.random().toString(36).slice(2, 8) + "-";
 
     // The iframe engine's pages opened for a new card (a link with a target):
-    // identifier -> {url, at}, in the store the new card's page reads too.
-    // Kept a minute rather than taken once: the card's page view connects
-    // again when Enyo renders it again (a new <object>, a new adapter).
-    var FRAME_PENDING_MS = 60000;
-    function framePark(url) {
-        var id = "phoenix-frame-" + Date.now().toString(36) + "-" + (nextWebView++);
-        var all = store.get("webViewPending", null) || {}, now = Date.now();
+    // identifier -> {url, at}, handed to the new card's page. A normal
+    // card's goes through the store, which the new card's page reads too;
+    // a Private Browsing card's never touches storage: it waits in memory,
+    // in the app's root window (enyo.windows opens every card from it,
+    // enyo-1.0 windows.js:103-123, so it is the new card's opener and the
+    // root of every card), where the new card's page takes it. The record
+    // leaves the store or the root once a card takes it; the page that took
+    // it keeps it in its own memory for a minute, since the card's page
+    // view connects again when Enyo renders it again (a new <object>, a new
+    // adapter). One no card takes goes after a minute, or with the card
+    // that parked it.
+    var FRAME_PENDING_MS = 60000, FRAME_KEY = "webViewPending";
+    runtime.framePrivate = {};   // the root's: private handoffs, in memory only
+    var frameParked = {};        // identifier -> private, the ones this page parked
+    var frameTaken = {};         // identifier -> {url, at}, the ones this page took
+    function frameRoot() {
+        var w = global;
+        try {
+            for (var i = 0; i < 16; i++) {
+                var o = w.opener;
+                if (!o || o === w || o.closed || !o.__phoenixRuntime || !o.__phoenixRuntime.framePrivate) break;
+                w = o;
+            }
+        } catch (e) { /* an opener of another origin: this window is the root */ }
+        return w === global ? runtime.framePrivate : w.__phoenixRuntime.framePrivate;
+    }
+    function framePrune(all, now) {
         Object.keys(all).forEach(function (k) { if (!(all[k] && now - all[k].at < FRAME_PENDING_MS)) delete all[k]; });
-        all[id] = { url: String(url), at: now };
-        store.set("webViewPending", all);
+    }
+    // The stored ones (normal cards'): changed by fn, and gone when none is left.
+    function frameStored(fn) {
+        var all = store.get(FRAME_KEY, null);
+        if (!all) return;
+        var before = toJson(all);
+        fn(all);
+        framePrune(all, Date.now());
+        if (!Object.keys(all).length) store.remove(FRAME_KEY);
+        else if (toJson(all) !== before) store.set(FRAME_KEY, all);
+    }
+    function frameDrop(id) {
+        if (!frameParked.hasOwnProperty(id)) return;
+        var priv = frameParked[id];
+        delete frameParked[id];
+        if (priv) { try { delete frameRoot()[id]; } catch (e) { /* the root is gone, and its records */ } }
+        else frameStored(function (all) { delete all[id]; });
+    }
+    function framePark(url, priv) {
+        var id = "phoenix-frame-" + Date.now().toString(36) + "-" + (nextWebView++);
+        var now = Date.now(), rec = { url: String(url), at: now };
+        if (priv) {
+            var reg = frameRoot();
+            framePrune(reg, now);
+            reg[id] = rec;
+        } else {
+            var all = store.get(FRAME_KEY, null) || {};
+            framePrune(all, now);
+            all[id] = rec;
+            store.set(FRAME_KEY, all);
+        }
+        frameParked[id] = !!priv;
+        setTimeout(function () { frameDrop(id); }, FRAME_PENDING_MS);
         return id;
     }
     function framePending(id) {
-        var all = store.get("webViewPending", null) || {}, p = id && all[id];
-        return p && Date.now() - p.at < FRAME_PENDING_MS ? p.url : "";
+        if (!id) return "";
+        id = String(id);
+        var t = frameTaken[id];
+        if (!t) {
+            var reg = frameRoot();
+            if (reg[id]) { t = reg[id]; delete reg[id]; }
+            else frameStored(function (all) { if (all[id]) { t = all[id]; delete all[id]; } });
+            if (t) {
+                frameTaken[id] = t;
+                setTimeout(function () { delete frameTaken[id]; }, Math.max(0, FRAME_PENDING_MS - (Date.now() - t.at)));
+            }
+        }
+        return t && Date.now() - t.at < FRAME_PENDING_MS ? t.url : "";
     }
+    // Left over from a page that went before its minute was up.
+    frameStored(function () {});
+    if (global.addEventListener) global.addEventListener("pagehide", function () {
+        Object.keys(frameParked).forEach(frameDrop);
+    });
 
     function WebViewAdapter(node) {
         this.node = node;
@@ -3584,7 +3651,7 @@
                     var t = String(a.getAttribute("target") || "").toLowerCase();
                     if (!t || t === "_self" || t === "_parent" || t === "_top") return;
                     e.preventDefault();
-                    self.listener("createPage", framePark(a.href));
+                    self.listener("createPage", framePark(a.href, !!self.privateMode));
                     return;
                 }
                 e.preventDefault();
@@ -3746,12 +3813,15 @@
             // SSL dialog (dialogSSLConfirm). Chromium shows the page's own
             // alerts, confirms and prompts, which never reach the app, so
             // that is the only dialog asked here. Trust Always ("1") keeps
-            // the certificate for the host in the certificate store.
+            // the certificate for the host in the certificate store; in a
+            // Private Browsing card it lets it through for the private
+            // profile's life, as Trust Once does, and keeps nothing.
             sendDialogResponse: function (response) {
                 var c = this.pendingCert;
                 if (!c) return;
                 this.pendingCert = null;
                 response = String(response);
+                if (response === "1" && this.privateMode) response = "2";
                 if (response === "1" && runtime.certificates && runtime.certificates.trustSite)
                     runtime.certificates.trustSite(c.host, c.pem);
                 if (nativeWebViews) this.post("dialogResponse", { response: response });
@@ -12586,9 +12656,23 @@
 
         var ticketSeq = store.get("downloads:ticket", 0);
         var running = {};
-        function history() { return store.get(HISTORY_KEY, []); }
+        // A Private Browsing card's downloads (download {phoenixPrivate:
+        // true}, Phoenix's): in this page's list only, never stored, so
+        // their addresses go with the card. The file itself is saved, as
+        // the user asked.
+        var privateDownloads = [];
+        function stored() { return store.get(HISTORY_KEY, []); }
+        function history() {
+            return privateDownloads.concat(stored()).sort(function (a, b) { return b.ticket - a.ticket; });
+        }
         function remember(rec) {
-            var h = history().filter(function (x) { return x.ticket !== rec.ticket; });
+            if (rec.phoenixPrivate) {
+                privateDownloads = privateDownloads.filter(function (x) { return x.ticket !== rec.ticket; });
+                privateDownloads.unshift(rec);
+                privateDownloads = privateDownloads.slice(0, 50);
+                return;
+            }
+            var h = stored().filter(function (x) { return x.ticket !== rec.ticket; });
             h.unshift(rec);
             store.set(HISTORY_KEY, h.slice(0, 50));
         }
@@ -12640,6 +12724,7 @@
             store.set("downloads:ticket", ticketSeq);
             var rec = { ticket: ticket, url: url, target: path, destPath: dir + "/", destFile: name, mimetype: p.mime || "",
                         owner: PalmSystem.appIdentifier || "", amountReceived: 0, amountTotal: 0, completed: false };
+            if (p.phoenixPrivate === true) rec.phoenixPrivate = true;
             var job = running[ticket] = { aborted: false, progressId: "dl-" + Date.now().toString(36) + "-" + ticket };
             remember(rec);
             reply(ok({ ticket: ticket, url: url, target: path, subscribed: !!p.subscribe }));
@@ -12737,14 +12822,16 @@
                 });
             },
             "/clearHistory": function (p, reply) {
-                store.set(HISTORY_KEY, p.owner ? history().filter(function (h) { return h.owner !== p.owner; }) : []);
+                var others = function (h) { return h.owner !== p.owner; };
+                privateDownloads = p.owner ? privateDownloads.filter(others) : [];
+                store.set(HISTORY_KEY, p.owner ? stored().filter(others) : []);
                 reply(ok());
             }
         };
         register(["com.webos.service.downloadmanager", "com.palm.downloadmanager"], dm);
         runtime.downloads = {
             list: history,
-            reset: function () { store.set(HISTORY_KEY, []); }
+            reset: function () { privateDownloads = []; store.set(HISTORY_KEY, []); }
         };
 
         // ---- Audio focus -------------------------------------------------------------------

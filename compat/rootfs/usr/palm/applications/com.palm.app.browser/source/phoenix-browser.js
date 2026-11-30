@@ -9,6 +9,7 @@
 //                     private profile (phoenix-sim's simBrowser): cookies,
 //                     cache and storage go when its last private card
 //                     closes. A new card opened from it is private too.
+//                     Its downloads are not in the stored download list.
 //   Find on Page      the app menu item Isis had commented out, and its
 //                     FindBar's prev and next (empty in the release), with
 //                     the count of matches ("2 of 7").
@@ -153,6 +154,26 @@
 	A.updateHistory = function () {
 		if (this.phoenixPrivate) return;
 		updateHistory.apply(this, arguments);
+	};
+
+	// A private card's downloads are not in the stored download list
+	// (download {phoenixPrivate}: the runtime's download manager keeps them
+	// in the card's page only). The original's (BrowserApp.js:407-411,
+	// 423-427), with the flag.
+	A.downloadResource = function (inUrl, inMime) {
+		this.downloads.unshift({url: inUrl, mimetype: inMime});
+		var p = {target: inUrl, mime: inMime};
+		if (this.phoenixPrivate) p.phoenixPrivate = true;
+		this.$.downloadService.call(p);
+		this.showDownloads();
+		this.$.toaster.open();
+	};
+	A.retryDownload = function (inSender, inIndex) {
+		var u = this.downloads[inIndex].url;
+		this.downloads[inIndex] = {url: u};
+		var p = {target: u};
+		if (this.phoenixPrivate) p.phoenixPrivate = true;
+		this.$.downloadService.call(p);
 	};
 
 	// New cards from a private card are private.
