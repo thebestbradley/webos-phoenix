@@ -444,6 +444,23 @@ def test_cli(tmp):
 
 # ---- --boot: each converted disk under QEMU with UEFI ----------------------------
 
+def host_accel(arch, system=None, machine=None, kvm="/dev/kvm"):
+    """The accelerator QEMU can use for a guest of `arch` on this host:
+    "hvf" (macOS on Apple Silicon, arm64 guests), "kvm" (Linux, same
+    machine type, /dev/kvm readable and writable) or "tcg"."""
+    import platform
+    system = system or platform.system()
+    machine = (machine or platform.machine()).lower()
+    native = {"arm64": ("arm64", "aarch64"), "x86-64": ("x86_64", "amd64")}[arch]
+    if machine not in native:
+        return "tcg"
+    if system == "Darwin":
+        return "hvf" if arch == "arm64" else "tcg"
+    if system == "Linux" and os.access(kvm, os.R_OK | os.W_OK):
+        return "kvm"
+    return "tcg"
+
+
 FIRMWARE = {
     "arm64": ("qemu-system-aarch64", ["/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd", "/usr/share/AAVMF/AAVMF_CODE.fd",
                                        "/opt/homebrew/share/qemu/edk2-aarch64-code.fd", "/usr/local/share/qemu/edk2-aarch64-code.fd"]),
@@ -554,11 +571,19 @@ def boot(disk, arch, targets, timeout, keep):
             with open(vars_, "wb") as f:
                 f.truncate(os.path.getsize(fw))
             serial = os.path.join(out, "serial.log")
+            # Hardware acceleration where the host runs the guest's
+            # architecture natively: Hypervisor.framework on an Apple
+            # Silicon Mac for arm64 (local, 30 Nov 2026: TCG held two cores
+            # for about an hour), KVM on a Linux host of the same machine
+            # type when /dev/kvm is usable; TCG everywhere else.
+            accel = host_accel(arch)
+            cpu = "max" if accel == "tcg" else "host"
+            accel = {"tcg": "tcg,thread=multi"}.get(accel, accel)
             if arch == "arm64":
-                cmd = [qemu, "-machine", "virt", "-cpu", "max", "-smp", "2", "-m", "2048"]
+                cmd = [qemu, "-machine", "virt", "-cpu", cpu, "-smp", "2", "-m", "2048"]
             else:
-                cmd = [qemu, "-machine", "q35", "-cpu", "max", "-smp", "2", "-m", "2048"]
-            cmd += ["-accel", "tcg,thread=multi", "-nographic", "-monitor", "none", "-serial", "file:" + serial,
+                cmd = [qemu, "-machine", "q35", "-cpu", cpu, "-smp", "2", "-m", "2048"]
+            cmd += ["-accel", accel, "-nographic", "-monitor", "none", "-serial", "file:" + serial,
                     "-drive", "if=pflash,format=raw,readonly=on,file=" + fw,
                     "-drive", "if=pflash,format=raw,file=" + vars_,
                     "-drive", "if=none,id=d0,format=qcow2,file=" + ov,
@@ -607,6 +632,26 @@ def boot(disk, arch, targets, timeout, keep):
                                                    ",".join(dev)))
 
 
+def test_host_accel():
+    # The accelerator --boot picks: hvf on an Apple Silicon Mac for arm64, KVM on
+    # a Linux host of the guest's type with /dev/kvm usable, else TCG.
+    with tempfile.NamedTemporaryFile() as kvm:
+        os.chmod(kvm.name, 0o600)
+        cases = [
+            ("arm64 on an Apple Silicon Mac", ("arm64", "Darwin", "arm64", "/nonexistent"), "hvf"),
+            ("x86-64 on an Apple Silicon Mac (emulated)", ("x86-64", "Darwin", "arm64", "/nonexistent"), "tcg"),
+            ("arm64 on an Intel Mac", ("arm64", "Darwin", "x86_64", "/nonexistent"), "tcg"),
+            ("x86-64 on an Intel Mac (no hvf use here)", ("x86-64", "Darwin", "x86_64", "/nonexistent"), "tcg"),
+            ("x86-64 on Linux x86_64 with /dev/kvm", ("x86-64", "Linux", "x86_64", kvm.name), "kvm"),
+            ("x86-64 on Linux x86_64 without /dev/kvm", ("x86-64", "Linux", "x86_64", "/nonexistent"), "tcg"),
+            ("arm64 on Linux aarch64 with /dev/kvm", ("arm64", "Linux", "aarch64", kvm.name), "kvm"),
+            ("arm64 on Linux x86_64 (emulated)", ("arm64", "Linux", "x86_64", kvm.name), "tcg"),
+        ]
+        for name, (arch, system, machine, dev), want in cases:
+            got = host_accel(arch, system=system, machine=machine, kvm=dev)
+            check("host_accel: %s" % name, got == want, "got %r, want %r" % (got, want))
+
+
 def main():
     sys.stdout.reconfigure(line_buffering=True)  # a long --boot shows each result as it comes
     ap = argparse.ArgumentParser()
@@ -628,6 +673,7 @@ def main():
         boot(a.boot, a.arch, ts, a.timeout, a.keep_logs)
     else:
         test_boot_state()
+        test_host_accel()
         with tempfile.TemporaryDirectory() as tmp:
             test_cli(tmp)
             test_device_matrix(tmp)

@@ -166,7 +166,8 @@ screenshot of the lock screen. That fills QA.md's "Other VM software" row.
 1. **Build and package.** `scripts/mac-build.sh --stack luneos phoenix-vm-arm64`, then
    `scripts/make-vm-packages.sh --disk <deploy>/webos-phoenix-image-phoenix-vm-arm64.rootfs.wic`.
    Run `python3 tools/test-make-vm-packages.py --boot <that .wic> --arch arm64` (with Homebrew's QEMU's
-   `edk2-aarch64-code.fd`). Upload the `.wic.zst` and `SHA256SUMS` where the website's image library
+   `edk2-aarch64-code.fd`; on an Apple Silicon Mac it boots with `-accel hvf -cpu host`, and on a
+   Linux host of the guest's type with `/dev/kvm`, with KVM; TCG elsewhere). Upload the `.wic.zst` and `SHA256SUMS` where the website's image library
    can link them.
 2. **UTM, Apple backend.** Make a new VM: Virtualize > Linux > Use Apple Virtualization, with
    `Phoenix-*-raw/disk.img` as the boot disk. Or run `tools/phoenix-vz`. The console is on `hvc0`.
