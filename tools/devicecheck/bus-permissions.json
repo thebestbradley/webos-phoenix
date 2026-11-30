@@ -5453,18 +5453,15 @@
   "com.palm.systemmanager": {
    "groups": [
     "database.operation",
-    "index.erase",
-    "oauth.erase",
+    "phoenix.reset.management",
     "service.communication",
     "servicebus.communication",
     "systemsettings.query"
    ],
    "outbound": [
     "com.palm.db",
-    "com.palm.storage",
     "com.webos.service.systemservice",
-    "org.webosphoenix.service.index",
-    "org.webosphoenix.service.oauth"
+    "org.webosphoenix.service.reset"
    ]
   },
   "com.palm.update": {
@@ -5547,6 +5544,7 @@
     "phoenix.earbuds.management",
     "phoenix.earbuds.query",
     "phoenix.ongoing",
+    "phoenix.reset.management",
     "phoenix.shellhost.app",
     "phoenix.shellhost.shell",
     "phoenix.system.media",
