@@ -492,8 +492,13 @@ async function main() {
         if (gdPage2) { await gdPage2.waitForSelector("#allow"); await gdPage2.click("#allow"); }
         const again = await until(() => modify.evaluate(() => window.__result), 20000);
         check(again && again.returnValue && again.credentials.common.settings.access === "drive.file", "signed in again from the account: more picked in Google's Picker");
-        // What Accounts does with it (writeCredentials), then Files.
-        if (again) await luna(files, "luna://com.palm.service.accounts/writeCredentials", { accountId: gdId, credentials: again.credentials });
+        // What Accounts does with it (writeCredentials), from Accounts' page: Files may not write an
+        // account's credentials (the bus permissions: com.palm.service.accounts' writeCredentials is
+        // Accounts'), then Files.
+        if (again) {
+            const wrote = await luna(accounts, "luna://com.palm.service.accounts/writeCredentials", { accountId: gdId, credentials: again.credentials });
+            check(wrote && wrote.returnValue, "Accounts keeps the new key (writeCredentials" + (wrote && wrote.returnValue ? "" : ": " + JSON.stringify(wrote)) + ")");
+        }
         await modify.close();
         const gdList2 = await until(async () => { const l = await luna(files, "luna://org.webosphoenix.filemanager/list", { path: "/media/drives/" + gdId });
                                                    return l.returnValue && l.entries.length === 3 && l; }, 10000);
@@ -515,7 +520,9 @@ async function main() {
         // Removed in Accounts: the device's copies of its files go.
         const gdOpened = await luna(files, "luna://org.webosphoenix.filemanager/open", { path: "/media/drives/" + gdId + "/lake.png" });
         check(gdOpened.returnValue && gdOpened.path.indexOf("/media/internal/.phoenix/drive-cache/" + gdId + "/") === 0, "a picture of the drive opened: its copy on the device");
-        await luna(files, "luna://com.palm.service.accounts/deleteAccount", { accountId: gdId });
+        // Removed as Accounts removes it (deleteAccount is Accounts', not Files').
+        const removed = await luna(accounts, "luna://com.palm.service.accounts/deleteAccount", { accountId: gdId });
+        check(removed && removed.returnValue, "Accounts removes the Google Drive account" + (removed && removed.returnValue ? "" : " (" + JSON.stringify(removed) + ")"));
         const copyGone = await until(async () => (await luna(files, "luna://org.webosphoenix.filemanager/stat", { path: gdOpened.path })).returnValue === false, 10000);
         const index = await luna(files, "luna://org.webosphoenix.filemanager/read", { path: "/media/internal/.phoenix/drive-cache/index.json" });
         check(copyGone && !(index.data || "").includes("/" + gdId + "/"), "the account removed: the device's copies of its files are gone, and their index lines");
