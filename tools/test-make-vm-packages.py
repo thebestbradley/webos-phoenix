@@ -22,8 +22,9 @@
 # (NVMe for VMware and Parallels, AHCI for the OVA (NVMe on arm64), virtio-scsi for
 # VirtualBox and Proxmox, virtio-blk for libvirt and raw; Hyper-V's storvsc
 # has no QEMU model, so its VHDX goes on virtio-blk), until the serial
-# console shows a login prompt (or "phoenix" in the journal's console
-# lines: the image's own). One target at a time, deleted after its boot.
+# console shows getty's login prompt; emergency or rescue mode, a kernel
+# panic, QEMU exiting or --timeout fail it (boot_state). One target at a
+# time, deleted after its boot.
 
 import argparse
 import hashlib
@@ -301,6 +302,56 @@ BOOT = {
 }
 
 
+# A boot that cannot come up: systemd's emergency and rescue shells (the
+# texts of its emergency.service and rescue.service) and the kernel's panic, which panic=10 (phoenix-ab-grub.cfg) turns
+# into a reboot back into GRUB.
+BOOT_FAILED = [
+    ("emergency mode", re.compile(r"You are in emergency mode|Entering emergency mode")),
+    ("rescue mode", re.compile(r"You are in rescue mode")),
+    ("a kernel panic", re.compile(r"Kernel panic - not syncing")),
+]
+# getty's prompt, "<hostname> login: ", at the end of a line. Only a getty
+# means userspace came up: GRUB's "webOS Phoenix: slot" line and systemd's
+# first "Reached target" both come long before it, and an image that then
+# drops into emergency mode prints them too.
+LOGIN = re.compile(r"^\S+ login: *$", re.M)
+
+
+def boot_state(log):
+    # (True, why) once booted, (False, why) once it cannot, (None, "") while booting.
+    for why, pat in BOOT_FAILED:
+        if pat.search(log):
+            return False, why
+    if LOGIN.search(log):
+        return True, "a login prompt"
+    return None, ""
+
+
+def test_boot_state():
+    # What --boot counts as a boot, on serial consoles as the image writes them.
+    grub = "webOS Phoenix: slot A (A_OK=1 A_TRY=0 B_OK=1 B_TRY=0 ORDER=A B)\n"
+    early = grub + "[  OK  ] Reached target Slice Units.\n[  OK  ] Reached target Swaps.\n"
+    cases = [
+        ("GRUB and an early target only: still booting", early, None),
+        ("the image's getty on the serial console", early + "\nwebOS Phoenix 1.0 phoenix-vm-arm64 ttyAMA0\n\nphoenix-vm-arm64 login: ", True),
+        ("Debian's getty", "\nDebian GNU/Linux 12 localhost ttyS0\n\nlocalhost login: ", True),
+        ("emergency mode after the targets", early + "[  OK  ] Reached target Local File Systems.\n"
+         "You are in emergency mode. After logging in, type \"journalctl -xb\" to view\n"
+         "Give root password for maintenance\n(or press Control-D to continue): ", False),
+        ("emergency mode, the root account locked", early + "Entering emergency mode. Exit the shell to continue.\n"
+         "Cannot open access to console, the root account is locked.\n", False),
+        ("rescue mode", early + "You are in rescue mode. After logging in, type \"journalctl -xb\"\n", False),
+        ("a kernel panic (panic=10 reboots into GRUB)", grub + "[    2.1] Kernel panic - not syncing: VFS: Unable to mount root fs\n"
+         "[    2.1] Rebooting in 10 seconds..\n" + grub, False),
+        ("a panic after a login prompt", early + "phoenix-vm-arm64 login: \n[   90.0] Kernel panic - not syncing: Attempted to kill init!\n", False),
+        ("\"Last login:\" is not a prompt", early + "Last login: Sat Nov 28 10:00:00 2026\n", None),
+        ("nothing yet", "", None),
+    ]
+    for name, log, want in cases:
+        got, why = boot_state(log)
+        check("boot_state: %s" % name, got is want, "got %r (%s), want %r" % (got, why, want))
+
+
 def boot(disk, arch, targets, timeout, keep):
     qemu, fws = FIRMWARE[arch]
     fw = next((f for f in fws if os.path.exists(f)), None)
@@ -348,24 +399,34 @@ def boot(disk, arch, targets, timeout, keep):
                     "virtio-scsi": ["-device", "virtio-scsi-pci,id=scsi", "-device", "scsi-hd,bus=scsi.0,drive=d0,bootindex=0"],
                     "virtio-blk": ["-device", "virtio-blk-pci,drive=d0,bootindex=0"]}[ctl]
             t0 = time.time()
-            q = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            ok = False
+            # QEMU's own output to a file: a pipe nobody reads would stall it once full.
+            qlog = open(os.path.join(out, "qemu.log"), "w+")
+            q = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=qlog, stderr=subprocess.STDOUT)
+            ok, why, exited = None, "", None
             try:
-                while time.time() - t0 < timeout and q.poll() is None:
+                while ok is None:
                     time.sleep(2)
                     log = open(serial, errors="replace").read() if os.path.exists(serial) else ""
-                    if re.search(r"login: *$", log, re.M) or "webOS Phoenix: slot" in log and "Reached target" in log:
-                        ok = True
-                        break
+                    ok, why = boot_state(log)
+                    if ok is None and q.poll() is not None:
+                        exited = q.returncode
+                        ok, why = False, "QEMU exited (%d) before a login prompt" % exited
+                    elif ok is None and time.time() - t0 >= timeout:
+                        ok, why = False, "no login prompt in %ds (--timeout)" % timeout
             finally:
                 q.kill()
                 q.wait()
+                qlog.seek(0)
+                qout = qlog.read()
+                qlog.close()
             secs = time.time() - t0
             log = open(serial, errors="replace").read() if os.path.exists(serial) else ""
             dev = sorted(set(re.findall(r"\b(nvme0n1|sda|vda)\b", log)))
             results.append((t, fmt, ctl, ok, round(secs), dev))
-            check("boot %s (%s on %s): to a login prompt in %ds" % (t, fmt, ctl, secs), ok,
-                  "the serial console's end: " + log[-600:].replace("\n", " | "))
+            detail = why + "; the serial console's end: " + log[-600:].replace("\n", " | ")
+            if exited is not None:
+                detail += "; QEMU: " + qout[-400:].replace("\n", " | ")
+            check("boot %s (%s on %s): to a login prompt in %ds" % (t, fmt, ctl, secs), ok, detail)
             if keep:
                 shutil.copy(serial, os.path.join(keep, "serial-%s-%s.log" % (arch, t)))
             shutil.rmtree(out)
@@ -396,6 +457,7 @@ def main():
             return 2
         boot(a.boot, a.arch, ts, a.timeout, a.keep_logs)
     else:
+        test_boot_state()
         with tempfile.TemporaryDirectory() as tmp:
             test_cli(tmp)
             for arch in ("arm64", "x86-64"):

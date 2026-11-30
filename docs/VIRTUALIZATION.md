@@ -76,8 +76,9 @@ config gives it: NVMe for VMware and Parallels, AHCI for the OVA, virtio-scsi
 for VirtualBox and Proxmox, virtio-blk for libvirt and raw. The arm64 OVA uses NVMe because the arm64
 UEFI of QEMU, UTM and Proxmox (edk2's ArmVirtQemu, AAVMF) has no AHCI driver: a disk on AHCI is not
 even offered as a boot option there (seen on 28 November 2026: `map: No mapping found`). QEMU has no model of
-Hyper-V's storvsc, so the VHDX boots on virtio-blk. Each boot must reach a login
-prompt. This proves that the disk survives each conversion and boots on that
+Hyper-V's storvsc, so the VHDX boots on virtio-blk. Each boot must reach getty's login
+prompt on the serial console; GRUB's slot line and systemd's first targets come long before it and do
+not count, and emergency or rescue mode, a kernel panic, QEMU exiting or `--timeout` fail the boot. This proves that the disk survives each conversion and boots on that
 controller under UEFI. It does not prove that the hypervisor itself accepts the
 package; only local's checklist below proves that.
 
