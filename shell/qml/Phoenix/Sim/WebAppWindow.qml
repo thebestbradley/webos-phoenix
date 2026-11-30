@@ -13,8 +13,10 @@ import QtQuick
 import QtWebEngine
 import Phoenix.Shell
 import Phoenix.Native
+import Phoenix.Sim.Web
 import "Links.js" as Links
 import "PageBridge.js" as PageBridge
+import "PageViews.js" as PageViews
 
 Item {
     id: win
@@ -42,7 +44,10 @@ Item {
     // The window is going away, with its page: what the page held (its
     // calls to the services) ends with it, as when a process leaves the bus.
     signal gone
-    Component.onDestruction: gone()
+    Component.onDestruction: { _dropViews(); gone(); }
+    // The window's page starts loading (again: a reload): what the old
+    // document held goes (the light's indicators, SimWindowSource).
+    signal loadStarted
     // Until then the card shows the loading card (CardLoading).
     property bool ready: false
     onLoaded: { ready = true; _sendOrientation(); }
@@ -234,7 +239,7 @@ Item {
     function _bridgeMessage(v, text) {
         const json = v.bridge ? PageBridge.message(text, v.bridge.nonce) : null;
         if (json !== null && _bridgeShown(v))
-            _webViewEvent(v.viewId, "pageMessage", [json]);
+            v.send("pageMessage", [json]);
     }
     function _bridgePost(v, json) {
         const js = PageBridge.deliverScript(json);
@@ -386,7 +391,9 @@ Item {
         _openEditPopup(page, request.selectionBounds, list);
     }
 
-    // Chromium's touch selection handles, as round webOS-blue grips.
+    // Chromium's touch selection handles, as round webOS-blue grips (the
+    // page views' too: PageViewFactory).
+    readonly property Component selectionHandleDelegate: selectionHandle
     Component {
         id: selectionHandle
         Rectangle {
@@ -446,6 +453,113 @@ Item {
         return out.join("");
     }
 
+    // ---- Certificates the page views' pages send ---------------------------------------
+    // Chromium refuses a certificate it does not trust; on webOS
+    // BrowserServer asked the browser (dialogSSLConfirm(host, code,
+    // certFile), BasicWebView.js:421), whose dialog offers View
+    // Certificate, Trust Always, Trust Once and Don't Trust
+    // (isis-browser Browser.js:95-104, 248-280) and answers with
+    // sendDialogResponse. Trust Always is kept by host and certificate
+    // (the runtime's certificate store, which Settings > Certificate
+    // Manager shows and forgets); a page let through has no padlock
+    // (PageViews.secure).
+    //
+    // A page another page opened can be refused before its card's view
+    // takes it (PageViews.park): nobody is asked then (the opener's app
+    // has no view of that identifier), and the error waits, with what the
+    // dialog shows, until the card takes the view (_webView "create"),
+    // whose browser asks.
+    function _certificateError(v, error) {
+        // By host name, without the port: Chromium keeps the exception
+        // by it (PageViews.hostnameOf), and so does the store (its sites).
+        const host = PageViews.hostnameOf(error.url);
+        if (!error.overridable || !error.isMainFrame || !host || !_hasSimBrowser) {
+            error.rejectCertificate();
+            return;
+        }
+        const cert = simBrowser.certificate(error);
+        if (!cert.pem) {
+            error.rejectCertificate();
+            return;
+        }
+        error.defer();
+        _dropPendingCert(v);
+        v.pendingCert = { error: error, host: host, code: PageViews.sslCode(error.type), pem: cert.pem, sha256: cert.sha256 };
+        if (!v.parked)
+            _askCertificate(v);
+    }
+    // Let through what the user trusts always for the host (the runtime's
+    // certificate store), else ask (the browser's SSL dialog).
+    function _askCertificate(v) {
+        const c = v.pendingCert;
+        view.runJavaScript("!!(window.__phoenixRuntime && __phoenixRuntime.certificates && __phoenixRuntime.certificates.siteTrusted("
+                           + JSON.stringify(c.host) + "," + JSON.stringify(c.sha256) + "))", (trusted) => {
+            // Answered, replaced, or the view gone meanwhile.
+            if (v.pendingCert !== c)
+                return;
+            if (trusted === true) {
+                v.pendingCert = null;
+                _letThrough(v, c, "always");
+                return;
+            }
+            v.send("phoenixCertificateError", [c.host, c.code, c.pem, c.sha256]);
+        });
+    }
+    function _certificateAnswer(v, response) {
+        const c = v.pendingCert;
+        if (!c)
+            return;
+        v.pendingCert = null;
+        if (response === "1" || response === "2") {
+            _letThrough(v, c, response === "1" ? "always" : "once");
+        } else if (c.error) {
+            v.certRefused = true;
+            c.error.rejectCertificate();
+        } else {
+            // Asked before the load (_certificateGate): nothing started.
+            v.send("loadStopped", []);
+        }
+    }
+    // Chromium accepts the certificate, and keeps that for the profile's
+    // life; what Phoenix lets through, and for how long, it records
+    // (PageViews.except). A load the gate held goes on now.
+    function _letThrough(v, c, kind) {
+        PageViews.allow(v.privateMode, c.host);
+        PageViews.except(v.privateMode, c.host, c, kind);
+        if (c.error)
+            c.error.acceptCertificate();
+        else
+            v.url = c.url;
+    }
+    function _dropPendingCert(v) {
+        if (v.pendingCert && v.pendingCert.error)
+            v.pendingCert.error.rejectCertificate();
+        v.pendingCert = null;
+    }
+    // A visit to a host whose certificate Chromium accepted, and Phoenix no
+    // longer lets through (Trust Always, then deleted or distrusted in
+    // Settings > Certificate Manager: PageViews.sitesChanged). Chromium
+    // raises no error for a certificate it has accepted, and Qt WebEngine
+    // cannot make it forget one, so the view holds the load (true: the
+    // navigation is refused) and the browser asks as for a new error; a
+    // frame is refused, as _certificateError refuses a frame's error.
+    // Trust Once or Trust Always loads it (_letThrough).
+    function _certificateGate(v, url, mainFrame) {
+        const host = PageViews.hostnameOf(url);
+        const e = /^https:/i.test(String(url)) ? PageViews.revoked(v.privateMode, host) : null;
+        if (!e)
+            return false;
+        if (!mainFrame)
+            return true;
+        _dropPendingCert(v);
+        v.pendingCert = { error: null, url: String(url), host: host, code: e.code, pem: e.pem, sha256: e.sha256 };
+        // The store again first (it may trust it again by now); a page
+        // waiting for its card asks there (_webView "create").
+        if (!v.parked)
+            _askCertificate(v);
+        return true;
+    }
+
     function _webViewEvent(id, name, args) {
         view.runJavaScript("window.__phoenixRuntime && __phoenixRuntime.webViewEvent && __phoenixRuntime.webViewEvent("
                            + JSON.stringify(id) + "," + JSON.stringify(name) + "," + JSON.stringify(args || []) + ")");
@@ -458,23 +572,90 @@ Item {
     function _viewProfile(privateMode) {
         if (!_hasSimBrowser)
             return phoenixWebProfile;
+        // A new private profile starts with no certificate exceptions.
+        if (privateMode && !simBrowser.hasPrivateProfile())
+            PageViews.forget(true);
         return privateMode ? simBrowser.privateProfile() : simBrowser.profile;
     }
+    // A page view in this window. It is made by PageViewFactory, not from
+    // a component of this window, so that it can outlive the window: a page
+    // this one opens moves to another card (_webView "create").
     function _makeView(id, privateMode, props) {
         const o = { viewId: id, visible: false, privateMode: !!privateMode, profile: _viewProfile(privateMode) };
         for (const k in props || {})
             o[k] = props[k];
-        const v = nativeView.createObject(win, o);
+        const v = PageViewFactory.create(win, o);
         if (privateMode && _hasSimBrowser)
             simBrowser.trackPrivateView(v);
         return v;
     }
 
+    // A page view's window.close() (or its opener's close() of it).
+    // Chromium asks only for a window a script may close. A page another
+    // page opened closes its card, as the app's own page closes its window
+    // (view.onWindowCloseRequested); one no card has taken yet just goes,
+    // and the card that comes for it closes (PageViews.drop). The other
+    // page views are part of their app's window (the browser's page,
+    // Email's message): the app decides about its window, not the page.
+    function _pageCloseRequested(v) {
+        if (v.parked) {
+            if (PageViews.drop(v))
+                v.destroy();
+            return;
+        }
+        if (v.opened && _webViews[v.viewId] === v)
+            closeRequested();
+    }
+
+    // The window closing: its page views go with it, and the pages it
+    // opened that no card has taken yet (PageViews.release). A view it
+    // opened that another card took is that card's.
+    function _dropViews() {
+        for (const id in _webViews) {
+            if (_webViews[id])
+                _webViews[id].destroy();
+        }
+        _webViews = {};
+        PageViews.release(win).forEach((v) => v.destroy());
+    }
+
     function _webView(p) {
         var v = _webViews[p.id];
         if (p.op === "create") {
-            if (!v)
-                _webViews[p.id] = _makeView(p.id, p.private, {});
+            if (v)
+                return;
+            // A page another page opened that closed before this card
+            // came: the card goes too.
+            if (p.identifier && PageViews.closed(p.identifier)) {
+                Qt.callLater(win.closeRequested);
+                return;
+            }
+            // A page another page opened (createPage), waiting for this
+            // card's view: it moves here and reports what it shows, then
+            // what it did meanwhile (PageViews.queue: a download, a page it
+            // opened, its load), each once.
+            const opened = p.identifier ? PageViews.take(p.identifier) : null;
+            if (opened) {
+                opened.parent = win;
+                opened.owner = win;
+                opened.viewId = p.id;
+                opened.parked = false;
+                _webViews[p.id] = opened;
+                const waited = PageViews.flush(opened);
+                opened.report();
+                // A page that loaded without a load to tell (none queued).
+                if (!opened.loading && !PageViews.hasLoadEvent(waited)) {
+                    opened.send("loadStopped", []);
+                    opened.send("documentLoadFinished", []);
+                }
+                waited.forEach((e) => opened.send(e.name, e.args));
+                // Its certificate, refused before it came here: this
+                // card's browser asks (_certificateError; never queued).
+                if (opened.pendingCert)
+                    _askCertificate(opened);
+                return;
+            }
+            _webViews[p.id] = _makeView(p.id, p.private, {});
             return;
         }
         if (!v)
@@ -521,12 +702,18 @@ Item {
         case "private":
             if (!!p.on === v.privateMode)
                 break;
-            _webViews[p.id] = _makeView(p.id, p.on, { x: v.x, y: v.y, width: v.width, height: v.height, visible: v.visible,
-                                                      redirects: v.redirects, bridge: v.bridge });
+            // What the view carries across (PageViews.carried: its place,
+            // the app's redirects and script, Block Popups).
+            _webViews[p.id] = _makeView(p.id, p.on, PageViews.carried(v));
             if (p.url)
                 _webViews[p.id].url = p.url;
             v.destroy();
             break;
+        case "blockPopups": v.blockPopups = p.on !== false; break;
+        // The browser's SSL dialog answered (sendDialogResponse): "1" Trust
+        // Always (the runtime keeps the certificate for the host), "2"
+        // Trust Once, "0" Don't Trust.
+        case "dialogResponse": _certificateAnswer(v, String(p.response)); break;
         case "bridge": _setBridge(v, p); break;
         case "bridgePost": _bridgePost(v, p.message); break;
         case "edit": edit(p.action, v); break;
@@ -535,113 +722,6 @@ Item {
             delete _webViews[p.id];
             v.destroy();
             break;
-        }
-    }
-
-    Component {
-        id: nativeView
-        WebEngineView {
-            id: page
-            property string viewId
-            property bool privateMode: false
-            // Hiding once its picture is taken (geometry above).
-            property bool phoenixHide: false
-            // The page's redirects (BrowserAdapter addUrlRedirect, from the
-            // runtime): links matching one go back to the page as
-            // urlRedirected(url, cookie) instead of loading.
-            property var redirects: []
-            // The app's script and its secret ({origin, nonce, script}: _setBridge).
-            property var bridge: null
-            function redirected(url) {
-                const cookie = Links.redirectFor(url, redirects);
-                if (cookie === null)
-                    return false;
-                win._webViewEvent(viewId, "urlRedirected", [String(url), cookie]);
-                return true;
-            }
-            z: 1
-            zoomFactor: win.zoom
-            settings.javascriptCanOpenWindows: true
-            settings.javascriptCanAccessClipboard: true
-            settings.javascriptCanPaste: true
-            settings.playbackRequiresUserGesture: false
-            // Links to other schemes never reach the computer's own apps.
-            settings.unknownUrlSchemePolicy: WebEngineSettings.DisallowUnknownUrlSchemes
-            Component.onCompleted: {
-                win._addLinkScript(page);
-                if (page.bridge)
-                    win._installBridge(page);
-            }
-            touchHandleDelegate: selectionHandle
-            onContextMenuRequested: (request) => win._contextMenu(page, request)
-            onTouchSelectionMenuRequested: (request) => win._touchMenu(page, request)
-            // Never this computer's disk (Files, above).
-            onFileDialogRequested: (request) => win._fileDialog(page, request)
-            onFileSystemAccessRequested: (request) => win._fileSystemAccess(request)
-
-            function report() {
-                win._webViewEvent(viewId, "urlTitleChanged", [page.url.toString(), page.title, page.canGoBack, page.canGoForward]);
-            }
-            onUrlChanged: report()
-            onTitleChanged: report()
-            onLoadProgressChanged: win._webViewEvent(viewId, "loadProgressChanged", [loadProgress])
-            onFindTextFinished: (result) => win._webViewEvent(viewId, "phoenixFindResult", [result.activeMatch, result.numberOfMatches])
-            onLoadingChanged: (info) => {
-                switch (info.status) {
-                case WebEngineView.LoadStartedStatus:
-                    win._webViewEvent(viewId, "loadStarted", []);
-                    break;
-                case WebEngineView.LoadSucceededStatus:
-                    report();
-                    win._webViewEvent(viewId, "loadStopped", []);
-                    win._webViewEvent(viewId, "documentLoadFinished", []);
-                    break;
-                case WebEngineView.LoadFailedStatus:
-                    win._webViewEvent(viewId, "mainDocumentLoadFailed", ["", info.errorCode, info.url.toString(), info.errorString]);
-                    win._webViewEvent(viewId, "loadStopped", []);
-                    break;
-                default:
-                    win._webViewEvent(viewId, "loadStopped", []);
-                }
-            }
-            // What the page follows (not what the app loads in it,
-            // openURL / setHTML, or history) is checked against the redirects.
-            onNavigationRequested: (request) => {
-                const kind = win._kind(request.navigationType);
-                if (request.isMainFrame && kind !== "typed" && kind !== "backforward" && kind !== "reload"
-                        && !Links.isLocal(request.url) && page.redirected(request.url))
-                    request.reject();
-            }
-            onJavaScriptConsoleMessage: (level, message) => {
-                if (message.indexOf(Links.LINK_PREFIX) === 0)
-                    page.redirected(message.substring(Links.LINK_PREFIX.length));
-                else if (PageBridge.isBridgeMessage(message))
-                    win._bridgeMessage(page, message);
-            }
-            // Links that open a new window stay in this view, unless the
-            // app takes them.
-            onNewWindowRequested: (request) => {
-                if (!page.redirected(request.requestedUrl))
-                    page.url = request.requestedUrl;
-            }
-
-            // A file the view does not show (a PDF, a zip, a link with
-            // "download"): Chromium would download it itself. BrowserAdapter
-            // handed such a load back to the app instead
-            // (BasicWebView.mimeNotSupported -> onFileLoad), and the browser
-            // asks the application manager who opens the type and has the
-            // download manager fetch it (BrowserApp.gotResourceInfo).
-            Connections {
-                target: page.profile
-                function onDownloadRequested(download) {
-                    if (download.view !== page)
-                        return;
-                    const mime = download.mimeType || "application/octet-stream";
-                    const url = download.url.toString();
-                    download.cancel();
-                    win._webViewEvent(page.viewId, "mimeNotSupported", [mime, url]);
-                }
-            }
         }
     }
 
@@ -719,7 +799,9 @@ Item {
         }
 
         onLoadingChanged: (info) => {
-            if (info.status === WebEngineView.LoadSucceededStatus)
+            if (info.status === WebEngineView.LoadStartedStatus)
+                win.loadStarted();
+            else if (info.status === WebEngineView.LoadSucceededStatus)
                 win.loaded();
         }
         onNewWindowRequested: (request) => win._newWindow(request)

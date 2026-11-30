@@ -1,0 +1,8 @@
+{
+  "name": "org.webosphoenix.service.reset",
+  "version": "0.1.0",
+  "private": true,
+  "description": "webOS Phoenix's reset service on a device (Luna): iOS's reset levels (keyboard dictionary, home screen, location & privacy, network, all settings) applied live, and webOS's erases (Erase Apps & Data, Full Erase) scheduled for the next boot (erase-at-boot.sh); each level confirmed with a token",
+  "license": "Apache-2.0",
+  "main": "service.js"
+}

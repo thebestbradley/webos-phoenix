@@ -170,6 +170,7 @@ import Phoenix.Shell
 import "../Shell/NotificationPolicy.js" as Policy
 import "../Shell/NotificationStacks.js" as Stacks
 import "Links.js" as Links
+import "PageViews.js" as PageViews
 
 Item {
     id: source
@@ -204,6 +205,17 @@ Item {
     property ListModel notifications: ListModel {}
 
     signal cardFocusRequested(string uid)
+    // A page's PalmSystem.addNewContentIndicator (on) or
+    // removeNewContentIndicator (off): the notification light's requests.
+    signal newContentIndicator(string appId, string id, bool on)
+    // The notification light's program now (NotificationLight.js), which
+    // the simulator draws on the device's edge (sim.qml).
+    property var notificationLightProgram: ({ entries: [], brightness: 0 })
+    property int notificationLightPrograms: 0
+    function notificationLight(program) {
+        notificationLightProgram = program || { entries: [], brightness: 0 };
+        notificationLightPrograms++;
+    }
     // Back in an app another one opened ({returnToCaller}; the runtime's
     // back, a "launch" {returnTo}): the caller's card uid comes back to the
     // front, and fromUid, still open, goes behind it.
@@ -254,6 +266,15 @@ Item {
                  tab: a.tab !== undefined ? a.tab : 0, quickLaunch: a.quickLaunch || webQuickLaunch[a.title] || 0,
                  icon: a.icon, largeIcon: a.largeIcon || "", splashIcon: a.splashIcon || "", splashBackground: a.splashBackground || "",
                  web: true, main: a.main, noWindow: !!a.noWindow,
+                 // appinfo.json "type" (Rootfs::apps: "web" when it names
+                 // none), for the app's kind (AppKind.js).
+                 type: a.type || "",
+                 // Which of Palm's frameworks its start page loads ("mojo",
+                 // "enyo1", ""; shell/native/appframework.h), and where the
+                 // Marketplace installed it from (appKind: listInstalled's,
+                 // refreshInstalledKinds), for its kind (AppKind.js).
+                 framework: a.dir ? AppFramework.of(a.dir, a.mainFile || "") : "",
+                 appKind: _installedKinds[a.id] || "",
                  orientation: a.requestedWindowOrientation || "",
                  webAppId: a.appId || a.id, params: a.params || "", dir: a.dir || "",
                  // Apps the user installed can be deleted, launch points
@@ -286,7 +307,7 @@ Item {
     // and an install as it goes: installState "installing" | "failed" | "",
     // progress 0-100, pending (an app not installed yet: only its icon).
     function _launcherFields() {
-        return { page: "", dynamic: false, category: "", keywords: "", installed: false,
+        return { page: "", dynamic: false, category: "", keywords: "", installed: false, type: "", framework: "", appKind: "",
                  installState: "", progress: -1, pending: false, installReason: "",
                  exhibition: false, exhibitionTitle: "", tapToShare: false,
                  multipleInstances: false, size: 0, scope: "", developer: "", builtinVersion: "" };
@@ -338,6 +359,37 @@ Item {
             if (byId[list[k].id])
                 apps.append(_webEntry(list[k]));
         appsVersion++;
+        Qt.callLater(refreshInstalledKinds);
+    }
+
+    // ---- Where the Marketplace installed each app from ------------------------------
+    // The Marketplace's own record (org.webosphoenix.service.packages
+    // listInstalled: appKind, availability.kindOf's "phoenix", "legacy",
+    // "web", "native", "local") is each app's appKind: an App Museum or
+    // Preware app is a classic webOS app whatever its id (AppKind.js).
+    // Asked again as the apps change and when an install through it ends
+    // (_installStatus), once its record is saved. LsmWindowSource does the
+    // same on a device.
+    property var _installedKinds: ({})
+    function refreshInstalledKinds() {
+        lunaCall("luna://org.webosphoenix.service.packages/listInstalled", {}, function(reply) {
+            if (reply && reply.returnValue !== false && Array.isArray(reply.apps))
+                applyInstalledKinds(reply.apps);
+        });
+    }
+    // list: listInstalled's apps [{id, appKind}].
+    function applyInstalledKinds(list) {
+        var byId = {};
+        (list || []).forEach(function(a) {
+            if (a && a.id)
+                byId[String(a.id)] = String(a.appKind || "");
+        });
+        _installedKinds = byId;
+        for (var i = 0; i < apps.count; ++i) {
+            var e = apps.get(i), k = byId[e.appId] || "";
+            if (String(e.appKind || "") !== k)
+                apps.setProperty(i, "appKind", k);
+        }
     }
 
     function _installerRequest(type, payload) {
@@ -464,6 +516,7 @@ Item {
         var i = _entryIndex(id);
         if (payload.state === "installed") {
             delete all[id];
+            Qt.callLater(refreshInstalledKinds);
             if (i >= 0) {
                 if (apps.get(i).pending)
                     apps.remove(i);   // not installed after all (the list says)
@@ -650,6 +703,9 @@ Item {
         // A page gone lets go of what it held.
         if (win.gone)
             win.gone.connect(function() { source._pageGone(pageKey); });
+        // Loading anew (a reload, a refresh): the old document's indicators go.
+        if (win.loadStarted)
+            win.loadStarted.connect(function() { source._releaseIndicators(pageKey); });
         win.windowRequested.connect(function(request) { source._openWindow(appId, request, uid); });
         if (win.linkRequested)
             win.linkRequested.connect(function(url) { source.openLink(appId, uid, url); });
@@ -816,6 +872,11 @@ Item {
             // Behind: the caller's card keeps the front.
             else if (launched !== "" && behind && uid !== "" && uid === focusedUid)
                 cardFocusRequested(uid);
+        } else if (type === "certificateSites") {
+            // The certificate store changed (com.palm.certificatemanager):
+            // the sites it trusts now. A page view's Trust Always that the
+            // store no longer has asks again (PageViews.sitesChanged).
+            PageViews.sitesChanged(payload.sites || []);
         } else if (type === "browserData") {
             // The browser's Clear Cookies and Clear Cache (com.palm.browserServer):
             // the page views' profile (phoenix-sim's simBrowser).
@@ -889,7 +950,11 @@ Item {
             }
             notify(target, payload.title || "", payload.body || "", payload.params,
                    { tag: payload.tag ? String(payload.tag) : "", actions: payload.actions || null,
-                     group: payload.group ? String(payload.group) : "" });
+                     group: payload.group ? String(payload.group) : "",
+                     // The notification light (Phoenix): the sender's contact's
+                     // colour (Contacts' Light colour) and its kind.
+                     lightColor: payload.lightColor ? String(payload.lightColor) : "",
+                     lightKind: payload.lightKind ? String(payload.lightKind) : "" });
             if (payload.soundClass || payload.soundFile) {
                 var ns = _soundArgs(payload);
                 soundRequested(target, ns[0], ns[1], ns[2]);
@@ -987,8 +1052,10 @@ Item {
             // runtime.saveScreenshot could not store a capture.
             captureSaveFailed(String(payload.capture || ""));
         } else if (type === "erase") {
-            // The device was erased (com.palm.storage erase/EraseAll, Wipe;
-            // Settings' Full Erase): it restarts into First Use.
+            // The device was erased (org.webosphoenix.service.reset fullErase:
+            // Settings, the Full Erase chord, a policy's last try; the
+            // originals' com.palm.storage erase/EraseAll): it restarts into
+            // First Use.
             eraseRequested();
         } else if (type === "enterMSM") {
             // com.palm.storage diskmode/enterMSM, for the simulated storaged.
@@ -1702,6 +1769,7 @@ Item {
                 _headless[bootApps[i]] = _webWindow(bootApps[i], info.main, "");
         }
         _systemUiPage = _headless["com.palm.systemui"] || null;
+        refreshInstalledKinds();
         // Not when a demo scene or a test sets the scene up.
         if (bootAppsEnabled)
             for (var j = 0; j < launchAtBootApps.length; ++j)
@@ -1936,6 +2004,18 @@ Item {
                            proximity: payload.proximity | 0, alsDisabled: payload.alsDisabled | 0 };
             _holdsByPage = h;
             _sumHolds();
+        } else if (type === "newContent") {
+            // PalmSystem.addNewContentIndicator / removeNewContentIndicator:
+            // the notification light's requests (NotificationLight.qml),
+            // kept per page so they go with it (_releaseIndicators).
+            var id = String(payload.id || "");
+            var mine = (_indicatorsByPage[pageKey] || { appId: appId, ids: [] }).ids.filter(function (x) { return x !== id; });
+            if (payload.op !== "remove")
+                mine.push(id);
+            var all = Object.assign({}, _indicatorsByPage);
+            all[pageKey] = { appId: appId, ids: mine };
+            _indicatorsByPage = all;
+            newContentIndicator(appId, id, payload.op !== "remove");
         } else if (type === "vibrate") {
             var v = Object.assign({}, _vibrationsByPage);
             var ids = (v[pageKey] || []).filter(function (id) { return id !== payload.id; });
@@ -1950,7 +2030,25 @@ Item {
         return true;
     }
 
+    // pageKey -> {appId, ids}: the new-content indicators a page holds.
+    property var _indicatorsByPage: ({})
+    // A page gone, or loading anew, takes its indicators with it: the
+    // original kept a request per window, and a dashboard's page took its
+    // own back as it went (DashboardContent.js:84-86); LunaSysMgr cleared
+    // what was left once no dashboard remained
+    // (DashboardWindowManager.cpp:948-952).
+    function _releaseIndicators(pageKey) {
+        var held = _indicatorsByPage[pageKey];
+        if (!held)
+            return;
+        var all = Object.assign({}, _indicatorsByPage);
+        delete all[pageKey];
+        _indicatorsByPage = all;
+        for (var i = 0; i < held.ids.length; ++i)
+            newContentIndicator(held.appId, held.ids[i], false);
+    }
     function _pageGone(pageKey) {
+        _releaseIndicators(pageKey);
         if (_holdsByPage[pageKey]) {
             var h = Object.assign({}, _holdsByPage);
             delete h[pageKey];
@@ -3115,7 +3213,9 @@ Item {
             ongoing: false, progress: -1,
             tag: extra && extra.tag ? extra.tag : "",
             actions: acts ? JSON.stringify(acts) : "",
-            time: Date.now(), dashboardTitle: "", dashboardBody: ""
+            time: Date.now(), dashboardTitle: "", dashboardBody: "",
+            lightColor: extra && extra.lightColor ? extra.lightColor : "",
+            lightKind: extra && extra.lightKind ? extra.lightKind : ""
         }, extra && extra.group ? String(extra.group) : "");
     }
     // The app's notification of that tag, gone (replaced or taken back);

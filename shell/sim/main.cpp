@@ -30,6 +30,7 @@
 
 #include <QCommandLineParser>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QProcess>
 #include <QFile>
 #include <QFileInfo>
@@ -53,7 +54,11 @@
 
 #include <memory>
 
-#ifdef Q_OS_LINUX
+#ifdef Q_OS_UNIX
+#include <QSocketNotifier>
+#include <csignal>
+#include <fcntl.h>
+#include <sys/socket.h>
 #include <unistd.h>
 #endif
 
@@ -150,6 +155,76 @@ static void keepHiddenPagesRunning()
 }
 #endif
 
+#ifdef Q_OS_UNIX
+// SIGTERM (kill, xvfb-run, CI, scripts), SIGINT (Ctrl+C) and SIGHUP (the
+// terminal closed) quit the simulator as Device > Quit and --screenshot do:
+// app.exec() returns and main's locals go in order, the view and with it
+// the web profile before QApplication, which is when Qt WebEngine shuts
+// Chromium down and writes the pages' storage out (localStorage, the
+// runtime's db8 and settings). Left to the signals' default, the process
+// died with the latest writes not yet on disk, and the next start read
+// the old values (tools/test-storage-shutdown-sim.cjs). A handler may only
+// do async-signal-safe things, so it writes a byte to a socket the event
+// loop watches (Qt's "Calling Qt Functions From Unix Signal Handlers").
+// A second signal while quitting has its default effect.
+static int quitSignalFd[2] = { -1, -1 };
+
+static void quitOnSignal(int sig)
+{
+    const char c = char(sig);
+    const ssize_t written = ::write(quitSignalFd[0], &c, 1);
+    (void)written;
+}
+
+static void quitOnSignals(QCoreApplication *app)
+{
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, quitSignalFd) != 0) {
+        qWarning("phoenix-sim: no socket for SIGTERM, SIGINT and SIGHUP: they will stop it without saving");
+        return;
+    }
+    for (int fd : quitSignalFd) {
+        ::fcntl(fd, F_SETFD, FD_CLOEXEC);
+        ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+    }
+    static const int quitSignals[] = { SIGTERM, SIGINT, SIGHUP };
+    auto *notifier = new QSocketNotifier(quitSignalFd[1], QSocketNotifier::Read, app);
+    QObject::connect(notifier, &QSocketNotifier::activated, app, [notifier]() {
+        char c = 0;
+        while (::read(quitSignalFd[1], &c, 1) == 1) { }
+        notifier->setEnabled(false);
+        for (int sig : quitSignals)
+            std::signal(sig, SIG_DFL);
+        qInfo("phoenix-sim: %s: quitting", c == SIGINT ? "SIGINT" : c == SIGHUP ? "SIGHUP" : "SIGTERM");
+        QCoreApplication::quit();
+    });
+    struct sigaction action = {};
+    action.sa_handler = quitOnSignal;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESTART;
+    for (int sig : quitSignals)
+        ::sigaction(sig, &action, nullptr);
+}
+#endif
+
+// --screenshot: animations run on the clock, not a frame at a time.
+// Qt Quick's threaded render loop moves them on by one vsync interval
+// (16.7 ms) a frame, so on a slow renderer (llvmpipe on a busy machine,
+// a few frames a second) the lock screen's 200 ms fade took seconds and
+// the picture --delay waited for caught it half done. The simple driver
+// moves them on by the time that has passed, so --delay means what it
+// says. Only for screenshots: a person watching sees every frame.
+static void animateOnTheClockForScreenshots(int argc, char *argv[])
+{
+    for (int i = 1; i < argc; ++i) {
+        const QByteArray arg(argv[i]);
+        if (arg == "--screenshot" || arg.startsWith("--screenshot=")) {
+            if (!qEnvironmentVariableIsSet("QSG_USE_SIMPLE_ANIMATION_DRIVER"))
+                qputenv("QSG_USE_SIMPLE_ANIMATION_DRIVER", "1");
+            return;
+        }
+    }
+}
+
 int main(int argc, char *argv[])
 {
     // Built against Qt 6.8 or newer (CMakeLists.txt), and run with it: an
@@ -160,6 +235,7 @@ int main(int argc, char *argv[])
         return 1;
     }
     useBundledEmojiFont(argc, argv);
+    animateOnTheClockForScreenshots(argc, argv);
 #ifdef PHOENIX_HAVE_WEBENGINE
     // These must happen before the application object exists.
     keepHiddenPagesRunning();
@@ -168,6 +244,9 @@ int main(int argc, char *argv[])
 #endif
     // QApplication: the window's menu bar and toolbar are widgets.
     QApplication app(argc, argv);
+#ifdef Q_OS_UNIX
+    quitOnSignals(&app);
+#endif
 #if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0) && !defined(Q_OS_DARWIN)
     // Emoji presentation from the colour font, whatever the text font.
     QFontDatabase::addApplicationEmojiFontFamily(QStringLiteral("Noto Color Emoji"));
@@ -189,10 +268,10 @@ int main(int argc, char *argv[])
         .arg([] { QStringList ids; for (const QVariant &e : SimDevices::menuEntries()) ids << e.toMap().value(QStringLiteral("id")).toString(); return ids.join(QStringLiteral(", ")); }()), QStringLiteral("id"));
     QCommandLineOption zoomOpt(QStringLiteral("zoom"), QStringLiteral("Show the screen at this size on the monitor, from 0.1 to 1 (default: 1; with --device, what fits the monitor, and 1 with --screenshot so it saves the panel's exact pixels). The device's pixels and layout do not change."), QStringLiteral("factor"));
     QCommandLineOption adaptiveOpt(QStringLiteral("adaptive"), QStringLiteral("A phone or a tablet by the window's size (the default without --phone or --tablet): resize the window, or pick View > Device Size, and the shell switches between the layouts live, the apps running on."));
-    QCommandLineOption sceneOpt(QStringLiteral("scene"), QStringLiteral("Demo scene (sim.qml's scenes): locked, cards, stacks, longstack, reorder, maximized, heldcard, launcher, launcheredit, launchermenu, launchergroup, launchergroupopen, launchertabs, launcherinstall, wave, powermenu, hot, pin, emergency, firstuse, lowbattery, banner, notified, dashboard, notifystacks, notifystacksbar, notifystackslocked, drawer, capture, capturepreview, justtype, keyboard, clipstrip, assistant, assistantbird, assistantbirds, assistantbirdmoves, wakeword, wakewordlocked, modal, systemmenu, empty; followup, followupanswer, followuplater, followupaction, followupchat; airpods, airpodsbattery, airpodsmenu, airpodssettings, trackeralert; notice, noticealert; and assistant:<ask>|<ask>... to put those questions to the Assistant."), QStringLiteral("name"));
+    QCommandLineOption sceneOpt(QStringLiteral("scene"), QStringLiteral("Demo scene (sim.qml's scenes): locked, cards, stacks, longstack, reorder, maximized, heldcard, launcher, launcheredit, launchermenu, launchergroup, launchergroupopen, launchertabs, launcherinstall, wave, powermenu, hot, pin, emergency, firstuse, lowbattery, banner, notified, dashboard, notifystacks, notifystacksbar, notifystackslocked, drawer, capture, capturepreview, justtype, keyboard, clipstrip, assistant, assistantbird, assistantbirds, assistantbirdmoves, wakeword, wakewordlocked, modal, systemmenu, empty; followup, followupanswer, followuplater, followupaction, followupchat; airpods, airpodsbattery, airpodsmenu, airpodssettings, trackeralert; notice, noticealert; notificationlight (with --device clicks-communicator: the light on its side); and assistant:<ask>|<ask>... to put those questions to the Assistant."), QStringLiteral("name"));
     QCommandLineOption firstUseOpt(QStringLiteral("first-use"), QStringLiteral("Start with First Use, as on a new device (without it, First Use runs until it has been done once, unless --scene or --launch is given)."));
     QCommandLineOption shotOpt(QStringLiteral("screenshot"), QStringLiteral("Save a screenshot to FILE and exit."), QStringLiteral("file"));
-    QCommandLineOption delayOpt(QStringLiteral("delay"), QStringLiteral("Delay before the screenshot (default 1500 ms)."), QStringLiteral("ms"), QStringLiteral("1500"));
+    QCommandLineOption delayOpt(QStringLiteral("delay"), QStringLiteral("Delay before the screenshot, from when the start-up scene is on the screen (default 1500 ms)."), QStringLiteral("ms"), QStringLiteral("1500"));
     QCommandLineOption qmlOpt(QStringLiteral("qml-dir"), QStringLiteral("Directory containing sim.qml and the Phoenix modules."), QStringLiteral("dir"));
     QCommandLineOption repoOpt(QStringLiteral("repo-dir"), QStringLiteral("Checkout root holding runtime/rootfs.json and the web apps."), QStringLiteral("dir"));
     QCommandLineOption installedOpt(QStringLiteral("installed-dir"), QStringLiteral("Where apps the user installs go (default: the simulator's data folder, cryptofs/apps)."), QStringLiteral("dir"));
@@ -380,6 +459,19 @@ int main(int argc, char *argv[])
             scale = std::max(1.0, std::round(ppi / 180 * 4) / 4);
         }
     }
+    // A device with its keyboard under the screen (device-profiles.json
+    // "keyboard", in mm: the Clicks Communicator): the window holds the
+    // keyboard's drawing below the screen too (sim.qml, SimHardwareKeyboard),
+    // at the panel's own pixels per mm.
+    if (!device.isEmpty() && device.value(QStringLiteral("keyboard")).isObject()) {
+        const double ppmm = std::hypot(display.width(), display.height())
+            / device.value(QStringLiteral("diagonal")).toDouble(1) / 25.4;
+        const int keyboard = qRound(device.value(QStringLiteral("keyboard")).toObject().value(QStringLiteral("height")).toDouble() * ppmm);
+        if (size.height() == display.height())
+            size.rheight() += keyboard;
+        else
+            size.rwidth() += keyboard;
+    }
     // --zoom: the screen at a fraction of its size on the monitor (sim.qml
     // scales the device; the shell lays out at the device's pixels).
     double zoom = 1;
@@ -507,6 +599,14 @@ int main(int argc, char *argv[])
     // apps too: org.webosphoenix.dictation (Voice Dial).
     SimPty *simPty = nullptr;
     QJsonObject hostInfo{ { QStringLiteral("dictation"), true }, { QStringLiteral("assistant"), true } };
+    // The runtime refuses the Luna calls ls-hubd would (runtime/phoenix-runtime.js,
+    // "Bus permissions"); PHOENIX_BUS_PERMISSIONS=log only warns of them, for a
+    // developer whose app is not ready (docs/SIM-PARITY.md).
+    {
+        const QString busMode = qEnvironmentVariable("PHOENIX_BUS_PERMISSIONS");
+        if (busMode == QLatin1String("enforce") || busMode == QLatin1String("log") || busMode == QLatin1String("off"))
+            hostInfo.insert(QStringLiteral("busPermissions"), busMode);
+    }
 #ifdef PHOENIX_HAVE_WEBENGINE
     // The simulator starts the catalog service when the Marketplace asks
     // (the runtime's org.webosphoenix.simulator).
@@ -827,12 +927,50 @@ int main(int argc, char *argv[])
 
     if (parser.isSet(shotOpt)) {
         const QString file = parser.value(shotOpt);
-        QTimer::singleShot(parser.value(delayOpt).toInt(), &view, [&view, file]() {
+        const int delay = parser.value(delayOpt).toInt();
+        const auto shoot = [&view, file]() {
             const bool ok = view.grabWindow().save(file);
             if (!ok)
                 qCritical("Could not write %s", qPrintable(file));
             QCoreApplication::exit(ok ? 0 : 1);
+        };
+        // --delay counts from the scene, not from the start: once sim.qml
+        // has made the start-up's scene (sceneReady) and a frame with it
+        // is on the screen. From the start, a fresh HOME's first run on a
+        // software rasteriser (llvmpipe compiling its shaders) took the
+        // picture before the scene was there, on the lock screen. A frame
+        // that never comes (no screen) waits at most 10 s, a scene never
+        // made a minute.
+        const auto afterFrame = [&view, delay, shoot]() {
+            auto frame = std::make_shared<QMetaObject::Connection>();
+            auto started = std::make_shared<bool>(false);
+            const auto start = [frame, started, &view, delay, shoot]() {
+                if (*started)
+                    return;
+                *started = true;
+                QObject::disconnect(*frame);
+                QTimer::singleShot(delay, &view, shoot);
+            };
+            *frame = QObject::connect(&view, &QQuickWindow::frameSwapped, &view, start, Qt::QueuedConnection);
+            view.update();
+            QTimer::singleShot(10000, &view, start);
+        };
+        QTimer *poll = new QTimer(&view);
+        auto waited = std::make_shared<QElapsedTimer>();
+        waited->start();
+        poll->setInterval(50);
+        QObject::connect(poll, &QTimer::timeout, &view, [poll, waited, &view, afterFrame]() {
+            QObject *root = view.rootObject();
+            const QVariant ready = root ? root->property("sceneReady") : QVariant();
+            const bool timedOut = waited->elapsed() > 60000;
+            if (ready.isValid() && !ready.toBool() && !timedOut)
+                return;
+            if (timedOut)
+                std::fprintf(stderr, "phoenix-sim: --screenshot: the scene was not made in a minute; taking it anyway\n");
+            poll->stop();
+            afterFrame();
         });
+        poll->start();
     }
 
     return app.exec();

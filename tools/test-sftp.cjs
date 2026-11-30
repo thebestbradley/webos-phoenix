@@ -43,6 +43,12 @@ function loadPlaywright() {
 }
 
 const REPO = path.resolve(__dirname, "..");
+// The bus permissions (docs/SIM-PARITY.md): from the Files page it lists the accounts, as Accounts would, asks the
+// drives' service for a drive's quota and files, as the file manager's service does (it holds drives.files), and
+// for the server's host key, as the sign-in page in Accounts' card does (phoenix.drives.signin): calls that are
+// the test's, not the app's, so the app gets those groups for them here. The drives' package comes from the
+// Phoenix catalog through the Marketplace's page (servers.startPhoenixDevice), which holds what that needs.
+const BUS_GRANTS = {busGrants: {"org.webosphoenix.files": ["phoenix.accounts.list", "drives.files", "phoenix.drives.signin"]}};
 const servers = require(path.join(REPO, "apps/marketplace/service/test/servers.cjs"));
 const args = process.argv.slice(2);
 const tablet = args.includes("--tablet");
@@ -140,6 +146,11 @@ async function main() {
         }
     }
     const haveSshd = !!sshdPath() && !!which("ssh-keygen");
+    if (!haveSshd && process.env.CI) {
+        // CI installs it (.github/actions/setup): without it the real server's part would go quiet.
+        console.error("FAIL OpenSSH's sshd or ssh-keygen is not installed (apt install openssh-server): CI must run the real server's part");
+        process.exit(1);
+    }
     if (!haveSshd) console.log("note: OpenSSH's sshd is not installed (apt install openssh-server): only the demo server's part runs");
     const { chromium } = loadPlaywright();
     fs.mkdirSync(outDir, { recursive: true });
@@ -153,7 +164,7 @@ async function main() {
     // from it, as on a device; a sideload's own sign-in page is not framed
     // (rule C17 on the device, packagesservice.js checkSignInPage).
     const phoenix = await servers.startPhoenixDevice();
-    const rootfs = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port), "--installed-dir", installedDir,
+    const rootfs = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port), "--host-json", JSON.stringify(BUS_GRANTS), "--installed-dir", installedDir,
                                      ...phoenix.rootfsArgs], { stdio: "ignore" });
     const appUrl = (id, params, file) => `${origin}/usr/palm/applications/${id}/${file || "index.html"}` +
         (params ? "?launchParams=" + encodeURIComponent(JSON.stringify(params)) : "");

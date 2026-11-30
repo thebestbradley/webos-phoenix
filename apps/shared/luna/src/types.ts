@@ -161,6 +161,22 @@ export interface TimeZone {
 }
 
 /** Keys the Settings app reads and writes with get/setPreferences. */
+/** The kinds the notification light tells apart (NotificationLight.js). */
+export type NotificationLightKind = "missedCall" | "message" | "reminder" | "other" | "battery" | "charging";
+
+export interface NotificationLightPrefs {
+    /** Which kinds light it; charging is off unless true, the rest on unless false. */
+    patterns?: Partial<Record<NotificationLightKind, boolean>>;
+    /** appId -> "#rrggbb", in place of the colour taken from its icon. */
+    appColors?: Record<string, string>;
+    /** Dark from start to end ("HH:MM"; the end the next day when earlier). */
+    quietHours?: { enabled?: boolean; start?: string; end?: string };
+    /** Dark while Do Not Disturb (the ringer switch silent) is on. */
+    followDnd?: boolean;
+    /** Once charged: green, or off. */
+    chargedColor?: "green" | "off";
+}
+
 export interface SystemPreferences {
     timeFormat?: "HH12" | "HH24";
     useNetworkTime?: boolean;
@@ -184,6 +200,14 @@ export interface SystemPreferences {
     /** Phoenix: the project's system notices (docs/NOTICES.md) are shown;
      *  off, only critical ones (com.palm.update notices.js). On unless false. */
     phoenixAnnouncements?: boolean;
+    /** The notification light at all (LunaSysMgr's conf/defaultPreferences.txt; on unless false). */
+    LEDThrobberEnabled?: boolean;
+    /** Notifications light it while the screen is off (LunaSysMgr's Preferences.cpp:577-582; on unless false). */
+    BlinkNotifications?: boolean;
+    /** What Screen & Lock wrote for BlinkNotifications before it took the original's name. */
+    blinkNotifications?: boolean;
+    /** Phoenix: the notification light (Settings > Screen & Lock > Notification light; the shell's NotificationLight.js). */
+    notificationLight?: NotificationLightPrefs;
     /** Phoenix: a notification's sound again every `minutes` until it is seen; apps set false are left out. */
     notificationRepeat?: { enabled?: boolean; minutes?: number; apps?: Record<string, boolean> };
     /** Phoenix: seconds until the screen turns off. */

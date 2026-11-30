@@ -24,7 +24,17 @@
 //      the app gets the device's copy and where it came from;
 //   7. a big upload: its progress in the notification area's ongoing
 //      activities, then cleared;
-//   8. offline: the drive's folder says it cannot be reached, with Try Again.
+//   8. offline: the drive's folder says it cannot be reached, with Try Again;
+//   9. Google Drive asks what Phoenix may see ("Files you open with
+//      Phoenix", "All your Drive", which Google must approve first); with
+//      the first, Google's sign-in asks for drive.file with its Picker, the
+//      account keeps the choice, and Files shows the picked picture only;
+//  10. from the account, Change what Phoenix may see starts at its choice and
+//      picks more, the account staying signed in; a Google Form opens in the
+//      browser; removing the account removes the device's copies of its files;
+//  11. WebDAV and S3 (MinIO): a wrong password says so, the right one signs
+//      in; a file put on the server shows at Refresh, a folder made in Files
+//      is on the server; Remove Account in Accounts takes the drive away.
 //
 //   node tools/test-drives.cjs [--phone] [--out DIR]
 //
@@ -43,6 +53,9 @@ function loadPlaywright() {
 }
 
 const REPO = path.resolve(__dirname, "..");
+// The bus permissions (docs/SIM-PARITY.md): it asks the drives' service for a provider from the Files page, as Accounts' sign-in page does, calls that are
+// the test's, not the app's, so the app gets those groups for them here.
+const BUS_GRANTS = {busGrants: {"org.webosphoenix.files": ["phoenix.drives.signin"]}};
 const servers = require(path.join(REPO, "apps/marketplace/service/test/servers.cjs"));
 const { createFakeDrives } = require(path.join(REPO, "apps/connectors/drives/service/test/fake-drives.cjs"));
 const args = process.argv.slice(2);
@@ -103,7 +116,7 @@ async function main() {
     fs.mkdirSync(path.join(device, "etc/palm/phoenix"), { recursive: true });
     fs.writeFileSync(path.join(device, "etc/palm/phoenix/servers.json"), JSON.stringify(serversJson));
     const rootfs = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port), "--installed-dir", installedDir,
-                                     "--extra-rootfs", device, "--host-json", JSON.stringify({ marketplaceCatalog: true }), "--no-tcp"], { stdio: "ignore" });
+                                     "--extra-rootfs", device, "--host-json", JSON.stringify(Object.assign({ marketplaceCatalog: true }, BUS_GRANTS)), "--no-tcp"], { stdio: "ignore" });
     const appUrl = (id, params, file) => `${origin}/usr/palm/applications/${id}/${file || "index.html"}` +
         (params ? "?launchParams=" + encodeURIComponent(JSON.stringify(params)) : "");
     let browser;
@@ -419,6 +432,165 @@ async function main() {
         await files.click("[data-testid=retry]");
         await files.waitForSelector("[data-testid=empty]", { timeout: 15000 }).catch(() => {});
         check(await files.locator("[data-testid=folder-error]").count() === 0, "online again: Try Again lists the folder");
+
+        // ---- 9. Google Drive: what Phoenix may see, chosen at sign-in -------------------------------------
+        await accounts.evaluate((c) => localStorage.setItem("phoenix:systemConfig:drives/clients.json", JSON.stringify({ dropbox: c.dropbox, googledrive: c.googledrive })),
+                                fake.clients());
+        const GD = "com.webosphoenix.drive.googledrive";
+        w = await wizardOf(GD);
+        const choices = await w.evaluate(() => enyo.$.drivesWizard.$.access.items.map((i) => i.caption));
+        check(JSON.stringify(choices) === JSON.stringify(["Files you open with Phoenix", "All your Drive"]),
+              "Google Drive asks what Phoenix may see: " + choices.join(" / "));
+        check(/sees only the files it saves to your Drive and the ones you pick/.test(await w.locator(".drives-access-help").textContent()),
+              "... Files you open with Phoenix (the default) says what it means");
+        await w.evaluate(() => { const d = enyo.$.drivesWizard; d.$.access.setValue("drive"); d.accessChanged(); });
+        check(/Google must approve Phoenix for this before it works for everyone/.test(await w.locator(".drives-access-help").textContent()),
+              "... All your Drive says Google must approve Phoenix first");
+        await shot(accounts, "19-googledrive-choice");
+        await w.evaluate(() => { const d = enyo.$.drivesWizard; d.$.access.setValue("drive.file"); d.accessChanged(); });
+        // The person picks a picture of theirs in Google's Picker (the stand-in's choice).
+        fake.gd.picks = [fake.trees.googledrive.byPath("/Photos/lake.png").id];
+        await tapSignIn(w);
+        const gdPage = await until(() => accounts.frames().find((f) => f.url().indexOf(fake.origin + "/oauth/googledrive/authorize") === 0), 15000);
+        const asked = gdPage && new URL(gdPage.url()).searchParams;
+        check(!!asked && asked.get("scope") === "https://www.googleapis.com/auth/drive.file" && asked.get("trigger_onepick") === "true",
+              "Google's sign-in asks for drive.file, with the Picker (trigger_onepick)");
+        if (gdPage) { await gdPage.waitForSelector("#allow"); await gdPage.click("#allow"); }
+        const create3 = accounts.locator(".enyo-button:visible, .enyo-custom-button:visible", { hasText: "Create Account" }).first();
+        await create3.waitFor({ timeout: 20000 }).catch(() => {});
+        await create3.click().catch(() => {});
+        const gdAcct = await until(async () => (await luna(accounts, "luna://com.palm.service.accounts/listAccounts", { templateId: GD })).results[0], 10000);
+        const gdCreds = gdAcct && await luna(accounts, "luna://com.palm.service.accounts/readCredentials", { accountId: gdAcct._id, name: "common" });
+        check(gdAcct && gdAcct.username === "phoenix@gdrive.test" && gdCreds.credentials.settings && gdCreds.credentials.settings.access === "drive.file",
+              "the Google Drive account keeps its choice (drive.file)");
+        const gdList = gdAcct && await until(async () => { const l = await luna(files, "luna://org.webosphoenix.filemanager/list", { path: "/media/drives/" + gdAcct._id });
+                                                             return l.returnValue && l; }, 10000);
+        check(gdList && JSON.stringify(gdList.entries.map((e) => e.name)) === JSON.stringify(["lake.png"]),
+              "Files: the picked picture, not the rest of the person's Drive (" + (gdList && gdList.entries.map((e) => e.name).join(", ")) + ")");
+        await files.goto(appUrl("org.webosphoenix.files", { path: "/media/drives/" + (gdAcct && gdAcct._id) }));
+        await files.waitForSelector("[data-testid='file-lake.png']", { timeout: 15000 }).catch(() => {});
+        await shot(files, "20-googledrive-files");
+
+        // ---- 10. Google Drive from the account: more picked, a Form, the account removed -------------------
+        // Change what Phoenix may see: the account's sign-in page again (as
+        // Accounts opens it, mode "modify"); it starts at the account's choice.
+        const gdId = gdAcct && gdAcct._id;
+        const survey = fake.trees.googledrive.add(fake.trees.googledrive.mkdirp("/Forms").id, "Survey", "file", Buffer.alloc(0));
+        survey.mime = "application/vnd.google-apps.form";
+        const modify = await context.newPage();
+        await modify.goto(appUrl("org.webosphoenix.drives", { mode: "modify", account: gdAcct, template: { templateId: GD, loc_name: "Google Drive" } },
+                                 "accounts/wizard.html"));
+        await modify.waitForFunction(() => !!(window.enyo && enyo.$.drivesWizard && enyo.$.drivesWizard.info), null, { timeout: 15000 });
+        check(await modify.evaluate(() => enyo.$.drivesWizard.$.access.getValue()) === "drive.file" &&
+              /CHANGE WHAT PHOENIX MAY SEE/.test(await modify.evaluate(() => document.body.innerText)),
+              "Change what Phoenix may see: the page starts at the account's choice (Files you open with Phoenix)");
+        await modify.evaluate(() => { window.__result = null; enyo.$.drivesWizard.$.crossAppResult.sendResult = (r) => { window.__result = r; }; });
+        fake.gd.picks = [fake.trees.googledrive.byPath("/Photos/hills.png").id, survey.id];
+        const revokedBefore = fake.revoked || 0;
+        await tapSignIn(modify);
+        const gdPage2 = await until(() => modify.frames().find((f) => f.url().indexOf(fake.origin + "/oauth/googledrive/authorize") === 0), 15000);
+        if (gdPage2) { await gdPage2.waitForSelector("#allow"); await gdPage2.click("#allow"); }
+        const again = await until(() => modify.evaluate(() => window.__result), 20000);
+        check(again && again.returnValue && again.credentials.common.settings.access === "drive.file", "signed in again from the account: more picked in Google's Picker");
+        // What Accounts does with it (writeCredentials), from Accounts' page: Files may not write an
+        // account's credentials (the bus permissions: com.palm.service.accounts' writeCredentials is
+        // Accounts'), then Files.
+        if (again) {
+            const wrote = await luna(accounts, "luna://com.palm.service.accounts/writeCredentials", { accountId: gdId, credentials: again.credentials });
+            check(wrote && wrote.returnValue, "Accounts keeps the new key (writeCredentials" + (wrote && wrote.returnValue ? "" : ": " + JSON.stringify(wrote)) + ")");
+        }
+        await modify.close();
+        const gdList2 = await until(async () => { const l = await luna(files, "luna://org.webosphoenix.filemanager/list", { path: "/media/drives/" + gdId });
+                                                   return l.returnValue && l.entries.length === 3 && l; }, 10000);
+        check(gdList2 && JSON.stringify(gdList2.entries.map((e) => e.name).sort()) === JSON.stringify(["Survey", "hills.png", "lake.png"]) &&
+              (fake.revoked || 0) === revokedBefore,
+              "... and the account stays signed in (the old key forgotten, not revoked: Google would end the new one too): " +
+              (gdList2 ? gdList2.entries.map((e) => e.name).join(", ") : "nothing listed"));
+        // A Google Form: it opens in the browser, not as an empty file.
+        await files.goto(appUrl("org.webosphoenix.files", { path: "/media/drives/" + gdId }));
+        await files.waitForSelector("[data-testid='file-Survey']", { timeout: 15000 });
+        await files.evaluate(() => {
+            window.__opened = [];
+            window.__phoenixRuntime.services["com.webos.applicationManager"]["/open"] = (p, reply) => { window.__opened.push(p.target); reply({ returnValue: true }); };
+        });
+        await files.click("[data-testid='file-Survey']");
+        const formOpened = await until(() => files.evaluate(() => window.__opened[0]), 8000);
+        check(formOpened === "https://drive.google.com/file/d/" + survey.id + "/view", "a Google Form opens in the browser, on its Google Drive page (" + formOpened + ")");
+        await shot(files, "21-googledrive-form");
+        // Removed in Accounts: the device's copies of its files go.
+        const gdOpened = await luna(files, "luna://org.webosphoenix.filemanager/open", { path: "/media/drives/" + gdId + "/lake.png" });
+        check(gdOpened.returnValue && gdOpened.path.indexOf("/media/internal/.phoenix/drive-cache/" + gdId + "/") === 0, "a picture of the drive opened: its copy on the device");
+        // Removed as Accounts removes it (deleteAccount is Accounts', not Files').
+        const removed = await luna(accounts, "luna://com.palm.service.accounts/deleteAccount", { accountId: gdId });
+        check(removed && removed.returnValue, "Accounts removes the Google Drive account" + (removed && removed.returnValue ? "" : " (" + JSON.stringify(removed) + ")"));
+        const copyGone = await until(async () => (await luna(files, "luna://org.webosphoenix.filemanager/stat", { path: gdOpened.path })).returnValue === false, 10000);
+        const index = await luna(files, "luna://org.webosphoenix.filemanager/read", { path: "/media/internal/.phoenix/drive-cache/index.json" });
+        check(copyGone && !(index.data || "").includes("/" + gdId + "/"), "the account removed: the device's copies of its files are gone, and their index lines");
+
+        // ---- 11. WebDAV and S3: a wrong password, the right one, both ways, Remove Account ------------------
+        // As a person goes: the fields filled, Sign In tapped; the drive in
+        // Files (a change on the server shows at Refresh, a folder made here
+        // is on the server); removed in Accounts with its own Remove Account.
+        const kinds = [
+            { templateId: "com.webosphoenix.drive.webdav", name: "WebDAV", fields: { server: fake.origin + "/remote.php/dav/files/phoenix/", username: fake.users.dav.user },
+              password: fake.users.dav.password, onServer: (n) => !!fake.trees.dav.byPath("/" + n),
+              addOnServer: (n) => { const t = fake.trees.dav; const id = t.newId(); t.nodes.set(id, { id, name: n, parent: t.root.id, type: "file", bytes: Buffer.from("hi"), mtime: Date.now(), version: 1 }); } },
+            { templateId: "com.webosphoenix.drive.s3", name: "S3", preset: "minio",
+              fields: { server: fake.origin, region: fake.users.s3.region, bucket: fake.users.s3.bucket, username: fake.users.s3.accessKeyId },
+              password: fake.users.s3.secretAccessKey, onServer: (n) => [...fake.s3keys.keys()].some((k) => k.indexOf(n + "/") === 0),
+              addOnServer: (n) => fake.s3keys.set(n, { bytes: Buffer.from("hi"), mtime: Date.now() }) }
+        ];
+        for (const k of kinds) {
+            w = await wizardOf(k.templateId);
+            const fill = (password) => w.evaluate(([f, p, preset]) => {
+                const d = enyo.$.drivesWizard;
+                if (preset) { d.$.preset.setValue(preset); d.presetChanged(); }
+                Object.keys(f).forEach((n) => d.$[n].setValue(f[n]));
+                d.$.password.setValue(p);
+                d.fieldChanged();
+            }, [k.fields, password, k.preset || null]);
+            const shownError = () => w.evaluate(() => enyo.$.drivesWizard.$.errorBox.getShowing() ? enyo.$.drivesWizard.$.errorMessage.getContent() : "");
+            await fill("not-the-password");
+            await tapSignIn(w);
+            const said = await until(shownError, 15000);
+            check(/credentials you entered are incorrect/.test(said || ""), k.name + ": a wrong password says so (" + said + ")");
+            await shot(accounts, "22-" + k.name + "-wrong-password");
+            await fill(k.password);
+            await tapSignIn(w);
+            const create3 = accounts.locator(".enyo-button:visible, .enyo-custom-button:visible", { hasText: "Create Account" }).first();
+            await create3.waitFor({ timeout: 20000 }).catch(() => {});
+            await create3.click().catch(() => {});
+            const acc = await until(async () => (await luna(accounts, "luna://com.palm.service.accounts/listAccounts", { templateId: k.templateId })).results[0], 10000);
+            if (!check(!!acc, k.name + ": the right one makes the account")) continue;
+            await files.goto(appUrl("org.webosphoenix.files", { path: "/media/drives/" + acc._id }));
+            await files.waitForSelector("[data-testid='file-Photos']", { timeout: 15000 }).catch(() => {});
+            check(await files.locator("[data-testid='file-Photos']").count() === 1, k.name + ": its folders in Files");
+            k.addOnServer("from-the-server.txt");
+            await files.click("[data-testid=menu]");
+            await files.click(`.pui-menu-item:has-text("Refresh")`);
+            await files.waitForSelector("[data-testid='file-from-the-server.txt']", { timeout: 15000 }).catch(() => {});
+            check(await files.locator("[data-testid='file-from-the-server.txt']").count() === 1, k.name + ": a file put on the server shows at Refresh");
+            await files.click("[data-testid='new']");
+            await files.click(`.pui-menu-item:has-text("New Folder")`);
+            await files.waitForSelector("[data-testid='name-dialog']");
+            await files.fill("[data-testid='name-field']", "Made on Phoenix");
+            await files.click("[data-testid='name-ok']");
+            check(!!(await until(() => k.onServer("Made on Phoenix"), 15000)), k.name + ": a folder made in Files is on the server");
+            await shot(files, "23-" + k.name + "-files");
+            // Accounts: the account, Remove Account, and its confirmation.
+            await accounts.goto(appUrl("com.palm.app.accounts"));
+            await accounts.getByText(acc.alias || k.name, { exact: false }).first().click({ timeout: 15000 });
+            const removeButtons = accounts.locator(".enyo-button:visible, .enyo-custom-button:visible", { hasText: "Remove Account" });
+            await removeButtons.first().click({ timeout: 15000 });
+            await accounts.waitForFunction(() => document.querySelectorAll(".enyo-button, .enyo-custom-button").length > 0);
+            await until(async () => (await removeButtons.count()) > 1, 5000);
+            await removeButtons.last().click();
+            check(!!(await until(async () => !(await luna(accounts, "luna://com.palm.service.accounts/listAccounts", { templateId: k.templateId })).results.length, 10000)),
+                  k.name + ": Remove Account in Accounts removes it");
+            const drivesNow = await luna(files, "luna://org.webosphoenix.filemanager/list", { path: "/media/drives" });
+            check(drivesNow.returnValue && !(drivesNow.entries || []).some((e) => e.path.indexOf(acc._id) >= 0),
+                  k.name + ": its drive is gone from Files (" + (drivesNow.entries || []).map((e) => e.name).join(", ") + ")");
+        }
 
         check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.slice(0, 3).join(" | ") : ""));
     } finally {

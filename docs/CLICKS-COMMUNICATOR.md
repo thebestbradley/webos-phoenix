@@ -1,0 +1,370 @@
+# Clicks Communicator (and Minimal Phone 2): the first target
+
+The owner, 29 November 2026: the Clicks Communicator "will have an unlocked
+bootloader upon request ... this is the golden device for webOS". A
+hardware-keyboard phone with a notification light is the closest thing to a
+Palm Pre made today, so it moves to the top of every device list
+([HARDWARE.md](HARDWARE.md#first-targets)). Phoenix will be as ready as it
+can be by the time units ship. A tablet goes on in parallel
+([below](#the-tablet-in-parallel)).
+
+The facts below were checked on 29 November 2026. Each claim has its source;
+anything not confirmed says so.
+
+## Where it stands
+
+| | |
+| --- | --- |
+| Shipping | **Not yet.** Clicks' 20 November update: circuit-board materials arrive late December, assembly starts early January, and **deliveries start late January 2027**. About two-thirds of orders ship before Chinese New Year and the rest at the end of February. New orders ship in Q2 2027 ([update](https://discover.clicks.tech/communicator-manufacturing-update); [9to5Google](https://9to5google.com/2026/11/20/clicks-communicator-minor-timeline-delay/)) |
+| Price | $649; $499 for pre-orders until 1 October 2026 ([clicksphone.com](https://clicksphone.com/communicator)) |
+| Bootloader | **Unlockable through Clicks.** Clicks' CEO has said a buyer can order an unlocked device and Clicks will provide a code to unlock the bootloader, which may affect the warranty (the owner, 29 November 2026). Reddit users report that Clicks support confirmed this by email; other user reports are on [Lemmy](https://l.hostux.net/post/1054965) and the [/e/OS forum](https://community.e.foundation/t/clicks-communicator/78653). Clicks' own pages don't describe the process yet, nor whether we can relock with our own verified-boot keys. The owner's decision: go ahead on this; a Linux port of the SoC widens support anyway |
+| Kernel source | Not published; no developer program yet |
+| FCC | Clicks' grantee code is 2BVEP. Only the Power Keyboard accessory is filed; the phone isn't yet ([fccid.io](https://fccid.io/2BVEP)) |
+
+## The hardware
+
+From [clicksphone.com/communicator](https://clicksphone.com/communicator)
+unless marked otherwise.
+
+| Part | What it is | What Phoenix needs |
+| --- | --- | --- |
+| SoC | MediaTek **Dimensity 8300** (MT6897; MediaTek's IoT name MT8883), 4 nm | The port: [below](#the-port) |
+| Memory | 12 GB RAM; 256 GB storage, microSD up to 2 TB | — |
+| Screen | 4.03" AMOLED, 1080×1200 (nearly square) | A device profile; the phone layout checked at this shape |
+| GPU | Mali-G615 | Mesa's panthor (works on the same SoC on mainline) |
+| Keyboard | Physical, backlit; QWERTY, QWERTZ, AZERTY, Korean and Arabic. **The key surface is touch-sensitive**: swiping across the keys scrolls ([TechCrunch](https://techcrunch.com/2026/01/02/clicks-debuts-its-own-take-on-the-blackberry-smartphone-plus-a-79-snap-on-mobile-keyboard/)). Its interface (I2C, HID, a microcontroller) is unknown | [Keyboard and touch surface](#1-keyboard-and-touch-surface) |
+| Fingerprint | In the space bar; type and vendor unknown | [Fingerprint](#3-fingerprint) |
+| Signal Light | A notification light on the side, with colours and patterns per contact or app ([TechCrunch](https://techcrunch.com/2026/01/02/clicks-debuts-its-own-take-on-the-blackberry-smartphone-plus-a-79-snap-on-mobile-keyboard/)) | [Notification light](#2-the-notification-light) |
+| Keys | Prompt Key (hold to dictate), Clicks Key (shortcuts), and a kill switch that can be set to do-not-disturb, airplane mode or turning the light off ([milestones](https://discover.clicks.tech/new-hardware-and-software-milestones-communicator)) | [Keys and switch](#4-the-keys-and-the-switch) |
+| Radio | 5G, LTE, WCDMA and GSM on wide bands; nano-SIM plus eSIM, both active at once; NFC; Wi-Fi 6 (6E per [Wikipedia](https://en.wikipedia.org/wiki/Clicks_Communicator)), Bluetooth 5.4 | Telephony: [the port](#the-port) |
+| Other | 50 MP rear camera with OIS, 24 MP front; 4,350 mAh battery, Qi2, USB-C, 3.5 mm jack; swappable back covers | — |
+| Stock | Android 17, with updates promised to Android 20 and 5 years of security patches | Halium on Clicks' Android build |
+
+## The port
+
+The Dimensity 8300's built-in modem speaks MediaTek's CCCI protocol, which
+only the vendor kernel has. Mainline Linux has drivers only for MediaTek's
+PCIe modem modules (`t7xx`). So:
+
+1. **Halium first** (tier c, [HARDWARE.md](HARDWARE.md#c-android-devices-through-halium)).
+   Phoenix runs on Clicks' Android kernel and vendor drivers through
+   libhybris. That gets calls, data, cameras, the fingerprint reader and
+   sensors through Android's own drivers. MediaTek phones already run Linux
+   this way: the Volla Quintus (Dimensity 7050) runs Ubuntu Touch, with
+   calls and fingerprint through Android's drivers
+   ([devices.ubuntu-touch.io](https://devices.ubuntu-touch.io/device/algiz)).
+   It needs Clicks' kernel source and a Treble-compliant build (likely on
+   Android 17, not confirmed). Phoenix first applies
+   ([LUNEOS.md](LUNEOS.md)): LuneOS's Halium pieces fill gaps only where
+   Phoenix has none.
+2. **Mainline later, if it gets there.** A hobbyist runs mainline Linux on
+   the Lenovo Xiaoxin Pad Pro 12.7 (TB375FC), which has the same SoC. Display,
+   GPU (panthor), Wi-Fi, Bluetooth, audio, charging and suspend work; cameras,
+   fingerprint and USB host don't. That's 182 patches, one merged so far
+   ([buntos-TB375FC](https://github.com/ducdx86/buntos-TB375FC)). Without a
+   modem driver, mainline means a phone with no calls, so it waits.
+
+**One port, two phones (the owner, 29 November 2026):** the **Minimal Phone
+2** is a target alongside the Communicator, because it is "basically the same
+phone":
+- the same Dimensity 8300;
+- a QWERTY keyboard under a 3.92" 1080×1240 AMOLED (90 Hz);
+- 12 GB for units ordered in the Kickstarter and pre-orders, 8 GB after
+  (12 GB on the 512 GB model);
+- unlockable, per its Kickstarter FAQ;
+- shipping 1-8 February 2027, per the maker
+  ([minimalcompany.com](https://minimalcompany.com/products/minimal-phone-2),
+  29 November 2026), a week or two after the Communicator's first deliveries.
+
+Its keyboard is "touch-capacitive" and "can also detect touch" (the maker's
+page); whether a swipe scrolls, and how the touch reaches the system, isn't
+said.
+
+The Halium port, the keyboard work and the simulator profile serve both, and
+`--device minimal-phone-2` gets its own profile. Its touch surface,
+fingerprint reader and notification light are unconfirmed, so each feature
+is switched on per device in `device.json`. The Lenovo TB375FC tablet shares
+the SoC as well.
+
+| Subsystem | Verdict, 29 Nov 2026 |
+| --- | --- |
+| Bootloader unlock | An unlock code from Clicks, per its CEO (warranty may be affected); the process isn't published yet |
+| Boot, display, GPU | Halium: needs porting. Mainline: works on the same SoC's tablet |
+| Wi-Fi, Bluetooth | Needs porting |
+| Modem | Halium: needs porting, feasible. Mainline: blocked |
+| Keyboard keys | Unknown, likely plain evdev |
+| Touch surface | Unknown |
+| Notification light | Needs porting; Linux's multicolour LED class fits |
+| Fingerprint | Halium: through Android's driver. Mainline: blocked (the reader is tied to the vendor's secure enclave) |
+| Cameras | Halium only |
+
+## What Phoenix builds now, before the phone ships
+
+All three missing features are built and tested in the simulator first, the
+way everything else is (`--device clicks-communicator`). Then each needs only
+its backend when hardware arrives.
+
+### 1. Keyboard and touch surface
+
+- **The device profile:** the 4.03" 1080×1200 screen, a hardware keyboard
+  that is always present, so the on-screen keyboard stays away (GAPS V8), and
+  Clicks' layouts.
+- **The touch surface:** a swipe across the keys scrolls the page, and moves
+  the cursor in a text field. The same swipe through card view moves between
+  cards, as `TrackpadSwipe.qml` does for a trackpad. A tap is still a key.
+- **Webos's own keyboard behaviours:**
+  - the Pre's Orange/Sym keys and Just Type from the first key pressed
+    (feature inventory);
+  - copy, paste and select with the keyboard;
+  - the backlight following the screen and the ambient light.
+- **Backend:** evdev, whatever the interface turns out to be. The touch
+  surface is read as a pointer or scroll device, and the code maps it to
+  gestures.
+
+**Built (29 November 2026, `cloud/clicks-keyboard`).** In the simulator,
+tested; the device side is written and waits for units (GAPS V11).
+
+- **The profile:** `--device clicks-communicator`
+  (`meta-phoenix/recipes-phoenix/phoenix-device-config/files/`,
+  `clicks-communicator/device.json`; HARDWARE.md, "Device profiles"): the
+  panel 1080x1200 at 4.03", ~401 ppi, so density 2.25 by the shell's rule
+  (`Theme.densityFor`, as every profile), 480x533 legacy pixels in the phone
+  layout; 8 cores, 12 GB; the gesture bar on (no Home button); no corner or
+  cutout data, which the profile's notes say. The phone layout at this
+  nearly square shape needed no change: the status bar, a four-column
+  launcher, the cards, the dashboard and Just Type's field all fit.
+- **The keyboard:** `hardwareKeyboard.builtIn`, so it is always attached
+  and a field never brings the virtual keyboard up by itself (its button
+  above the gesture bar still does); Clicks' five layouts listed (QWERTY,
+  QWERTZ and AZERTY are the keyboard layer's; Korean and Arabic need an
+  input method it lacks). The simulator draws the keyboard under the
+  screen (`SimHardwareKeyboard.qml`, Phoenix's own drawing): a click types a
+  key through the platform's queue, as the keyboard does.
+- **The touch surface** (`KeySurface.qml`, one component for both kinds):
+  past 3 mm (half a key's pitch) a swipe locks to an axis; up or down it
+  scrolls what has the focus, with momentum after a flick (0.998 a ms,
+  UIScrollView's normal deceleration; a finger held still 40 ms before it
+  lifts makes no flick, as Android's VelocityTracker assumes then); sideways in a text field it moves the
+  cursor a character every 1.6 mm (a quarter key, as GAPS V4's cursor
+  control), selecting with Shift held; in card view sideways it moves
+  between the cards through `TrackpadSwipe`, and up or down does nothing. A
+  key pressed or held before the swipe locks makes the touch a key press;
+  once locked, the keyboard's keys are dropped until 150 ms after it ends,
+  so a swipe never types and a press never scrolls. The gain is 2.5 screen
+  mm per surface mm: a swipe across the ~25 mm of keys moves the content
+  about a screen.
+- **Backend:** `KeySurfaceInput` (Phoenix.Native) opens the evdev node
+  device.json's `keySurface.name` names, as a wheel (`REL_WHEEL` /
+  `REL_HWHEEL`, their high-resolution forms preferred) or a touch surface
+  (`ABS_MT_*` slot 0, or `ABS_X`/`ABS_Y` with `BTN_TOUCH`, in mm by the
+  kernel's resolution or `unitsPerMm`), grabbed so the compositor does not
+  make it a pointer. The name is empty until units ship; then it is one line
+  in device.json. The scroll reaches an app as a wheel event on its window
+  (the simulator's web view; on a device the app's Wayland surface,
+  `LsmWindowSource.scrollTarget`, not run). On a device the shell's own
+  keyboard is not the input method (maliit-server's is), so the shell
+  learns of an app's text field from luna-surfacemanager's input method
+  (`compositor.inputMethod.methods[displayId]`: `active` while an app's
+  `wl_text_model` is, `targetSurfaceItem` its surface;
+  `waylandtextmodel.cpp:140-212`), as `LsmWindowSource.inputFocusChanged`;
+  the cursor's arrows go to that surface with their evdev keycodes, a Shift
+  pressed around them to select (`LsmWindowSource.sendInputKey`; not run).
+- **webOS's keyboard:** Orange is the keyboard's Alt and Sym its Control, as
+  the Pre's (`WindowServer.cpp:619-625`, `PreKeymap.h:42`); Clicks' 123 key
+  is the Orange key (`orangeKey: "alt"`), and Sym has no known key yet
+  (`symKey: ""`). Shift and Orange latch for one key and lock pressed twice
+  (the Pre's, and Clicks' own guide for the 123 key); Shift latches on every
+  built-in keyboard, one with no Orange key known too (the Minimal Phone
+  2's), and a latched Shift shifts every key as a held one (Shift then `.`
+  is `>`); Orange types each
+  key's alternate (`hardwareKeyboard.alternates`; the simulator's legends
+  are Phoenix's own, after BlackBerry's, until Clicks' are known); Sym
+  alone shows the virtual keyboard's symbols, where the Pre's opened
+  WebKit's symbol picker; Shift or Orange pressed in card view or the
+  launcher opens Just Type at once (`OverlayWindowManager.cpp:981-985`),
+  and any letter did already.
+- **The backlight:** `phoenix-devices` lights the LED named in
+  `keyboardBacklight`, or any `*kbd_backlight`, as luna-sysmgr lit the
+  Pre's keypad (`DisplayManager::getKeypadBrightness`,
+  `DisplayManager.cpp:2098-2137`): at the display's maximum brightness,
+  less on a low battery without a charger, off while the display is dimmed
+  or off, in dock mode and outdoors. The simulator's drawing goes dark with
+  the screen. Following the ambient light more finely than "outdoors" is
+  left.
+- **The Minimal Phone 2** (same SoC; the owner, 29 November 2026) has a
+  profile beside it, `--device minimal-phone-2`: 3.92" 1080x1240, ~420 ppi,
+  density 2.25; a built-in QWERTY keyboard drawn with the same component;
+  no `keySurface` until its touch-capacitive keys are understood
+  (HARDWARE.md, "Device profiles").
+- **Left for hardware:** the surface's evdev name and kind, the keys
+  Orange and Sym send, Clicks' printed Orange legends, and how the panel is
+  mounted (`compositor.env` assumes upright); then a run on the device.
+
+### 2. The notification light
+
+webOS had this: the LED throbber and Blink Notifications
+(luna-sysmgr `Src/base/CoreNaviLeds.cpp`, `conf/defaultPreferences.txt`
+`LEDThrobberEnabled` and `BlinkNotifications`). It is an open item in the
+[feature inventory](spec/feature-inventory.md). Phoenix brings it back and
+goes further:
+
+- **The original first:** a pulse while the phone is asleep with unread
+  notifications, and the Blink Notifications preference.
+- **Colours per app and per contact:** the default colour comes from the app's
+  icon; a contact's colour is set in Contacts. Patterns tell kinds apart:
+  missed call, message, reminder, low battery, charging.
+- **Settings > Notifications > Light:** turn it on or off, the colours, the
+  patterns, and quiet hours. The kill switch can turn it off.
+- **Backend:** Linux's multicolour LED class with the pattern trigger, through
+  a `com.palm.leds`-style Luna service, so apps keep webOS's API. In the
+  simulator, a light at the screen's edge.
+
+**Built (29 November 2026, `cloud/clicks-light`).** In the simulator,
+tested; the device side is written and waits for units (GAPS N10).
+
+- **What the original did** (luna-sysmgr; the shell follows it): the
+  throbber is CoreNaviManager's (`CoreNaviManager.cpp:444-660`). Each
+  window with new content holds a request (`WebAppMgrProxy.cpp:380-393`):
+  every Enyo dashboard while it has unread layers, again when layers are
+  added (`DashboardContent.js:73-152`), and a popup alert opened with
+  `throb` (`windows.js:180-188`); a banner alone never did. With any
+  request it double-pulses (`ledDoublePulse`: 150 ms up, 100 ms held,
+  100 ms apart, then 3 s dark, `:577-580`) at 50, or 100 outdoors
+  (`:544-570`; its night-time 15/25 never runs, as `tm_hour > 6 ||
+  tm_hour < 22` is always true, `:555`), **only while the display is
+  off** (`:573`, `:604-628`). The display coming on stops it and keeps the
+  requests; unlocking, or Power on the lock screen, clears them all
+  (`:648-649`; `DisplayStates.cpp:1289-1293`). Of the two preferences in
+  `conf/defaultPreferences.txt`, only `BlinkNotifications` was read, into
+  `ledThrobberEnabled` (`Preferences.cpp:577-582`). No Luna service for
+  the LED existed: apps used `PalmSystem.addNewContentIndicator`, which
+  WebAppMgr passed to LunaSysMgr.
+- **Phoenix the same:** `NotificationLight.qml` keeps the requests (each
+  notification row, again when a layer is pushed on it; not live
+  activities; `PalmSystem.addNewContentIndicator` and
+  `removeNewContentIndicator`, now real in both runtimes, through
+  shellhost on a device) and `NotificationLight.js` makes the light's
+  program: the original's pulse, timing, brightness and rules.
+  `BlinkNotifications` (the original's key; Settings used to write
+  `blinkNotifications`, still read) is whether notifications light it;
+  `LEDThrobberEnabled` is the light at all.
+- **Colours:** a contact's first (Contacts > Edit > Tones > Light colour,
+  kept in `org.webosphoenix.contacttone:1` with the message tone, the
+  record Phoenix already keeps beside the person, readable by Phone and
+  Messaging; a text or a missed call from them carries `lightColor`),
+  then the user's per app (Settings), then the app icon's dominant colour
+  (`ImageTools.dominantColor`: hue-binned, weighted by opacity and
+  saturation, at full value; worked out once per app), else white.
+- **Patterns by kind:** missed call three pulses; message the original's
+  two; reminder or alarm one slow breath; other apps two; low battery
+  (10% or less, no charger) a red blink every 5 s; charging steady amber,
+  green or off once full, **off by default** (Clicks describes it as an
+  option). Several pending: each colour and pattern once, in the order
+  they came, then again. Notifications come before the battery.
+- **Settings > Screen & Lock > Notification light** (`NotificationLight.tsx`;
+  deep link `{page: "screen", section: "light"}`): the light, Blink
+  notifications, what lights it (each kind), the per-app colours, quiet
+  hours and "dark with Do Not Disturb" (the ringer switch silent, which is
+  Phoenix's Do Not Disturb). It sits under Screen & Lock, where the Blink
+  toggle was, because a top-level Notifications page needs a launcher icon
+  of its own (new art).
+- **The kill switch's hook:** `shell.notificationLight.suppressed`, one
+  state; while true the light stays dark. Lane 4 sets it.
+- **Backend:** `phoenix-devices`' `NotificationLed` drives the LED
+  device.json names (`notificationLight: {"led", "multicolor"}`; HARDWARE.md,
+  "Device configuration"), never guessed: the colour to `multi_intensity`
+  in `multi_index`'s order, the pattern as the `pattern` trigger's
+  brightness/ms pairs (`repeat` -1, or 1 with several colours, each in
+  turn), else the `timer` trigger's `delay_on`/`delay_off`, else steady.
+  A single-colour LED (the Pre's) shows the patterns only. The shell sends
+  the program to `com.palm.display/phoenix/light` (shell only, like the
+  display reports); there is no app-facing LED API, as there was none.
+- **The simulator:** `--device clicks-communicator` draws the Signal
+  Light on the right side (the profile's `light`; `SimNotificationLight.qml`),
+  live colour, pattern and brightness, over the dark screen; Device >
+  Notification Light > Test Pulse, and Mark Notifications Seen;
+  `--scene notificationlight`.
+- **Tests:** `tst_notificationlight` (the rules, the shell over the
+  simulator's source), `tst_lsmstatus`, `devices-test` (a fake multicolour
+  LED with the pattern trigger, a single-colour one with the timer, the
+  service), Settings' vitest (`NotificationLight.test.tsx`),
+  `tools/test-community.cjs` (the Settings page, Contacts' Light colour
+  and a text carrying it), `tools/test-device-profiles.py`.
+- **Left for hardware:** the Signal Light's LED name (and whether it is a
+  multicolour LED with the pattern trigger), then a run on the device. The
+  Minimal Phone 2's light is unconfirmed, so its profile has none.
+
+### 3. Fingerprint
+
+- **Settings > Security > Fingerprints:** enrol a finger, name it, remove it.
+- **Lock screen:** unlock with a finger, with the passcode always as the
+  fallback. A failed read counts toward the passcode's limits.
+- **Apps:** an approval prompt (`com.webosphoenix.biometric`) for the
+  Passwords app, payments and app sign-ins. Apps never see the fingerprint
+  itself, only "yes" or "no".
+- **Backend:** Android's fingerprint driver through Halium on this phone, and
+  fprintd/libfprint where a mainline device has a supported reader. In the
+  simulator, a fake reader under Device > Fingerprint.
+
+### 4. The keys and the switch
+
+- **Prompt Key:** hold it to talk to the Assistant, the same as the gesture
+  bar's hold.
+- **Clicks Key:** a shortcut the user picks in Settings: an app, a Just Type
+  action, or the flashlight.
+- **The switch:** do-not-disturb, airplane mode or the light, chosen in
+  Settings.
+
+## The tablet in parallel
+
+**The owner's choice (29 November 2026): the Lenovo Xiaoxin Pad Pro 12.7
+(TB375FC) is the main tablet**, and the PineTab2 stays an active target.
+
+The TB375FC has the Communicator's SoC, so one kernel and one set of drivers
+serve both tracks. A mainline port of it already runs display, GPU, Wi-Fi,
+Bluetooth, audio and suspend ([buntos-TB375FC](https://github.com/ducdx86/buntos-TB375FC)).
+Its unlock relies on a development bootloader image of unknown origin, which
+needs checking.
+
+PINE64 paused all its Linux devices from 20 August 2026 until mid-2027 at the
+earliest
+([Tom's Hardware](https://www.tomshardware.com/pc-components/dram/pine64-halts-all-linux-device-production-until-at-least-mid-2027-as-memory-shortage-bites)).
+The PineTab2 still has its image built and waiting for the owner's boot, and
+stays a target for the units people own.
+
+## The order of work
+
+1. **Wrap up what's in flight (this weekend, local):**
+   - the Rev 45 UTM pass;
+   - the PinePhone Pro image;
+   - the arm64 VM image upload;
+   - the PineTab2 boot (the owner's tablet).
+
+   After that, Fairphone 6, Odin 2 Portal, Raspberry Pi 4, GPD Pocket 4 and
+   Zinwa Q25 keep only their CI parsing.
+2. **The simulator features (cloud):** the device profile and touch surface,
+   the notification light, fingerprint, then the keys and the switch, in
+   that order.
+3. **Port groundwork (cloud and local):**
+   - a `clicks-communicator` machine on Phoenix's Halium base;
+   - the Dimensity 8300 pieces: panthor, MediaTek's audio, CCCI through
+     Android's radio driver;
+   - tested in the arm64 VM until a phone exists.
+4. **Ask Clicks** (worth doing, but not a blocker; the owner, 29 Nov):
+   - the unlock process and its warranty terms;
+   - relocking with our own verified-boot keys;
+   - the kernel source date;
+   - a developer unit or program.
+5. **On delivery:** unlock, dump the partitions and the device tree, then
+   bring it up in the order in [HARDWARE.md](HARDWARE.md#bring-up-order-every-device).
+
+## Watching for it to ship
+
+Cloud checks every few days and reports anything new to the owner and the
+board:
+- Clicks' [updates page](https://clicks.tech/pages/communicator-updates)
+  (newsletter sign-up), its [blog](https://discover.clicks.tech) and its X
+  account (@clickskeyboard);
+- FCC grantee [2BVEP](https://fccid.io/2BVEP), for the phone's own filing;
+- XDA and the Linux-phone communities, for unlock and kernel-source reports
+  once units ship.

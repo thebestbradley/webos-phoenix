@@ -50,6 +50,11 @@ struct DeviceConfig
     std::string backlight;          // a name under /sys/class/backlight
     std::string lightSensor;        // an IIO device's directory name ("iio:device0")
     std::string accelerometer;      // the same, for the orientation sensor
+    std::string keyboardBacklight;  // an LED under /sys/class/leds ("" any *::kbd_backlight)
+    // notificationLight {"led": name, "multicolor": bool}: the notification
+    // light's LED under /sys/class/leds; "" none (never guessed).
+    std::string notificationLed;
+    bool notificationLedMulticolor = false;
     // The ringer switch: an EV_SW or EV_KEY code, and its value when the
     // ringer is silent. -1: the device has none (the ringer is always on).
     // The one thing here that cannot be found by looking: Linux has no
@@ -81,6 +86,75 @@ private:
     std::string m_dir;
     int m_max = 0;
     int m_lastPower = -1;
+};
+
+// A keyboard's backlight: the LED class's (Documentation/leds/
+// leds-class.rst), the one named, else the first whose name ends in
+// "kbd_backlight" (its function, LED_FUNCTION_KBD_BACKLIGHT, in the
+// "devicename:color:function" names: "platform::kbd_backlight").
+class KeyboardLight
+{
+public:
+    explicit KeyboardLight(const std::string &root, const std::string &name = std::string());
+    bool available() const { return !m_dir.empty(); }
+    const std::string &dir() const { return m_dir; }
+    int maxBrightness() const { return m_max; }
+    // 0-100 of its max_brightness; written only when it changes.
+    bool setPercent(int percent);
+
+private:
+    std::string m_dir;
+    int m_max = 0;
+    int m_last = -1;
+};
+
+// The notification light (docs/CLICKS-COMMUNICATOR.md, 2; LunaSysMgr's
+// throbber, CoreNaviLeds.cpp): the LED class's LED device.json names
+// (notificationLight.led), never guessed. Documentation/leds/:
+//   - multicolour (leds-class-multicolor.rst): multi_index names the
+//     channels ("red green blue"), multi_intensity takes one value each
+//     (0 to max_brightness) and brightness scales them together; with
+//     device.json's multicolor and the files there, colours show;
+//     otherwise it is one colour and only the patterns tell things apart
+//     (the Pre's white throbber);
+//   - patterns: the pattern trigger (ledtrig-pattern.rst: "pattern", pairs
+//     of brightness and ms, linear between them; "repeat", -1 for ever),
+//     else the timer trigger (ledtrig-timer.rst: delay_on / delay_off, a
+//     blink as long as the pattern is lit), else brightness alone, steady.
+// The triggers it can take are what its "trigger" file lists.
+class NotificationLed
+{
+public:
+    enum Trigger { None, Pattern, Timer };
+    struct Step
+    {
+        double level = 0;   // 0-1
+        int ms = 0;
+    };
+    NotificationLed(const std::string &root, const std::string &name, bool multicolor);
+    bool available() const { return !m_dir.empty(); }
+    const std::string &dir() const { return m_dir; }
+    bool multicolor() const { return !m_channels.empty(); }
+    Trigger trigger() const { return m_trigger; }
+    static const char *triggerName(Trigger t);
+    int maxBrightness() const { return m_max; }
+    // color "#rrggbb" (ignored by a single-colour LED); steps empty: steady;
+    // brightness 0-1 scales the levels; forever: again and again, else once.
+    bool show(const std::string &color, const std::vector<Step> &steps, double brightness, bool forever);
+    void off();
+    // "r g b" as multi_intensity takes it, in multi_index's order (white:
+    // the least of the three; any other channel 0).
+    std::string intensities(const std::string &color) const;
+    // The pattern trigger's text for steps at brightness.
+    std::string patternText(const std::vector<Step> &steps, double brightness) const;
+
+private:
+    void setTrigger(const char *name);
+    std::string m_dir;
+    int m_max = 0;
+    std::vector<std::string> m_channels;
+    Trigger m_trigger = None;
+    std::string m_triggerNow;
 };
 
 class Vibrator
@@ -262,6 +336,8 @@ public:
     DeviceProbe(const std::string &root, const DeviceConfig &config);
 
     std::unique_ptr<Backlight> backlight;
+    std::unique_ptr<KeyboardLight> keyboardLight;
+    std::unique_ptr<NotificationLed> notificationLed;
     std::unique_ptr<Vibrator> vibrator;
     std::unique_ptr<LightSensor> lightSensor;
     std::unique_ptr<Accelerometer> accelerometer;

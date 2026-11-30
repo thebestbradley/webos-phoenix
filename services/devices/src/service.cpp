@@ -34,6 +34,8 @@ DeviceService::~DeviceService()
         g_source_remove(m_accelTimer);
     if (m_lightTimer)
         g_source_remove(m_lightTimer);
+    if (m_ledTimer)
+        g_source_remove(m_ledTimer);
     if (m_shutdownTimer)
         g_source_remove(m_shutdownTimer);
     for (auto &s : m_subs) {
@@ -62,6 +64,7 @@ bool DeviceService::attach(LSError *error)
         { "report", &DeviceService::onShellReport, LUNA_METHOD_FLAGS_NONE },
         { "requests", &DeviceService::onShellRequests, LUNA_METHOD_FLAGS_NONE },
         { "orientation", &DeviceService::onShellOrientation, LUNA_METHOD_FLAGS_NONE },
+        { "light", &DeviceService::onShellLight, LUNA_METHOD_FLAGS_NONE },
         {},
     };
     static LSMethod audio[] = { { "status", &DeviceService::onAudioStatus, LUNA_METHOD_FLAGS_NONE }, {} };
@@ -117,6 +120,7 @@ bool DeviceService::attach(LSError *error)
     readSwitches();
     alsFollowDisplay();
     accelFollowDisplay();
+    keyboardLightFollow();
     return true;
 }
 
@@ -244,6 +248,7 @@ bool DeviceService::readPower()
         return false;
     const bool charger = now.charger != m_supply.charger || now.charging != m_supply.charging;
     m_supply = now;
+    keyboardLightFollow();
     if (charger)
         signal("luna://com.palm.power/com/palm/power/USBDockStatus", chargerJson());
     signal("luna://com.palm.power/com/palm/power/batteryStatus", batteryJson());
@@ -503,6 +508,7 @@ bool DeviceService::onShellReport(LSHandle *sh, LSMessage *msg, void *ctx)
         self->m_hw.backlight->setPercent(next.state == "off" ? 0 : next.brightness);
     if (next.state != before.state)
         self->alsFollowDisplay();
+    self->keyboardLightFollow();
     // On every report, not only a change of state (as it has always run): it
     // does nothing unless the accelerometer should start or stop.
     self->accelFollowDisplay();
@@ -545,6 +551,64 @@ bool DeviceService::onShellRequests(LSHandle *sh, LSMessage *msg, void *ctx)
 // The accelerometer's orientation, for the shell's rotation (UiRotation; what
 // LunaSysMgr got from nyx's orientation sensor, HostArm::NYXDataAvailable,
 // luna-sysmgr-common Src/base/hosts/HostArm.cpp:775-791).
+bool DeviceService::onShellLight(LSHandle *sh, LSMessage *msg, void *ctx)
+{
+    auto *self = static_cast<DeviceService *>(ctx);
+    if (!self->fromShell(msg)) {
+        self->reply(sh, msg, "{\"returnValue\":false,\"errorCode\":-1,\"errorText\":\"Only the shell sets the light\"}");
+        return true;
+    }
+    self->m_ledProgram = lightProgram(Json::parse(LSMessageGetPayload(msg)));
+    self->m_ledEntry = 0;
+    self->ledShow();
+    self->reply(sh, msg, withReturn(self->lightJson()));
+    return true;
+}
+
+std::string DeviceService::lightJson() const
+{
+    const NotificationLed *l = m_hw.notificationLed;
+    if (!l)
+        return "{\"available\":false}";
+    return std::string("{\"available\":true,\"led\":") + jsonQuote(l->dir()) + ",\"multicolor\":"
+           + (l->multicolor() ? "true" : "false") + ",\"trigger\":\"" + NotificationLed::triggerName(l->trigger()) + "\"}";
+}
+
+// The entry m_ledEntry on the LED; with more than one, the next once it
+// has run through (the shell's "several pending: their colours in turn").
+void DeviceService::ledShow()
+{
+    if (m_ledTimer) {
+        g_source_remove(m_ledTimer);
+        m_ledTimer = 0;
+    }
+    NotificationLed *l = m_hw.notificationLed;
+    if (!l)
+        return;
+    const auto &es = m_ledProgram.entries;
+    if (es.empty()) {
+        l->off();
+        return;
+    }
+    const LightEntry &e = es[m_ledEntry % es.size()];
+    std::vector<NotificationLed::Step> steps;
+    for (const auto &st : e.steps)
+        steps.push_back({ st.first, st.second });
+    const bool forever = es.size() == 1;
+    l->show(e.color, steps, m_ledProgram.brightness, forever);
+    if (!forever)
+        m_ledTimer = g_timeout_add(static_cast<guint>(std::max(1000, e.cycleMs())), &DeviceService::ledNext, this);
+}
+
+gboolean DeviceService::ledNext(gpointer data)
+{
+    auto *self = static_cast<DeviceService *>(data);
+    self->m_ledTimer = 0;
+    self->m_ledEntry = (self->m_ledEntry + 1) % std::max<size_t>(1, self->m_ledProgram.entries.size());
+    self->ledShow();
+    return G_SOURCE_REMOVE;
+}
+
 bool DeviceService::onShellOrientation(LSHandle *sh, LSMessage *msg, void *ctx)
 {
     auto *self = static_cast<DeviceService *>(ctx);
@@ -842,7 +906,8 @@ bool DeviceService::onAlsStatus(LSHandle *sh, LSMessage *msg, void *ctx)
 
 void DeviceService::lightReading(int lux)
 {
-    m_light.update(lux, m_holds.alsDisabled > 0);
+    if (m_light.update(lux, m_holds.alsDisabled > 0))
+        keyboardLightFollow();
     post(AlsStatus, "{\"returnValue\":true,\"current\":" + std::to_string(m_light.current()) + ",\"region\":"
                     + std::to_string(m_light.region()) + "}");
 }
@@ -923,6 +988,8 @@ void DeviceService::attachProbe(DeviceProbe *probe, HotplugMonitor *monitor)
     m_probe = probe;
     m_monitor = monitor;
     m_hw.backlight = probe->backlight.get();
+    m_hw.keyboardLight = probe->keyboardLight.get();
+    m_hw.notificationLed = probe->notificationLed.get();
     m_hw.vibrator = probe->vibrator.get();
     m_hw.lightSensor = probe->lightSensor.get();
     m_hw.accelerometer = probe->accelerometer.get();
@@ -938,6 +1005,15 @@ void DeviceService::attachProbe(DeviceProbe *probe, HotplugMonitor *monitor)
     readSwitches();
     alsFollowDisplay();
     accelFollowDisplay();
+    keyboardLightFollow();
+    ledShow();
+}
+
+void DeviceService::keyboardLightFollow()
+{
+    if (m_hw.keyboardLight)
+        m_hw.keyboardLight->setPercent(keypadBrightness(m_display, m_maximumBrightness, m_supply.percent,
+                                                        m_supply.charging || !m_supply.present, m_light.region()));
 }
 
 // One watch per input device in use; the ones gone lose theirs.

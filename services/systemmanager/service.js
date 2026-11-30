@@ -57,17 +57,18 @@ var manager = sm.createSystemManager({
     },
     kdf: kdf,
     now: function () { return Date.now(); },
-    // Security::eraseDevice (Security.cpp:420-432): the storage service's
-    // erase, as the simulator's runtime asks it.
+    // Security::eraseDevice (Security.cpp:420-432): the reset service's
+    // Erase All Content and Settings, which wipes the OAuth tokens and the
+    // search index at once and the rest at the next boot (sm.eraseDevice).
     wipe: function () {
         console.error("[systemmanager] the security policy's last try failed: erasing the device");
-        // The OAuth service's sealed tokens and their key first (services/oauth/keystore.js),
-        // and the search index of the user's things (services/index).
-        service.call("luna://org.webosphoenix.service.oauth/wipe", {}, function () {});
-        service.call("luna://org.webosphoenix.service.index/wipe", {}, function () {});
-        service.call("luna://com.palm.storage/erase/Wipe", {}, function (m) {
-            if (!m.payload || m.payload.returnValue !== true)
-                console.error("[systemmanager] com.palm.storage/erase/Wipe failed: " + JSON.stringify(m.payload));
+        sm.eraseDevice(function (uri, params) {
+            return new Promise(function (resolve) {
+                service.call(uri, params, function (m) { resolve(m.payload || {}); });
+            });
+        }).then(function (r) {
+            if (!r || r.returnValue !== true)
+                console.error("[systemmanager] org.webosphoenix.service.reset/fullErase failed: " + JSON.stringify(r));
         });
     },
     startup: { write: function (obj) { writeAtomic(STARTUP, JSON.stringify(obj), 420); } },

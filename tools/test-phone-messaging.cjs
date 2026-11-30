@@ -36,6 +36,9 @@ function loadPlaywright() {
 }
 
 const REPO = path.resolve(__dirname, "..");
+// The bus permissions (docs/SIM-PARITY.md): it opens apps from the Messaging page, calls that are
+// the test's, not the app's, so the app gets those groups for them here.
+const BUS_GRANTS = {busGrants: {"org.webosphoenix.messaging": ["phoenix.appmanager.open"]}};
 const args = process.argv.slice(2);
 const tablet = args.includes("--tablet");
 const outIdx = args.indexOf("--out");
@@ -68,7 +71,7 @@ async function main() {
     }
     const { chromium } = loadPlaywright();
     fs.mkdirSync(outDir, { recursive: true });
-    const server = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port)], { stdio: "ignore" });
+    const server = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port), "--host-json", JSON.stringify(BUS_GRANTS)], { stdio: "ignore" });
     try {
         await waitForServer(`http://127.0.0.1:${port}/apps.json`, 10000);
         const browser = await chromium.launch();
@@ -337,10 +340,16 @@ async function main() {
         check(unread === 0, "opening the conversation marks it read");
 
         // ---- Reply in the conversation --------------------------------------------------------------------------
-        await msg.fill("[data-testid='message-input']", "Perfect");
+        // A reply longer than the field (it wraps and scrolls in the field's one line).
+        const longReply = "Perfect, see you at the harbor at noon then, I will bring the charts";
+        await msg.fill("[data-testid='message-input']", longReply);
         await msg.keyboard.press("Enter");
-        await msg.waitForSelector(".bubble.out >> text=Perfect");
+        await msg.waitForSelector(".bubble.out >> text=" + longReply);
         check((await msg.locator(".bubble").count()) === 3, "the reply joins the conversation");
+        // Seen in phoenix-sim on a phone: after a long reply the empty field
+        // still showed its last line, so its hint read "here..." only.
+        check(await msg.evaluate(() => { const t = document.querySelector("[data-testid='message-input']"); return t.value === "" && t.scrollTop === 0; }),
+              "the field is empty and back at its first line after sending");
 
         // ---- Picture message (MMS): attach from the picture picker, send, receive ---------------------------------
         const luna = (page, uri, params) => page.evaluate(([u, p]) => new Promise((res) => {

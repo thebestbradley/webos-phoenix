@@ -12,6 +12,7 @@
 // not in the open source) share the width equally, the button last.
 
 import QtQuick
+import "AppKind.js" as AppKind
 
 Item {
     id: ql
@@ -88,13 +89,23 @@ Item {
         return null;
     }
 
+    // A change to an app's fields (its kind, once the Marketplace's record
+    // comes: AppKind.js) reaches pinned.
+    property int _appsRevision: 0
+    Connections {
+        target: ql.apps
+        ignoreUnknownSignals: true
+        function onDataChanged() { ql._appsRevision++; }
+    }
     readonly property var pinned: {
+        void _appsRevision;
         var list = [];
         var ids = (dock || []).slice(0, Theme.quickLaunchMaxItems - 1);
         for (var i = 0; i < ids.length; ++i) {
             var a = entry(ids[i]);
             if (a)
-                list.push({ appId: a.appId, title: a.title, color: a.color, glyph: a.glyph, icon: a.icon, largeIcon: a.largeIcon || "" });
+                list.push({ appId: a.appId, title: a.title, color: a.color, glyph: a.glyph, icon: a.icon, largeIcon: a.largeIcon || "",
+                            kind: AppKind.kindOf(a) });
         }
         return list;
     }
@@ -138,17 +149,41 @@ Item {
             launchRequested(pinned[i].appId);
         }
     }
-    Rectangle {
+    // The keyboard's ring, tinted by the app's kind (AppKindHighlight;
+    // the launcher button's is the plain focus blue).
+    AppKindHighlight {
         objectName: "quickLaunchKeyFocus"
-        visible: ql.keySlot >= 0 && ql.visible
+        focused: ql.keySlot >= 0 && ql.visible
+        kind: ql.keySlot >= 0 && ql.keySlot < ql.pinned.length ? ql.pinned[ql.keySlot].kind : ""
         x: ql.slotCentre(Math.max(0, ql.keySlot)) - width / 2
         y: Theme.quickLaunchIconY - Theme.px(6)
         width: ql.iconSize + Theme.px(12)
         height: ql.iconSize + Theme.px(12)
-        radius: Theme.px(10)
-        color: "#302c8ce0"
-        border.color: "#2c8ce0"
-        border.width: Theme.px(2)
+    }
+    // Under a mouse pointer or a finger, a dock app's icon is highlighted
+    // the same way (the launcher button has its pressed art).
+    readonly property int hoverSlot: {
+        if (!dockHover.hovered || dockMouse.pressed || draggedId !== "")
+            return -1;
+        var i = slotAt(dockHover.point.position.x);
+        return i < pinned.length ? i : -1;
+    }
+    readonly property int pressSlot: dockMouse.pressed && dockMouse.containsPress && dockMouse.heldSlot < 0
+                                     && draggedId === "" && dockMouse.pressedSlot < pinned.length ? dockMouse.pressedSlot : -1
+    HoverHandler {
+        id: dockHover
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+    }
+    AppKindHighlight {
+        objectName: "quickLaunchHighlight"
+        readonly property int slot: ql.pressSlot >= 0 ? ql.pressSlot : ql.hoverSlot
+        hovered: ql.hoverSlot >= 0 && ql.visible
+        pressed: ql.pressSlot >= 0 && ql.visible
+        kind: slot >= 0 && slot < ql.pinned.length ? ql.pinned[slot].kind : ""
+        x: ql.slotCentre(Math.max(0, slot)) - width / 2
+        y: Theme.quickLaunchIconY - Theme.px(6)
+        width: ql.iconSize + Theme.px(12)
+        height: ql.iconSize + Theme.px(12)
     }
 
     Repeater {
@@ -168,6 +203,12 @@ Item {
             glyph: modelData.glyph
             source: modelData.icon
             largeSource: modelData.largeIcon || ""
+            // For a screen reader each icon is a button (the dock's one
+            // MouseArea below handles the touches).
+            decorative: false
+            Accessible.description: qsTr("In the dock, %1 of %2").arg(index + 1).arg(ql.pinned.length)
+            onClicked: ql.activateSlot(index)
+            Accessible.focused: ql.keySlot === index
         }
     }
 
@@ -175,6 +216,11 @@ Item {
     // half active (quicklaunchbar.cpp:65-67).
     Item {
         id: launcherButton
+        Accessible.role: Accessible.Button
+        Accessible.name: ql.launcherOpen ? qsTr("Close the launcher") : qsTr("Launcher")
+        Accessible.description: ql.assistantEnabled ? qsTr("Hold for the assistant") : ""
+        Accessible.onPressAction: ql.activateSlot(ql.pinned.length)
+        Accessible.focused: ql.keySlot === ql.pinned.length
         x: ql.slotCentre(ql.pinned.length) - width / 2
         y: Theme.quickLaunchIconY
         width: ql.iconSize
@@ -202,6 +248,7 @@ Item {
         id: dockMouse
         objectName: "quickLaunchMouse"
         anchors.fill: parent
+        Accessible.ignored: true   // the icons and the launcher button speak
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         pressAndHoldInterval: Theme.iconMenuHoldInterval
         preventStealing: ql.draggedId !== "" || heldSlot >= 0

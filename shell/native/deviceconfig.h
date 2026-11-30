@@ -40,12 +40,44 @@
 //       the file, once. Without one (a VM: QEMU has none) the device's shell
 //       draws the brightness itself (PhoenixViewsRoot's brightness veil).
 //       PHOENIX_SYSFS_ROOT puts /sys under another root (tests).
+//   hardwareKeyboard  (object) a keyboard built into the device (the
+//       Clicks Communicator's; the Pre's), so the shell treats a hardware
+//       keyboard as always there and the virtual keyboard stays down:
+//         builtIn    (bool) it is part of the device (builtInKeyboard)
+//         layouts    (array) the layouts the device is sold with
+//         orangeKey  the Pre's Orange key: which modifier the keyboard
+//                    sends for it ("alt", as the Pre's did,
+//                    WindowServer.cpp:619-621; "" none)
+//         symKey     the Pre's Sym key ("control", as the Pre's,
+//                    WindowServer.cpp:623-625 and PreKeymap.h:42; "" none)
+//         alternates (object) the character each key types with Orange,
+//                    by the key's own character ({"w": "1"}), where the
+//                    keyboard's keymap does not give them
+//   keySurface  (object) a touch-sensitive key surface (KeySurfaceInput):
+//       name (the evdev device's name; "" none), kind ("wheel": REL_WHEEL /
+//       REL_HWHEEL, "touch": ABS_MT_*, "auto": by what it can do),
+//       unitsPerMm (a touch surface's; 0: the kernel's resolution),
+//       notchMm (how far a finger moves for one wheel notch), grab (take
+//       it from the compositor, so it is no pointer too)
+//   keyboardBacklight  (string) phoenix-devices' (an LED under
+//       /sys/class/leds; "" any named *::kbd_backlight)
+//   notificationLight  (object) the device has a notification light (the
+//       Communicator's Signal Light; the Pre's throbber): its presence is
+//       what says so (hasNotificationLight here; the simulator draws it).
+//         led         the LED's name under /sys/class/leds that
+//                     phoenix-devices drives ("rgb:status"); "" not known
+//                     yet, so nothing is driven (it is never guessed)
+//         multicolor  it is one of the kernel's multicolour LEDs
+//                     (multi_intensity), so it shows the colours; false: a
+//                     single colour, patterns only
 
 #pragma once
 
 #include <QJsonObject>
 #include <QObject>
+#include <QStringList>
 #include <QVariantList>
+#include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 
 class DeviceConfig : public QObject
@@ -61,6 +93,14 @@ class DeviceConfig : public QObject
     Q_PROPERTY(QVariantList displayCutouts READ displayCutouts CONSTANT)
     Q_PROPERTY(bool hasRingerSwitch READ hasRingerSwitch CONSTANT)
     Q_PROPERTY(bool hasBacklight READ hasBacklight CONSTANT)
+    Q_PROPERTY(bool builtInKeyboard READ builtInKeyboard CONSTANT)
+    Q_PROPERTY(QStringList keyboardLayouts READ keyboardLayouts CONSTANT)
+    Q_PROPERTY(QString orangeKey READ orangeKey CONSTANT)
+    Q_PROPERTY(QString symKey READ symKey CONSTANT)
+    Q_PROPERTY(QVariantMap keyboardAlternates READ keyboardAlternates CONSTANT)
+    Q_PROPERTY(QVariantMap keySurface READ keySurface CONSTANT)
+    Q_PROPERTY(QVariantMap notificationLight READ notificationLight CONSTANT)
+    Q_PROPERTY(bool hasNotificationLight READ hasNotificationLight CONSTANT)
     Q_PROPERTY(QString path READ path CONSTANT)
 
 public:
@@ -74,6 +114,14 @@ public:
     QVariantList displayCutouts() const;
     bool hasRingerSwitch() const;
     bool hasBacklight() const;
+    bool builtInKeyboard() const;
+    QStringList keyboardLayouts() const;
+    QString orangeKey() const;
+    QString symKey() const;
+    QVariantMap keyboardAlternates() const;
+    QVariantMap keySurface() const;
+    QVariantMap notificationLight() const;
+    bool hasNotificationLight() const { return !notificationLight().isEmpty(); }
     QString path() const { return m_path; }
 
 private:

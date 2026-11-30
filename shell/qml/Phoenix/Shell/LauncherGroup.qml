@@ -14,7 +14,7 @@
 //                        hold takes the app out onto the page, carried
 //   a tap outside, Back  closes it
 //
-// members: [{appId, title, color, glyph, icon, largeIcon}].
+// members: [{appId, title, color, glyph, icon, largeIcon, kind}] (Launcher._cellData).
 
 import QtQuick
 
@@ -81,6 +81,9 @@ Item {
     }
     MouseArea {
         objectName: "launcherGroupScrim"
+        // Back closes the folder, as it closes the launcher (Launcher.qml's
+        // gestureBack); the scrim has nothing to say.
+        Accessible.ignored: true
         anchors.fill: parent
         onPressed: {
             if (overlay.editing)
@@ -106,7 +109,7 @@ Item {
         scale: overlay.open ? 1 : 0.9
         Behavior on opacity { NumberAnimation { duration: Theme.motion(200) } }
         Behavior on scale { NumberAnimation { duration: Theme.motion(200); easing.type: Easing.OutCubic } }
-        MouseArea { anchors.fill: parent; onPressed: if (overlay.editing) overlay.finishRename() }
+        MouseArea { anchors.fill: parent; Accessible.ignored: true; onPressed: if (overlay.editing) overlay.finishRename() }
 
         // The name: a tap makes it a field.
         Rectangle {
@@ -127,20 +130,29 @@ Item {
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
                 text: overlay.title
+                Accessible.ignored: true   // the name's button speaks it
                 color: "#FFFFFF"
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.px(Theme.tablet ? 22 : 19)
+                font.pixelSize: Theme.fontPx(Theme.tablet ? 22 : 19)
                 font.bold: true
             }
             MouseArea {
                 objectName: "launcherGroupTitleArea"
                 anchors.fill: parent
+                // For a screen reader: the folder's name, a button whose
+                // press renames it, as a tap does.
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("%1, folder name").arg(overlay.title)
+                Accessible.description: qsTr("Press to rename the folder")
+                Accessible.focusable: true
+                Accessible.onPressAction: if (enabled) overlay.startRename()
                 enabled: !overlay.editing
                 onClicked: overlay.startRename()
             }
             TextInput {
                 id: titleField
                 objectName: "launcherGroupTitleField"
+                Accessible.name: qsTr("Folder name")
                 anchors.fill: parent
                 anchors.leftMargin: Theme.px(8)
                 anchors.rightMargin: Theme.px(8)
@@ -150,7 +162,7 @@ Item {
                 color: "#FFFFFF"
                 selectionColor: "#2C8CE0"
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.px(Theme.tablet ? 22 : 19)
+                font.pixelSize: Theme.fontPx(Theme.tablet ? 22 : 19)
                 font.bold: true
                 maximumLength: 24
                 clip: true
@@ -173,12 +185,36 @@ Item {
                     required property var modelData
                     required property int index
                     objectName: "launcherGroupMember_" + modelData.appId
+                    // For a screen reader each app is a button named for it
+                    // (its icon, drawn only, and its label say nothing:
+                    // AppIcon's decorative); a press launches it, as a tap
+                    // does (memberMouse's onClicked), the one MouseArea
+                    // below taking the touches for every app.
+                    Accessible.role: Accessible.Button
+                    Accessible.name: modelData.title
+                    Accessible.description: qsTr("App %1 of %2 in the folder").arg(index + 1).arg(overlay.members.length)
+                    Accessible.focusable: true
+                    Accessible.onPressAction: overlay.launchRequested(modelData.appId)
                     width: overlay.cellWidth
                     height: overlay.cellHeight
                     x: (index % overlay.columns) * overlay.cellWidth
                     y: Math.floor(index / overlay.columns) * overlay.cellHeight
                     opacity: overlay.heldId === modelData.appId && memberMouse.dragged ? 0 : 1
+                    // Under the pointer or a finger: the launcher's
+                    // highlight, tinted by the app's kind.
+                    AppKindHighlight {
+                        objectName: "launcherGroupHighlight"
+                        kind: modelData.kind || ""
+                        hovered: memberMouse.hoverIndex === index
+                        pressed: memberMouse.pressed && memberMouse.containsPress && memberMouse.pressed_ === index
+                                 && overlay.heldId === ""
+                        anchors.horizontalCenter: memberIcon.horizontalCenter
+                        y: memberIcon.y - Theme.px(6)
+                        width: Math.min(parent.width - Theme.px(4), Theme.launcherIconSize + Theme.px(36))
+                        height: memberIcon.height + Theme.px(10)
+                    }
                     AppIcon {
+                        id: memberIcon
                         anchors.horizontalCenter: parent.horizontalCenter
                         title: modelData.title
                         color: modelData.color
@@ -191,11 +227,19 @@ Item {
             }
             MouseArea {
                 id: memberMouse
+                Accessible.ignored: true   // each app speaks for itself (above)
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 pressAndHoldInterval: Theme.iconMenuHoldInterval
                 preventStealing: overlay.heldId !== ""
                 property int pressed_: -1
+                // The app under a mouse or trackpad pointer, -1 for none.
+                readonly property int hoverIndex: memberHover.hovered && !pressed
+                    ? indexAt(memberHover.point.position.x, memberHover.point.position.y) : -1
+                HoverHandler {
+                    id: memberHover
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                }
                 property point heldAt
                 property bool dragged: false
                 function indexAt(mx, my) {

@@ -42,7 +42,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
-    driveRootOf, DRIVES_ROOT, FILE_ERRORS, fileManager, formatSize, isDrivePath, isHidden, isInside, joinPath, kindOf, LunaError, mimeOf, openWith, opensAsText,
+    db, driveRootOf, DRIVES_ROOT, FILE_ERRORS, fileManager, formatSize, isDrivePath, isHidden, isInside, joinPath, kindOf, LunaError, mimeOf, openWith, opensAsText,
     parentOf, shareSheet, sortEntries, type FileEntry, type SortKey, type Transfer,
 } from "@phoenix/luna";
 import { useFormFactor, useLaunchParams } from "@phoenix/luna/react";
@@ -67,7 +67,8 @@ type Sheet =
     | { kind: "install"; entry: FileEntry }
     | null;
 
-type Viewer = { kind: "image"; images: FileEntry[]; index: number } | { kind: "text"; entry: FileEntry } | null;
+// "guessed": opened as text because its type is unknown (not chosen in Open With).
+type Viewer = { kind: "image"; images: FileEntry[]; index: number } | { kind: "text"; entry: FileEntry; guessed?: boolean } | null;
 
 type Menu = { anchor: HTMLElement; kind: "main" | "favorites" | "new" | "more" } | null;
 
@@ -233,13 +234,19 @@ function Browser() {
     }, [path]);
 
     useEffect(() => { setEntries(null); reload(path); }, [path, reload]);
-    // The drive accounts: places beside the favourites (and again when an account is added).
+    // The drive accounts: places beside the favourites, kept as the
+    // accounts change while Files is open (an account added or removed in
+    // Accounts; a card in the card view gets no visibility change for it).
     useEffect(() => {
         fileManager.drives().then(setDrives);
         const again = () => { if (document.visibilityState === "visible") fileManager.drives().then(setDrives); };
         document.addEventListener("visibilitychange", again);
-        return () => document.removeEventListener("visibilitychange", again);
+        const accounts = db.watch({ from: "com.palm.account:1" }, () => { fileManager.drives().then(setDrives); }, () => undefined);
+        return () => { document.removeEventListener("visibilitychange", again); accounts.cancel(); };
     }, []);
+    // And when Files is launched again (the launcher, Save to Files) while open.
+    const firstLaunch = useRef(launch);
+    useEffect(() => { if (launch !== firstLaunch.current) fileManager.drives().then(setDrives); }, [launch]);
     // A drive's transfers while something is under way (or Files was opened for one).
     const watching = busy || !!launch.transfer;
     useEffect(() => {
@@ -334,6 +341,11 @@ function Browser() {
 
     const open = (e: FileEntry) => {
         if (e.type === "directory") { go(e.path); return; }
+        // A drive's file that is only a page (a Google Form): the browser, not an empty copy.
+        if (e.remote && e.webUrl && /^https:\/\//.test(e.webUrl)) {
+            void run(async () => { await openWith.openUrl(e.webUrl as string); }, "Opened in the browser", false);
+            return;
+        }
         const kind = kindOf(e);
         if (e.remote && !(opensAsText(e) && (kind === "text" || kind === "code" || kind === "file"))) {
             // Fetched first (the editor reads and saves through the drive itself).
@@ -351,7 +363,7 @@ function Browser() {
         } else if (kind === "package") {
             setSheet({ kind: "install", entry: e });
         } else if (opensAsText(e) && (kind === "text" || kind === "code" || kind === "file")) {
-            setViewer({ kind: "text", entry: e });
+            setViewer({ kind: "text", entry: e, guessed: kind === "file" });
         } else {
             setSheet({ kind: "open-with", entry: e });
         }
@@ -703,7 +715,10 @@ function Browser() {
             {sheet?.kind === "install" && <InstallDialog entry={sheet.entry} onClose={() => setSheet(null)} />}
 
             {viewer?.kind === "image" && <ImageViewer images={viewer.images} start={viewer.index} onClose={() => setViewer(null)} />}
-            {viewer?.kind === "text" && <TextEditor entry={viewer.entry} onClose={() => { setViewer(null); reload(); }} onSaved={() => reload()} />}
+            {viewer?.kind === "text" && (
+                <TextEditor entry={viewer.entry} onClose={() => { setViewer(null); reload(); }} onSaved={() => reload()}
+                            onNotText={viewer.guessed ? () => { const entry = viewer.entry; setViewer(null); openWithSheet(entry); } : undefined} />
+            )}
         </div>
     );
 }

@@ -22,6 +22,27 @@
             "featured": true
         },
         {
+            "templateId": "com.webosphoenix.icloud",
+            "title": "iCloud",
+            "provider": "Apple's iCloud, with an app-specific password",
+            "icon": "icons/accounts/com.webosphoenix.icloud.png",
+            "iconFrom": "apps/dav/public/accounts/com.webosphoenix.icloud/images/icloud-48x48@2x.png",
+            "summary": "Your iCloud contacts and calendars, kept in step both ways. Sign in with your Apple Account's email and an app-specific password from account.apple.com (two-factor authentication on). Reminders are not included.",
+            "capabilities": [
+                { "capability": "CONTACTS", "direction": "two-way" },
+                { "capability": "CALENDAR", "direction": "two-way" }
+            ],
+            "protocols": ["carddav", "caldav"],
+            "auth": { "type": "app-password", "registration": "none" },
+            "server": "fixed",
+            "privacy": { "dataGoesTo": "Apple's iCloud servers (contacts.icloud.com, caldav.icloud.com)", "e2ee": false, "phoenixServers": "none" },
+            "push": "poll",
+            "status": "beta",
+            "package": { "id": "org.webosphoenix.dav", "builtin": true },
+            "signUp": "https://account.apple.com",
+            "featured": true
+        },
+        {
             "templateId": "com.webosphoenix.fediverse",
             "title": "Fediverse",
             "provider": "Mastodon, GoToSocial, Akkoma, Pixelfed and other servers",
@@ -199,7 +220,7 @@
             "provider": "Google Drive",
             "icon": "icons/accounts/com.webosphoenix.drive.googledrive.png",
             "iconFrom": "apps/connectors/drives/public/accounts/com.webosphoenix.drive.googledrive/images/drive-48x48@2x.png",
-            "summary": "Google Drive as a place in Files, the file pickers and Save to Files. Phoenix sees the files it saves there or opens from there (Google's per-file access), not the rest of your drive.",
+            "summary": "Google Drive as a place in Files, the file pickers and Save to Files. You choose what Phoenix sees: the files you open with it (picked in Google's own picker), or all your Drive once Google has approved Phoenix for that.",
             "capabilities": [
                 { "capability": "DOCUMENTS", "direction": "two-way" }
             ],
@@ -255,7 +276,7 @@
             "provider": "Todoist",
             "icon": "icons/accounts/com.webosphoenix.todoist.png",
             "iconFrom": "apps/connectors/todoist/public/accounts/com.webosphoenix.todoist/images/todoist-48x48@2x.png",
-            "summary": "Your Todoist projects and tasks in Tasks, kept in step both ways, and Add to Todoist in the share sheet. Sign in with your API token from Todoist's settings, or on Todoist's own page.",
+            "summary": "Your Todoist projects and tasks in Tasks, kept in step both ways, and Add to Todoist in the share sheet. Sign in with your API token from Todoist's settings.",
             "capabilities": [
                 { "capability": "TASKS", "direction": "two-way" }
             ],
@@ -264,7 +285,7 @@
             "server": "fixed",
             "privacy": { "dataGoesTo": "Todoist", "e2ee": false, "phoenixServers": "none" },
             "push": "poll",
-            "status": "experimental",
+            "status": "beta",
             "package": { "id": "org.webosphoenix.todoist", "builtin": false },
             "signUp": "https://app.todoist.com/auth/signup"
         },
@@ -285,7 +306,7 @@
             "server": "discovered",
             "privacy": { "dataGoesTo": "your Bluesky server (PDS) and Bluesky's app and chat services", "e2ee": false, "phoenixServers": "none" },
             "push": "poll",
-            "status": "experimental",
+            "status": "beta",
             "package": { "id": "org.webosphoenix.bluesky", "builtin": false },
             "signUp": "https://bsky.app/"
         },

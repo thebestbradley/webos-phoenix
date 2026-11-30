@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Screen & Lock: brightness, screen timeout, rotation lock, wallpaper,
-// notifications on the lock screen, Phoenix announcements, secure unlock
+// notifications on the lock screen, the notification light
+// (NotificationLight.tsx: LEDThrobberEnabled, BlinkNotifications and
+// Phoenix's notificationLight), Phoenix announcements, secure unlock
 // (PIN / password).
 // Services:
 //   com.webos.settingsservice get/setSystemSettings {category:"picture", backlight}
 //   com.webos.service.systemservice get/setPreferences
 //       screenTimeout, lockTimeout (Phoenix keys), rotationLock, wallpaper, showAlertsWhenLocked,
-//       blinkNotifications, sysUiEnableNextPrevGestures (Advanced gestures),
+//       sysUiEnableNextPrevGestures (Advanced gestures),
 //       phoenixAnnouncements (Phoenix: the system notices com.palm.update shows,
 //       docs/NOTICES.md; on unless false, and critical ones show regardless)
 //   com.palm.systemmanager getSystemStatus {gestureArea}: whether to offer them
@@ -17,12 +19,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { deviceLock, LunaError, settings, system, systemStatus, type LockMode, type SystemPreferences, type SystemStatus } from "@phoenix/luna";
-import { useLuna } from "@phoenix/luna/react";
+import { useLaunchParams, useLuna } from "@phoenix/luna/react";
 import {
     Button, Dialog, ErrorText, Group, ListSelector, Page, PageHeader, Row, Slider, TextField, ToggleButton,
 } from "@phoenix/ui";
 import { useBack } from "../nav";
 import { WALLPAPERS, WallpaperPicker } from "../WallpaperPicker";
+import { NotificationLightPage } from "./NotificationLight";
 
 const APP_DIR = "/usr/palm/applications/org.webosphoenix.settings/";
 
@@ -49,7 +52,7 @@ const LOCK_AFTER = [
 ];
 
 const PREF_KEYS: (keyof SystemPreferences)[] = ["screenTimeout", "lockTimeout", "rotationLock", "wallpaper", "showAlertsWhenLocked", "lockScreenPreviews",
-    "blinkNotifications", "phoenixAnnouncements",
+    "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "phoenixAnnouncements",
     "sysUiEnableNextPrevGestures"];
 
 export function ScreenPage() {
@@ -73,6 +76,11 @@ export function ScreenPage() {
     const [lockMode, setLockMode] = useState<LockMode | null>(null);
     const [lockFlow, setLockFlow] = useState<LockMode | null>(null);
     const [picking, setPicking] = useState(false);
+    // {page: "screen", section: "light"}: straight to the notification light.
+    const launch = useLaunchParams<{ section?: string }>();
+    const [lightPage, setLightPage] = useState(launch.section === "light");
+    // A relaunch while Screen & Lock is open: the same page, new params.
+    useEffect(() => { setLightPage(launch.section === "light"); }, [launch]);
 
     useEffect(() => {
         deviceLock.mode().then(setLockMode).catch(() => setLockMode("none"));
@@ -83,6 +91,9 @@ export function ScreenPage() {
     // Another picture (one Photos set): no tile is checked.
     const file = prefs.wallpaper?.wallpaperFile;
     const wallpaper = file ? WALLPAPERS.find((w) => file === APP_DIR + w.file) ?? null : WALLPAPERS[0];
+
+    if (lightPage)
+        return <NotificationLightPage onDone={() => setLightPage(false)} />;
 
     if (picking) {
         return (
@@ -143,10 +154,10 @@ export function ScreenPage() {
                                   disabled={prefs.showAlertsWhenLocked === false} testId="lock-previews-toggle"
                                   onChange={(v) => setPref({ lockScreenPreviews: v })} />
                 </Row>
-                <Row title="Blink notifications">
-                    <ToggleButton value={prefs.blinkNotifications !== false} label="Blink notifications"
-                                  onChange={(v) => setPref({ blinkNotifications: v })} />
-                </Row>
+                <Row title="Notification light" chevron testId="notification-light" onClick={() => setLightPage(true)}
+                     subtitle={prefs.LEDThrobberEnabled === false ? "Off"
+                         : (typeof prefs.BlinkNotifications === "boolean" ? prefs.BlinkNotifications : prefs.blinkNotifications) === false
+                             ? "Blink notifications off" : "Blinks for what you have not seen"} />
                 <Row title="Announcements" subtitle="News from Phoenix"
                      testId="announcements">
                     <ToggleButton value={prefs.phoenixAnnouncements !== false} label="Phoenix announcements" testId="announcements-toggle"

@@ -13,6 +13,7 @@
 // knows unlocks as its last digit goes in, with no Done (UnlockPanel).
 
 import QtQuick
+import "LocaleFormat.js" as LocaleFormat
 
 Item {
     id: lock
@@ -35,6 +36,8 @@ Item {
     // A key typed opened the panel (typeKey): the screen comes on, if it
     // was off or dimmed, to show it.
     signal wakeRequested
+    // Each banner told to a screen reader (_announceBanner), with what it said.
+    signal announced(string text)
 
     onLockedChanged: {
         if (locked) {
@@ -272,6 +275,21 @@ Item {
     readonly property bool _covered: unlockPanel.shown || dialogState !== ""
     readonly property bool _alertsShown: locked && !dockMode && showAlertsWhenLocked && !alertShown && !_covered
     readonly property bool bannerShown: _alertsShown && bannerActive
+    // A banner as it starts to show (Notifications.bannerStarted), told to
+    // a screen reader as the lock screen shows it: its private text with
+    // Show previews off ("New Message"), nothing with Show notifications
+    // when locked off or while the banner is hidden (a popup alert, the
+    // unlock panel), as VoiceOver reads iOS's lock-screen notifications.
+    function announceBanner() {
+        if (!bannerShown)
+            return;
+        var text = lockBannerText.text;
+        if (text === "")
+            return;
+        announced(text);
+        if (typeof lockBanner.Accessible.announce === "function")
+            lockBanner.Accessible.announce(text);
+    }
     readonly property bool dashboardShown: _alertsShown && !bannerActive && notifications !== null && notifications.count > 0
 
     onIncomingCallChanged: {
@@ -560,9 +578,11 @@ Item {
         onTriggered: lock.now = new Date()
     }
     readonly property date shownTime: system && system.fixedTime ? system.fixedTime : now
+    // The device's region for the clock and date (localeInfo; LocaleFormat.js).
+    readonly property string formatLocale: LocaleFormat.formatTag(system ? system.localeInfo : null)
 
     // Swallow input to everything underneath.
-    MouseArea { anchors.fill: parent }
+    MouseArea { anchors.fill: parent; Accessible.ignored: true }
 
     // The lock screen hides the cards: just the wallpaper behind the clock.
     Wallpaper {
@@ -611,30 +631,29 @@ Item {
 
     Row {
         id: clock
+        objectName: "lockClock"
         anchors.horizontalCenter: parent.horizontalCenter
         opacity: lock.sideways && lock._covered ? 0 : 1
         Behavior on opacity { NumberAnimation { duration: Theme.lockFadeDuration } }
         // Centred 15% down the screen (LockWindow.cpp:427).
         y: Math.max(Theme.statusBarHeight, lock.height * Theme.lockClockCenterRatio - Theme.lockDigitHeight / 2)
 
-        // ClockWindow::tick: 12 h without a leading zero, or 24 h.
-        readonly property string text: {
-            var m = lock.shownTime.getMinutes();
-            var h = lock.shownTime.getHours();
-            if (lock.system && lock.system.twentyFourHour)
-                return (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
-            h = h % 12;
-            if (h === 0) h = 12;
-            return h + ":" + (m < 10 ? "0" : "") + m;
-        }
+        // ClockWindow::tick: 12 h without a leading zero, or 24 h
+        // (ClockWindow.cpp:133-145), the locale's clock in European digits:
+        // the clock is pictures of 0-9 and the colon, which stands for the
+        // locale's separator too ("21.41").
+        readonly property string text: LocaleFormat.lockClock(
+            lock.shownTime, lock.formatLocale, !!(lock.system && lock.system.twentyFourHour))
 
         Repeater {
             model: clock.text.length
             delegate: Image {
                 required property int index
+                objectName: "lockClockChar" + index
                 readonly property string ch: clock.text.charAt(index)
-                source: Theme.asset(ch === ":" ? "screen-lock-clock-colon.png" : "screen-lock-clock-" + ch + ".png")
-                width: ch === ":" ? Theme.lockColonWidth : Theme.lockDigitWidth
+                readonly property bool digit: ch >= "0" && ch <= "9"
+                source: Theme.asset(!digit ? "screen-lock-clock-colon.png" : "screen-lock-clock-" + ch + ".png")
+                width: !digit ? Theme.lockColonWidth : Theme.lockDigitWidth
                 height: Theme.lockDigitHeight
             }
         }
@@ -647,7 +666,10 @@ Item {
         anchors.top: clock.bottom
         anchors.topMargin: Theme.px(4)
         opacity: clock.opacity
-        text: Qt.formatDate(lock.shownTime, "dddd, MMMM d")
+        // The weekday, month and day in the device's locale
+        // ("Saturday, June 6", "Samstag, 6. Juni"): its long date without
+        // the year.
+        text: LocaleFormat.dayAndMonth(lock.shownTime, lock.formatLocale)
         color: Theme.text
         font.family: Theme.fontFamily
         font.pixelSize: Theme.px(16)
@@ -677,7 +699,7 @@ Item {
         y: lock.incomingCall ? Theme.statusBarHeight - Theme.px(10) : (lock.height - height) / 2
         source: Theme.asset("popup-bg.png")
         border { left: Theme.artBorder(20, source); right: Theme.artBorder(20, source); top: Theme.artBorder(20, source); bottom: Theme.artBorder(20, source) }
-        MouseArea { anchors.fill: parent }
+        MouseArea { anchors.fill: parent; Accessible.ignored: true }
         Item {
             id: alertHost
             anchors.fill: parent
@@ -758,6 +780,7 @@ Item {
                             MouseArea {
                                 anchors.fill: parent
                                 z: 2
+                                Accessible.ignored: true   // the row speaks (DashboardItem)
                                 enabled: !(row.entry.clickableWhenLocked && row.entry.windowKey !== "" && !lock.helpShown)
                             }
                         }
@@ -789,6 +812,8 @@ Item {
     ArtBorderImage {
         id: lockBanner
         objectName: "lockBanner"
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: lockBannerText.text
         visible: opacity > 0
         opacity: lock.bannerShown ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.lockFadeDuration } }
@@ -808,6 +833,7 @@ Item {
             opacity: lock.bannerOpacity
             AppIcon {
                 id: lockBannerIcon
+                decorative: true
                 size: Theme.px(22)
                 showLabel: false
                 color: lock.bannerColor
@@ -815,13 +841,16 @@ Item {
                 source: lock.bannerIcon
             }
             Text {
+                id: lockBannerText
                 objectName: "lockBannerText"
+                Accessible.ignored: true
                 anchors.verticalCenter: parent.verticalCenter
                 width: parent.width - lockBannerIcon.width - parent.spacing
                 elide: Text.ElideRight
                 text: lock.privatePreviews ? lock.privateText(lock.bannerAppId) : lock.bannerText
                 color: Theme.text
                 font.family: Theme.fontFamily
+                font.weight: Theme.textWeight
                 font.pixelSize: Theme.bannerFontSize
             }
         }
@@ -887,6 +916,14 @@ Item {
             id: drag
             anchors.fill: parent
             preventStealing: true
+            // For a screen reader: the padlock is the unlock button (its
+            // press is the drag out of the saucer), as iOS's lock screen
+            // offers "Unlock".
+            Accessible.role: Accessible.Button
+            Accessible.name: lock.incomingCall ? qsTr("Answer") : qsTr("Unlock")
+            Accessible.description: lock.incomingCall ? qsTr("Drag the handle up to answer") : qsTr("Drag the padlock up to unlock")
+            Accessible.focusable: true
+            Accessible.onPressAction: lock.requestUnlock()
             onPressed: { hideHelp.stop(); lock.helpShown = true; }
             onPositionChanged: (m) => {
                 var p = mapToItem(lock, m.x, m.y);

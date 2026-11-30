@@ -1,0 +1,23 @@
+{
+    "formFactor": "phone",
+    "density": 2.25,
+    "hardwareHomeButton": false,
+    "hardwareKeyboard": {
+        "builtIn": true,
+        "layouts": ["qwerty", "qwertz", "azerty", "korean", "arabic"],
+        "orangeKey": "alt",
+        "symKey": ""
+    },
+    "keySurface": {
+        "name": "",
+        "kind": "auto",
+        "unitsPerMm": 0,
+        "notchMm": 2,
+        "grab": true
+    },
+    "keyboardBacklight": "",
+    "notificationLight": {
+        "led": "",
+        "multicolor": true
+    }
+}

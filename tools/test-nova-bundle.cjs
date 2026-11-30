@@ -73,7 +73,10 @@ function write(rel, text, mode) {
     if (mode) fs.chmodSync(f, mode);
 }
 function git(...args) {
-    const r = spawnSync("git", ["-C", FAKE, "-c", "user.name=test", "-c", "user.email=test@example.org"].concat(args), { encoding: "utf8" });
+    // No auto-maintenance: since git 2.47 a commit starts it in the
+    // background (maintenance.autoDetach), writing to .git after git returns.
+    const r = spawnSync("git", ["-C", FAKE, "-c", "user.name=test", "-c", "user.email=test@example.org",
+                                "-c", "maintenance.auto=false", "-c", "gc.auto=0"].concat(args), { encoding: "utf8" });
     if (r.status !== 0) throw new Error("git " + args.join(" ") + ": " + r.stderr);
     return r.stdout.trim();
 }

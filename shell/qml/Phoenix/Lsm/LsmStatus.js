@@ -17,6 +17,20 @@ function _num(v) {
     return typeof v === "number" && isFinite(v);
 }
 
+// ---- Settings > Accessibility (the shell's text, colours and motion) -----------------
+// The system preference accessibility (Settings' AccessibilityPage, saved
+// as it is by luna-sysservice, PrefsFactory.cpp:355-361), as the runtime's
+// systemStatus reports it to the simulator (runtime/phoenix-runtime.js:
+// reduceMotion, textSize (textSizePercent: 50-200, 100 the default),
+// boldText, highContrast). null when the reply has no accessibility.
+function accessibility(reply) {
+    var a = reply && reply.accessibility;
+    if (!a || typeof a !== "object")
+        return null;
+    var size = _num(a.textSize) ? Math.max(50, Math.min(200, Math.round(a.textSize))) : 100;
+    return { reduceMotion: !!a.reduceMotion, textSize: size, boldText: !!a.boldText, highContrast: !!a.highContrast };
+}
+
 // ---- Settings > Advanced and Text Assist (the shell's tweaks) -----------------------
 // The system preferences behind Shell.tweak(), and what they mean: the
 // runtime's tweaks(p), runtime/phoenix-runtime.js (TWEAK_KEYS), the one list.
@@ -193,6 +207,24 @@ function backlightUnset(reply) {
         return false;
     var keys = reply.errorKey;
     return Array.isArray(keys) ? keys.indexOf("backlight") >= 0 : reply.returnValue === false && !reply.errorCode;
+}
+
+// ---- Language and region (com.webos.settingsservice localeInfo) -----------------
+// LunaSysMgr subscribed to com.palm.systemservice getPreferences {keys:
+// ["localeInfo"]} (luna-sysmgr-common LocalePreferences.cpp:404-407) and
+// took its locales (getLocaleInfoCallback, :550-651); OSE keeps localeInfo
+// in the settings service (luna-surfacemanager's SystemSettings.qml
+// subscribes to getSystemSettings {keys: ["localeInfo"]}), as Phoenix's
+// Settings and First Use write it. The answer's {settings: {localeInfo:
+// {locales: {UI, FMT, ...}, clock, timezone}}}: the localeInfo when its
+// locales has a string UI or FMT, else null.
+function localeInfo(reply) {
+    var info = reply && typeof reply === "object" && reply.settings && typeof reply.settings === "object"
+        ? reply.settings.localeInfo : null;
+    if (!info || typeof info !== "object" || !info.locales || typeof info.locales !== "object")
+        return null;
+    var l = info.locales;
+    return typeof l.UI === "string" && l.UI || typeof l.FMT === "string" && l.FMT ? info : null;
 }
 
 // ---- Wi-Fi (OSE's com.webos.service.wifi, webos-connman-adapter) ----------------
@@ -432,4 +464,27 @@ function wanStatus(reply) {
 function orientation(reply) {
     var o = reply && reply.orientation;
     return ["up", "down", "left", "right", "faceup", "facedown"].indexOf(o) >= 0 ? o : null;
+}
+
+// The notification light's preferences as the shell keeps them
+// (NotificationLight.js settings) from a getPreferences reply: the
+// original's LEDThrobberEnabled (the light at all) and BlinkNotifications
+// (notifications light it), and Phoenix's notificationLight. Keys missing
+// from the reply keep what was there.
+function notificationLight(before, r) {
+    var out = {}, k;
+    for (k in (before || {}))
+        out[k] = before[k];
+    if (r && r.notificationLight && typeof r.notificationLight === "object")
+        for (k in r.notificationLight)
+            out[k] = r.notificationLight[k];
+    if (r && typeof r.LEDThrobberEnabled === "boolean")
+        out.enabled = r.LEDThrobberEnabled;
+    // blinkNotifications: Settings' key before it took the original's; a
+    // device that saved only that one keeps its choice.
+    if (r && typeof r.BlinkNotifications === "boolean")
+        out.blink = r.BlinkNotifications;
+    else if (r && typeof r.blinkNotifications === "boolean")
+        out.blink = r.blinkNotifications;
+    return out;
 }
