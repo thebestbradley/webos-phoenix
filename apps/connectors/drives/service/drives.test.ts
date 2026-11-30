@@ -1254,6 +1254,61 @@ function deviceRouter(w: any) {
     return kit.createDriveRouter({ call: (uri: string, params: any) => w.bus.call(uri, params), local });
 }
 
+describe("a drive account's sync state: each failure a sync writes, and each way back", () => {
+    // The connector kit's service (the device's and the simulator's): one state per
+    // account and capability (a drive has one, FILES; no folders' states). Each
+    // failure writes ERROR with its code; a sync that works writes IDLE over it;
+    // new credentials clear a server's wait (Retry-After) and sync; removing the
+    // account removes its states. A wait the server asked for is kept: a sync
+    // before it ends does nothing, and the state stays ERROR.
+    it("401, offline, a server's 500 and a 429 with Retry-After, each mended by a sync, new credentials, or removing the account", async () => {
+        const w = await world();
+        const id = await w.addAccount("nextcloud", await w.methods.checkCredentials({ templateId: T.nextcloud, username: "phoenix", password: "app-password-1",
+                                                                                      config: { server: fake.origin } }), "nc-states");
+        const states = async () => (await w.bus.tempdb.find({ from: "com.palm.account.syncstate:1", where: [{ prop: "accountId", op: "=", val: id }] }))
+            .map((x: any) => x.syncState + (x.errorCode ? " " + x.errorCode : "")).sort().join("+") || "none";
+        const fail: Record<string, (on: boolean) => void> = {
+            auth: (on) => { fake.unauthorizedAll = on; },
+            offline: (on) => { fake.offline = on; },
+            server: (on) => { fake.serverErrorAll = on; },
+            rate: (on) => { fake.throttleSeconds = on ? 60 : 0; }
+        };
+        const sync = () => w.methods.sync({ accountId: id });
+        const changed = async () => {
+            expect((await w.methods.onCredentialsChanged({ accountId: id })).returnValue).toBe(true);
+            for (let i = 0; i < 50 && /ERROR|SYNC/.test(await states()); i++) await new Promise((r) => setTimeout(r, 20));
+        };
+        const got: Record<string, string[]> = {};
+        try {
+            await sync();
+            expect(await states()).toBe("IDLE");
+            for (const k of Object.keys(fail)) {
+                const row: string[] = [];
+                fail[k](true); await sync(); row.push(await states());
+                await sync(); row.push(await states());                     // failing still: still its error
+                fail[k](false); await sync(); row.push(await states());    // the server answers again: a sync mends it (not a wait asked for)
+                fail[k](true); await sync(); fail[k](false);
+                await changed(); row.push(await states());                 // new credentials: the wait cleared, a sync
+                got[k] = row;
+            }
+            fail.auth(true); await sync(); fail.auth(false);
+            expect(await states()).toMatch(/^ERROR/);
+            expect((await w.methods.onDelete({ accountId: id })).returnValue).toBe(true);
+            got.removed = [await states()];
+        } finally {
+            for (const k of Object.keys(fail)) fail[k](false);
+        }
+        expect(got).toEqual({
+            auth:    ["ERROR 401_UNAUTHORIZED", "ERROR 401_UNAUTHORIZED", "IDLE", "IDLE"],
+            offline: ["ERROR CONNECTION_FAILED", "ERROR CONNECTION_FAILED", "IDLE", "IDLE"],
+            server:  ["ERROR 500_SERVER_ERROR", "ERROR 500_SERVER_ERROR", "IDLE", "IDLE"],
+            // (A 429 is the legacy transports' 503: wait. A sync before the wait ends sends nothing.)
+            rate:    ["ERROR 503_SERVICE_UNAVAILABLE", "ERROR 503_SERVICE_UNAVAILABLE", "ERROR 503_SERVICE_UNAVAILABLE", "IDLE"],
+            removed: ["none"]
+        });
+    });
+});
+
 describe("drives as places of the file manager (drives.ts)", () => {
     async function routed() {
         const w = await world();

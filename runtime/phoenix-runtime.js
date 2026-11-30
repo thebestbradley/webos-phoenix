@@ -4747,6 +4747,21 @@
                 if (p.name) c[p.name] = p.credentials; else c = p.credentials;
                 credentials.set(p.accountId, c);
                 reply(ok({}));
+                // handlers/credentials.js:89-98: the template's onCredentialsChanged and each
+                // enabled capability's, not waited for. (suppressNotifications: Phoenix's own
+                // createAccount and modifyAccount below, which tell them themselves, as the
+                // original's write the key store directly.)
+                var account = !p.suppressNotifications && getAccount(p.accountId), template = account && templateFor(account.templateId);
+                if (!template) return;
+                var enabled = (account.capabilityProviders || []).map(function (cp) { return cp.id; });
+                var calls = [template.onCredentialsChanged].concat((template.capabilityProviders || []).filter(function (cp) {
+                    return enabled.indexOf(cp.id) >= 0;
+                }).map(function (cp) { return cp.onCredentialsChanged; })).filter(Boolean);
+                calls.forEach(function (uri) {
+                    dispatch(uri, { accountId: p.accountId }, function (r) {
+                        if (!r || r.returnValue === false) console.warn("[phoenix-runtime] " + uri + " failed: " + toJson(r));
+                    }, { cancelled: function () { return false; } });
+                });
             },
             "/hasCredentials": function (p, reply) { reply(ok({ value: !!credentials.get(p.accountId) })); },
             "/setApplication": function (p, reply) { reply(ok({})); },
@@ -5608,6 +5623,12 @@
                     errorCode: (error && error.errorCode) || "", errorText: (error && error.errorText) || "", metadata: null }] } }
             ] });
         }
+        function accountSyncState(transport, accountId) {
+            var found = (callNow("palm://com.palm.tempdb/find", { query: { from: SYNC_STATE_KIND, where: [
+                { prop: "capabilityProvider", op: "=", val: transport + ".mail" }, { prop: "accountId", op: "=", val: accountId },
+                { prop: "collectionId", op: "=", val: null }] } }).results || [])[0];
+            return found && found.syncState;
+        }
         // A sync of the account's folder (or, initial, the whole account):
         // INITIAL_SYNC or INCREMENTAL_SYNC while it runs, IDLE when done
         // (BaseSyncSession.cpp:285-342). No server answers here, so it runs
@@ -5630,6 +5651,10 @@
                 return;
             }
             if (account && account.error) callNow("palm://com.palm.db/merge", { objects: [{ _id: account._id, error: null }] });
+            // ... and the account's ERROR state the refusal wrote (Accounts' warning): a
+            // folder's sync or the account's after it logs in, not only a first sync
+            // (which writes the account's state itself).
+            if (!initial && accountSyncState(transport, accountId) === "ERROR") setSyncState(transport, accountId, null, "IDLE");
             var state = initial ? "INITIAL_SYNC" : "INCREMENTAL_SYNC";
             if (initial) setSyncState(transport, accountId, null, state);
             if (folderId) setSyncState(transport, accountId, folderId, state);
@@ -6015,6 +6040,14 @@
                     var account = p.accountId && mailAccount(p.accountId);
                     if (account) sync(transport, p.accountId, account.inboxFolderId, false);
                 },
+                // New credentials (Accounts' writeCredentials or modifyAccount): the account
+                // synced again, as mojomail's UpdateAccountCommand queues it
+                // (imap/src/commands/UpdateAccountCommand.cpp:134-140), its login with them.
+                "/credentialsChanged": function (p, reply) {
+                    reply(ok({}));
+                    var account = p.accountId && mailAccount(p.accountId);
+                    if (account) sync(transport, p.accountId, account.inboxFolderId, false);
+                },
                 "/accountCreated": function (p, reply) {
                     var account = p.accountId && (mailAccount(p.accountId) || createMailAccount(transport, p));
                     reply(ok({}));
@@ -6043,7 +6076,7 @@
                     callNow("palm://com.palm.tempdb/del", { query: { from: SYNC_STATE_KIND, where: [{ prop: "accountId", op: "=", val: p.accountId }] }, purge: true });
                     reply(ok({}));
                 },
-                // accountEnabled, accountUpdated, credentialsChanged, ...: nothing to do.
+                // accountEnabled, accountUpdated, ...: nothing to do.
                 "*": function (p, reply) { reply(ok({})); }
             };
         }
@@ -15690,7 +15723,7 @@
             account._id = put.results[0].id;
             account._rev = put.results[0].rev;
             var creds = p.credentials || (p.password ? { common: { password: p.password } } : null);
-            if (creds) callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: creds });
+            if (creds) callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: creds, suppressNotifications: true });
             reply(ok({ result: account }));
             var ids = account.capabilityProviders.map(function (c) { return c.id; });
             setTimeout(function () {
@@ -15712,7 +15745,7 @@
             if (changes.capabilityProviders) merge.capabilityProviders = providersFor(template, changes.capabilityProviders);
             callNow("palm://com.palm.db/merge", { objects: [merge] });
             if (changes.credentials)
-                callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: changes.credentials });
+                callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: changes.credentials, suppressNotifications: true });
             reply(ok({}));
             var calls = [];
             if (merge.capabilityProviders) {

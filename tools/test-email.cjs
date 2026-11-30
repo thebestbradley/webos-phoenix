@@ -389,6 +389,50 @@ async function main() {
         await call("palm://com.palm.imap/syncAccount", { accountId: gmailAccount._id });
         const cleared = await until(async () => { const m = (await call("palm://com.palm.db/get", { ids: [gmailMail._id] })).results[0]; return !m.error && m; }, 20000);
         check(!!cleared, "... and the account's error clears at its next sync");
+        // The sync states through each failure and each way back (mojomail: a login
+        // taken again clears the account's error; credentialsChanged queues an account
+        // sync, UpdateAccountCommand.cpp:134-140; Accounts calls it on writeCredentials,
+        // handlers/credentials.js:89-98): the account's state (collectionId null), the
+        // Inbox's and Sent's, and the account's error, after each step.
+        const REVOKED = "revokedrevoked00", THIRD = "thirdpassword000";
+        const stateRow = async () => {
+            const all = (await call("palm://com.palm.tempdb/find", { query: { from: "com.palm.account.syncstate:1",
+                where: [{ prop: "accountId", op: "=", val: gmailAccount._id }] } })).results || [];
+            const of = (c) => { const x = all.filter((st) => st.collectionId === c); return x.length ? x.map((st) => st.syncState + (st.errorCode ? " " + st.errorCode : "")).join("+") : "none"; };
+            const m = (await call("palm://com.palm.db/get", { ids: [gmailMail._id] })).results[0];
+            return [of(null), of(gmailMail.inboxFolderId), of(gmailMail.sentFolderId), m.error ? "flagged" : "clear"].join(" | ");
+        };
+        const settle = () => page.waitForTimeout(1600);
+        const syncFolder = (f) => call("palm://com.palm.imap/syncFolder", { accountId: gmailAccount._id, folderId: f });
+        const syncAcct = () => call("palm://com.palm.imap/syncAccount", { accountId: gmailAccount._id });
+        const firstSync = () => call("palm://com.palm.imap/accountCreated", { accountId: gmailAccount._id });
+        const E401 = "ERROR 401_UNAUTHORIZED | IDLE | IDLE | flagged", OK = "IDLE | IDLE | IDLE | clear";
+        const steps = [
+            ["Sent refreshed", () => syncFolder(gmailMail.sentFolderId), OK],
+            ["revoked; Sent refreshed (the account's error; no folder's state changed)", async () => { await setStandIns(REVOKED); await syncFolder(gmailMail.sentFolderId); }, E401],
+            ["still revoked; the Inbox refreshed (a failure does not clear it)", () => syncFolder(gmailMail.inboxFolderId), E401],
+            ["taken again; Sent refreshed (a folder's refresh clears it)", async () => { await setStandIns(NEW_APP); await syncFolder(gmailMail.sentFolderId); }, OK],
+            ["revoked; the account synced", async () => { await setStandIns(REVOKED); await syncAcct(); }, E401],
+            ["taken again; the account synced (not its first sync)", async () => { await setStandIns(NEW_APP); await syncAcct(); }, OK],
+            ["revoked again", async () => { await setStandIns(REVOKED); await syncAcct(); }, E401],
+            ["a new app password in Edit Account (writeCredentials; no sync asked)", async () => {
+                await setStandIns(THIRD);
+                await call("luna://com.palm.service.accounts/writeCredentials", { accountId: gmailAccount._id, name: "common", credentials: { password: THIRD } });
+                await call("luna://com.palm.service.accounts/writeCredentials", { accountId: gmailAccount._id, name: "smtp", credentials: { password: THIRD } });
+            }, OK],
+            ["revoked; the first sync (accountCreated)", async () => { await setStandIns(REVOKED); await firstSync(); }, E401],
+            ["taken again; the first sync", async () => { await setStandIns(THIRD); await firstSync(); }, OK]
+        ];
+        const rows = [];
+        for (const [name, act, want] of steps) {
+            await act();
+            await settle();
+            const got = await stateRow();
+            rows.push({ name, want, got });
+        }
+        const offRows = rows.filter((r) => r.got !== r.want);
+        check(!offRows.length, "the sync states through each failure and way back (account | Inbox | Sent | its error), " + rows.length + " steps" +
+              (offRows.length ? ": " + offRows.map((r) => "[" + r.name + "] wanted " + r.want + ", got " + r.got).join("; ") : ""));
         // A message over Gmail's 25 MB: refused for good (Google's line), not sent again and again.
         await page.evaluate(() => window.__phoenixRuntime.fileManager.localFiles.write("/media/internal/Downloads/video.mov", new Uint8Array(20 * 1024 * 1024), false));
         await page.evaluate(() => window.__phoenixRuntime.fileManager.localFiles.write("/media/internal/Downloads/photo.jpg", new Uint8Array(2 * 1024 * 1024), false));
@@ -401,6 +445,11 @@ async function main() {
               "a 20 MB attachment (27 MB sent, over Gmail's 25 MB): refused for good with Google's line, kept in the Outbox");
         const photo = await withParts("A photo", "/media/internal/Downloads/photo.jpg");
         check(photo.returnValue && (await get(photo._id)).folderId === gmailMail.sentFolderId, "a 2 MB attachment is sent");
+        // Removed while its login is refused: its error state goes with it too.
+        await setStandIns(REVOKED);
+        await syncAcct();
+        await settle();
+        check(/^ERROR 401_UNAUTHORIZED/.test(await stateRow()), "revoked before it is removed: its sync state ERROR, 401");
         // Removed: its mail account, folders, mail and sync states go with it.
         const folderIds = ((await call("palm://com.palm.db/find", { query: { from: "com.palm.folder:1", where: [{ prop: "accountId", op: "=", val: gmailAccount._id }] } })).results || [])
             .map((f) => f._id);

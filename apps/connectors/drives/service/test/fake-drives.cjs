@@ -1190,6 +1190,8 @@ function createFakeDrives(options) {
             // The conformance suite's switches: every request 401, or 429 with a Retry-After.
             if (fake.unauthorizedAll && !/^\/oauth\//.test(u.pathname)) return send(res, 401, "", { "WWW-Authenticate": "Basic realm=\"test\"" });
             if (fake.throttleSeconds) return send(res, 429, "", { "Retry-After": String(fake.throttleSeconds) });
+            // A server that fails (every request 500), as one mid-upgrade answers.
+            if (fake.serverErrorAll && !/^\/oauth\//.test(u.pathname)) return send(res, 500, "Internal Server Error");
             try {
                 let m;
                 if ((m = /^\/oauth\/([a-z]+)\/(authorize|approve|token|revoke)$/.exec(u.pathname)) && PROVIDERS.includes(m[1])) return oauth(req, res, u, m[1], m[2], body);
