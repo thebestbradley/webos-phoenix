@@ -23,6 +23,8 @@
 220 node tools/test-hidpi.cjs
 58 node tools/test-settings.cjs --out app-tests/settings-phone
 51 node tools/test-settings.cjs --tablet --out app-tests/settings-tablet
+5 node tools/test-reset.cjs --out app-tests/reset-phone
+5 node tools/test-reset.cjs --tablet --out app-tests/reset-tablet
 7 node tools/test-backup.cjs --out app-tests/backup-phone
 6 node tools/test-backup.cjs --tablet --out app-tests/backup-tablet
 34 node tools/test-marketplace.cjs --out app-tests/marketplace-phone
@@ -121,6 +123,7 @@
 4 node tools/test-runtime-csp.cjs
 5 node tools/test-runtime-unload.cjs
 4 node tools/test-sim-parity.cjs
+40 node tools/test-sim-permissions.cjs --out app-tests/sim-permissions
 26 node tools/test-xmpp.cjs --out app-tests/xmpp-phone
 24 node tools/test-matrix.cjs --out app-tests/matrix-phone
 26 node tools/test-deltachat.cjs --out app-tests/deltachat-phone

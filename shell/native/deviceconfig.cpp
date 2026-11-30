@@ -99,3 +99,93 @@ bool DeviceConfig::hasBacklight() const
     }
     return false;
 }
+
+namespace {
+QJsonObject keyboardObject(const QJsonObject &values)
+{
+    return values.value(QStringLiteral("hardwareKeyboard")).toObject();
+}
+QString modifierName(const QJsonObject &kb, const char *key, const QString &path)
+{
+    const QString v = kb.value(QLatin1String(key)).toString();
+    if (v.isEmpty() || v == QLatin1String("alt") || v == QLatin1String("control") || v == QLatin1String("meta")
+        || v == QLatin1String("shift"))
+        return v;
+    qWarning("phoenix: %s: hardwareKeyboard.%s \"%s\" is not alt, control, meta or shift; none",
+             qPrintable(path), key, qPrintable(v));
+    return QString();
+}
+}
+
+bool DeviceConfig::builtInKeyboard() const
+{
+    return keyboardObject(m_values).value(QStringLiteral("builtIn")).toBool(false);
+}
+
+QStringList DeviceConfig::keyboardLayouts() const
+{
+    QStringList list;
+    for (const QJsonValue &v : keyboardObject(m_values).value(QStringLiteral("layouts")).toArray())
+        list << v.toString();
+    return list;
+}
+
+QString DeviceConfig::orangeKey() const
+{
+    return modifierName(keyboardObject(m_values), "orangeKey", m_path);
+}
+
+QString DeviceConfig::symKey() const
+{
+    return modifierName(keyboardObject(m_values), "symKey", m_path);
+}
+
+QVariantMap DeviceConfig::keyboardAlternates() const
+{
+    return keyboardObject(m_values).value(QStringLiteral("alternates")).toObject().toVariantMap();
+}
+
+QVariantMap DeviceConfig::keySurface() const
+{
+    return m_values.value(QStringLiteral("keySurface")).toObject().toVariantMap();
+}
+
+// {"code": n} -> {code, scanCode}: the XKB keycode a key event carries
+// (evdev + 8). 0 or no code: the key is there, its code not known (no scan
+// code matches it; the simulator's Device menu still presses it).
+QVariantMap DeviceConfig::keyEntry(const char *name) const
+{
+    const QJsonValue v = m_values.value(QLatin1String(name));
+    if (!v.isObject())
+        return QVariantMap();
+    const int code = v.toObject().value(QStringLiteral("code")).toInt(0);
+    if (code < 0 || code > 0x2ff) {
+        qWarning("phoenix: %s: %s.code %d is not an evdev key code; the key is not read", qPrintable(m_path), name, code);
+        return QVariantMap { { QStringLiteral("code"), 0 }, { QStringLiteral("scanCode"), 0 } };
+    }
+    return QVariantMap { { QStringLiteral("code"), code }, { QStringLiteral("scanCode"), code > 0 ? code + 8 : 0 } };
+}
+
+QVariantMap DeviceConfig::killSwitch() const
+{
+    const QJsonValue v = m_values.value(QStringLiteral("killSwitch"));
+    if (!v.isObject())
+        return QVariantMap();
+    const QJsonObject o = v.toObject();
+    return QVariantMap { { QStringLiteral("type"), o.value(QStringLiteral("type")).toString(QStringLiteral("EV_SW")) },
+                         { QStringLiteral("code"), o.value(QStringLiteral("code")).toInt(-1) },
+                         { QStringLiteral("onValue"), o.value(QStringLiteral("onValue")).toInt(1) } };
+}
+
+QVariantMap DeviceConfig::notificationLight() const
+{
+    const QJsonValue v = m_values.value(QStringLiteral("notificationLight"));
+    if (!v.isObject())
+        return QVariantMap();
+    QVariantMap m = v.toObject().toVariantMap();
+    if (!m.contains(QStringLiteral("led")))
+        m.insert(QStringLiteral("led"), QString());
+    if (!m.contains(QStringLiteral("multicolor")))
+        m.insert(QStringLiteral("multicolor"), false);
+    return m;
+}

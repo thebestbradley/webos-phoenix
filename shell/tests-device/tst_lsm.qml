@@ -14,6 +14,7 @@ import QtQuick
 import QtTest
 import WebOSServices 1.0
 import Phoenix.Lsm
+import Phoenix.Shell
 
 Item {
     id: root
@@ -28,6 +29,21 @@ Item {
         // Its change signal is windowPropertiesChanged, as WebOSSurfaceItem's NOTIFY.
         property var windowProperties: ({})
         property bool closed: false
+        // What reached it, in order: "focus" (the seat's keyboard taken:
+        // WebOSSurfaceItem's takeFocus, which gives the item Qt's focus too)
+        // and the keys pressed, with the last one's scan code.
+        property var heard: []
+        property int lastScanCode: 0
+        function takeFocus() { heard = heard.concat(["focus"]); forceActiveFocus(); }
+        // The keys it was sent, as its Wayland client would get them.
+        property var keys: []
+        Keys.onPressed: (e) => {
+            lastScanCode = e.nativeScanCode;
+            heard = heard.concat([e.key]);
+            keys.push({ type: "press", key: e.key, code: e.nativeScanCode, mods: e.modifiers });
+            e.accepted = true;
+        }
+        Keys.onReleased: (e) => { keys.push({ type: "release", key: e.key, code: e.nativeScanCode, mods: e.modifiers }); e.accepted = true; }
         function close() { closed = true; }
         function isProxy() { return false; }
         function isPartOfGroup() { return false; }
@@ -52,6 +68,14 @@ Item {
     }
 
     LsmWindowSource { id: windows }
+    // luna-surfacemanager's input method for the display (WaylandInputMethod:
+    // active while an app's text model is, targetSurfaceItem its surface).
+    QtObject {
+        id: inputMethod
+        property bool active: false
+        property Item targetSurfaceItem: null
+    }
+    SignalSpy { id: fieldSpy; target: windows; signalName: "inputFocusChanged" }
     LsmSystemStatus { id: status }
 
     SignalSpy { id: focusSpy; target: windows; signalName: "cardFocusRequested" }
@@ -98,15 +122,45 @@ Item {
             compare(windows.cards.count, 0);
         }
 
+        // Codex on #163: a subscription's callback stayed in the bus's
+        // tables for the shell's life. Cancelled through its handle: gone
+        // from them, and cancelled on the bus (Service.cancel), so the
+        // service hears it; its later replies reach no one.
+        function test_subscriptionsCanBeCancelled() {
+            var before = windows.lunaSubscriptionCount();
+            var heard = [];
+            var h = windows.lunaSubscribe("luna://com.webosphoenix.biometric/phoenix/verify", { session: "unlock", subscribe: true },
+                                          function (r) { heard.push(r); });
+            verify(h && typeof h.cancel === "function", "a handle");
+            compare(windows.lunaSubscriptionCount(), before + 1);
+            var c = FakeBus.last("com.webosphoenix.biometric", "/phoenix/verify");
+            FakeBus.reply("com.webosphoenix.biometric", "/phoenix/verify", { returnValue: true, event: "started" });
+            compare(heard.length, 1);
+            h.cancel();
+            compare(windows.lunaSubscriptionCount(), before);
+            verify(FakeBus.cancelled.indexOf(c.token) >= 0, "cancelled on the bus");
+            FakeBus.reply("com.webosphoenix.biometric", "/phoenix/verify", { returnValue: true, event: "match" });
+            compare(heard.length, 1, "nothing after the cancel");
+            h.cancel();
+            compare(FakeBus.cancelled.filter(function (t) { return t === c.token; }).length, 1, "once");
+        }
+
         function test_back() {
             var assistant = wam("org.webosphoenix.assistant");
             var a = windows._adopt(assistant);
             var photos = wam("org.webosphoenix.photos", { launchingAppId: "org.webosphoenix.assistant",
                                                           phoenixReturnTo: "org.webosphoenix.assistant" });
             var p = windows._adopt(photos);
-            // The page takes Back: the key goes to it, the shell waits.
+            // The page takes Back: the key goes to it, the shell waits. Its
+            // surface takes the seat's keyboard first: another surface may
+            // have had it (N22).
             compare(windows.back(p), true);
             compare(returnSpy.count, 0);
+            compare(photos.heard.length, 2);
+            compare(photos.heard[0], "focus");
+            // As Escape, evdev 1 (N22: the webOS Back key reached the page as nothing).
+            compare(photos.heard[1], Qt.Key_Escape);
+            compare(photos.lastScanCode, 9);
             // It did not take it: back to the caller.
             photos.setProperty("phoenixBack", "1-1");
             compare(returnSpy.count, 1);
@@ -123,6 +177,71 @@ Item {
             compare(unhandledSpy.count, 1);
             compare(unhandledSpy.signalArguments[0][0], a);
             [assistant, photos].forEach(function(s) { windows.removeSurface(s); s.destroy(); });
+        }
+
+        // An app's text field, from the compositor's input method: the shell
+        // hears of it as of a page's field in the simulator (inputFocusChanged),
+        // and the key surface's arrows go to its surface with their keycodes,
+        // a Shift held around them (GAPS V11).
+        function test_appTextFieldAndCursorKeys() {
+            var notes = wam("org.webosphoenix.notes");
+            var n = windows._adopt(notes);
+            var mail = wam("org.webosphoenix.email");
+            var m = windows._adopt(mail);
+            fieldSpy.clear();
+            windows.inputMethod = inputMethod;
+            // Notes' page focuses a field.
+            inputMethod.targetSurfaceItem = notes;
+            inputMethod.active = true;
+            compare(fieldSpy.count, 1);
+            compare(fieldSpy.signalArguments[0][0], n);
+            compare(fieldSpy.signalArguments[0][1], true);
+            // Email's does: Notes' is gone.
+            inputMethod.targetSurfaceItem = mail;
+            compare(fieldSpy.count, 3);
+            compare(fieldSpy.signalArguments[1][0], n);
+            compare(fieldSpy.signalArguments[1][1], false);
+            compare(fieldSpy.signalArguments[2][0], m);
+            compare(fieldSpy.signalArguments[2][1], true);
+            // The field lets the focus go (the text model deactivated).
+            inputMethod.active = false;
+            compare(fieldSpy.count, 4);
+            compare(fieldSpy.signalArguments[3][0], m);
+            compare(fieldSpy.signalArguments[3][1], false);
+            // The arrows, with evdev's codes + 8 (KEY_RIGHT 106, KEY_LEFT 105).
+            compare(windows.sendInputKey(m, Qt.Key_Right, Qt.NoModifier), true);
+            compare(mail.keys.length, 2);
+            compare(mail.keys[0], { type: "press", key: Qt.Key_Right, code: 114, mods: Qt.NoModifier });
+            compare(mail.keys[1], { type: "release", key: Qt.Key_Right, code: 114, mods: Qt.NoModifier });
+            // Selecting: KEY_LEFTSHIFT (42) pressed around the arrow.
+            mail.keys = [];
+            compare(windows.sendInputKey(m, Qt.Key_Left, Qt.ShiftModifier), true);
+            compare(mail.keys.map(function(k) { return k.type + " " + k.key + " " + k.code; }),
+                    ["press " + Qt.Key_Shift + " 50", "press " + Qt.Key_Left + " 113",
+                     "release " + Qt.Key_Left + " 113", "release " + Qt.Key_Shift + " 50"]);
+            compare(mail.keys[1].mods, Qt.ShiftModifier);
+            // A Shift held down on the keyboard reached the app already:
+            // no Shift of ours, whose release would let go of it there.
+            mail.keys = [];
+            compare(windows.sendInputKey(m, Qt.Key_Left, Qt.ShiftModifier, Qt.ShiftModifier), true);
+            compare(mail.keys.map(function(k) { return k.type + " " + k.key + " " + k.code; }),
+                    ["press " + Qt.Key_Left + " 113", "release " + Qt.Key_Left + " 113"]);
+            // No surface, or a key without a code: nothing sent.
+            compare(windows.sendInputKey("nope", Qt.Key_Left, 0), false);
+            compare(windows.sendInputKey(m, Qt.Key_A, 0), false);
+            // A surface going away with its field focused.
+            inputMethod.targetSurfaceItem = notes;
+            inputMethod.active = true;
+            compare(fieldSpy.count, 5);
+            windows.removeSurface(notes);
+            compare(fieldSpy.count, 6);
+            compare(fieldSpy.signalArguments[5][0], n);
+            compare(fieldSpy.signalArguments[5][1], false);
+            windows.inputMethod = null;
+            inputMethod.active = false;
+            inputMethod.targetSurfaceItem = null;
+            windows.removeSurface(mail);
+            [notes, mail].forEach(function(s) { s.destroy(); });
         }
 
         function test_systemUiStartsHidden() {
@@ -352,6 +471,26 @@ Item {
         // The Sign In card's bar (services/oauth/signincard.js): drawn by the
         // shell from the OAuth service's message only, over the card; the
         // page goes under it; Cancel closes the card.
+        // The notification light's indicators: the page's, kept per app,
+        // let go when its last window goes (DashboardWindowManager.cpp:948-952).
+        function test_newContentIndicatorsGoWithTheWindow() {
+            indicatorSpy.clear();
+            var mail = wam("com.palm.app.email");
+            windows._adopt(mail);
+            post("com.palm.app.email", "newContent", { op: "add", id: "nci1" });
+            compare(indicatorSpy.count, 1);
+            compare(indicatorSpy.signalArguments[0][0], "com.palm.app.email");
+            compare(indicatorSpy.signalArguments[0][2], true);
+            post("com.palm.app.email", "newContent", { op: "add", id: "nci2" });
+            post("com.palm.app.email", "newContent", { op: "remove", id: "nci1" });
+            compare(indicatorSpy.count, 3);
+            windows.removeSurface(mail);
+            mail.destroy();
+            compare(indicatorSpy.count, 4, "the one still held is let go");
+            compare(indicatorSpy.signalArguments[3][1], "nci2");
+            compare(indicatorSpy.signalArguments[3][2], false);
+        }
+
         function test_signInCardBar() {
             var card = wam("org.webosphoenix.signin");
             card.width = 400;
@@ -498,6 +637,17 @@ Item {
             [page, app].forEach(function(x) { x.destroy(); });
         }
 
+        // Reset Home Screen Layout: only the reset service's message has the
+        // shell build its layout afresh ("null", Shell.restoreLauncherLayout).
+        function test_resetLauncherLayout() {
+            layoutSpy.clear();
+            post("com.evil", "resetLauncherLayout", {});
+            compare(layoutSpy.count, 0);
+            post("org.webosphoenix.service.reset", "resetLauncherLayout", {});
+            compare(layoutSpy.count, 1);
+            compare(layoutSpy.signalArguments[0][0], "null");
+        }
+
         function test_screenCapturesAreFiled() {
             FakeBus.clear();
             var before = windows.notifications.count;
@@ -518,15 +668,52 @@ Item {
         }
     }
     SignalSpy { id: bannerSpy; target: windows; signalName: "bannerRequested" }
+    SignalSpy { id: indicatorSpy; target: windows; signalName: "newContentIndicator" }
     SignalSpy { id: removedSpy; target: windows; signalName: "bannerRemoved" }
     SignalSpy { id: soundSpy; target: windows; signalName: "soundRequested" }
     SignalSpy { id: sceneSpy; target: windows; signalName: "sceneTransitionRequested" }
     SignalSpy { id: shutdownSpy; target: windows; signalName: "shutdownRequested" }
     SignalSpy { id: jtSpy; target: windows; signalName: "justTypeDismissed" }
+    SignalSpy { id: layoutSpy; target: windows; signalName: "launcherLayoutRestored" }
+
+    // The shell's kill switch over the device's status (Shell.qml makes it so).
+    Component {
+        id: deviceKeysComponent
+        DeviceKeys { system: status; hasKillSwitch: true }
+    }
 
     TestCase {
         name: "LsmSystemStatus"
         when: windowShown
+
+        // Reset All Settings while the kill switch holds Do Not Disturb: the
+        // reset service writes Do Not Disturb's default and, the switch
+        // holding it, the prior to match (services/reset/reset.js); the
+        // preferences' subscription brings both. Held while the switch is
+        // on; off, the reset's state (Do Not Disturb off), not the one
+        // from before the reset.
+        function test_killSwitchAndResetAllSettings() {
+            FakeBus.replyAll("com.webos.service.systemservice", "/getPreferences",
+                             { returnValue: true, muteSound: true, deviceKeys: { killSwitch: "dnd" } });
+            tryVerify(function () { return status.deviceKeysReady; });
+            createTemporaryObject(deviceKeysComponent, root);
+            status.killSwitch = "off";
+            wait(0);
+            status.killSwitch = "on";
+            compare(status.killSwitchApplied, "dnd");
+            compare(status.killSwitchPrior, "on", "Do Not Disturb was on before the switch");
+            FakeBus.replyAll("com.webos.service.systemservice", "/getPreferences",
+                             { returnValue: true, muteSound: false, killSwitchPrior: "off" });
+            tryCompare(status, "muted", true, 1000, "held while the switch is on");
+            compare(status.killSwitchPrior, "off", "the reset's default");
+            compare(status.killSwitchApplied, "dnd");
+            status.killSwitch = "off";
+            compare(status.muted, false, "off: the reset's state");
+            // An echo, the switch off: not taken.
+            FakeBus.replyAll("com.webos.service.systemservice", "/getPreferences", { returnValue: true, killSwitchPrior: "on" });
+            compare(status.killSwitchPrior, "");
+            status.killSwitch = "";
+        }
 
         function test_wifi() {
             FakeBus.replyAll("com.webos.service.wifi", "/getstatus", { returnValue: true, status: "serviceEnabled" });

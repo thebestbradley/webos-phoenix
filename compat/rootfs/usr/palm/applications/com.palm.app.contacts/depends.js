@@ -1,7 +1,7 @@
 // Phoenix compat overlay: the original depends.js plus app/phoenix-phone.js
 // and css/phoenix-compat.css, which show the TouchPad split view (contact
 // list | details) one pane at a time on a phone card, and
-// app/phoenix-tones.js, a contact's ringtone and message tone (Edit's
+// app/phoenix-tones.js, a contact's ringtone, message tone and light colour (Edit's
 // Tones group), and app/phoenix-launch.js, other apps' launches the app
 // does not read (Just Type's reminder, Calendar's opencontact:). Nothing
 // else is changed.

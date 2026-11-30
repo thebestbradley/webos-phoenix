@@ -105,8 +105,16 @@ service bus). `runtime/phoenix-runtime.js` runs before the app's own scripts:
   and `setWindowProperties` (WebAppMgr has none of them), appinfo's
   `requestedWindowOrientation`, the caller to go back to (a
   `{returnToCaller}` launch passes `$caller`, as below), and a Back the page
-  did not take (the webOS Back key, 461, goes on as Escape first, which
-  Mojo, Enyo 1.0 and `@phoenix/ui` know). The page's copies go to the
+  did not take. The shell sends the back gesture as Escape (evdev 1, as
+  LuneOS's CardView did; the webOS Back key, evdev 412, reached pages as
+  nothing on 2.0's Revision 18 image), the card's surface taking the
+  seat's keyboard first. For an app that takes Back itself
+  (`disableBackHistoryAPI`), the runtime takes that trusted Escape, or a
+  461, in the capture phase, before any of the page's handlers, and gives
+  the page Back's Escape (keyIdentifier U+1200001), which Mojo, Enyo 1.0 and
+  `@phoenix/ui` know, as `runtime.back` does in the simulator; its keyup is
+  swallowed too. Before (N22), the page saw 461 first, and a handler that
+  took keys it did not know (Enact's Spotlight) kept menus open. The page's copies go to the
   clipboard history's service (`services/clipboard`). *Written against
   WebAppMgr's source and `tools/test-runtime-device.cjs`; not yet run on a
   device.*
@@ -209,6 +217,45 @@ sets the attributes: how a page lays itself out right to left is the app's
 Pages talk to the shell (launch another app, show a banner) through
 `phoenixHost.postToHost(type, payload)`. In phoenix-sim that arrives as a
 console message with the `__phoenix__` prefix.
+
+### Bus permissions
+
+In the simulator the runtime checks every Luna call as ls-hubd does on a
+device, so a missing permission shows there first ([SIM-PARITY.md, "Bus
+permissions"](SIM-PARITY.md#bus-permissions)). The caller is the app whose
+card the page is in (a frame in another app's card calls as that app: the
+connectors' sign-in pages in Accounts' card call with Accounts' groups, as
+WebAppMgr gives a card's frames the card's bridge), or the Phoenix service
+running in the page (`nodeServiceLuna(name)`). A call is refused when:
+
+- the caller holds none of the ACG groups the provider's api file gives the
+  method (an app's `requiredPermissions`, or `compat/app-permissions.json`
+  for the original apps; a service's `*.perm.json`), or no api group names
+  the method: `{returnValue: false, errorCode: -1, errorText: "Denied method
+  call \"<method>\" for category \"<category>\""}`, luna-service2's answer
+  (`src/libluna-service2/transport.c:1840-1845`, `callmap.c:540-590`);
+- a service calls one its role's `outbound` list does not name: `"Not
+  permitted to send to <service>."` (`callmap.c:940-949`).
+
+The files are read through one table, `tools/devicecheck/bus-permissions.json`
+(`tools/gen-bus-permissions.py` writes it from the static checker's model,
+`tools/devicecheck/luna.py`; the quick checks fail when it is out of date),
+served at `/usr/share/phoenix/sim/bus-permissions.json` and not installed on
+a device. A service without api files in it (the simulator's own, what a
+device answers in the page) is not checked; an app installed since has what
+everyone has and its `appinfo.json`'s `requiredPermissions`. The few
+refusals let through for now are in `tools/devicecheck/sim-bus-allowlist.json`,
+each with why.
+
+Every refusal is a console warning, `[phoenix-runtime] bus: refused <caller>
+-> <url> (needs one of <groups>)`, once per caller and URL. A developer whose
+app is not ready can make the simulator only warn: `PHOENIX_BUS_PERMISSIONS=log`
+in the environment of `phoenix-sim` or `tools/serve-rootfs.py` ("would refuse"
+in the warning). `PHOENIX_BUS_LOG=FILE` also has `tools/serve-rootfs.py` write
+every refusal the pages report to FILE, one JSON line each, which is how a
+whole web test run is searched for them (`PHOENIX_BUS_PERMISSIONS=log
+PHOENIX_BUS_LOG=/tmp/bus.log ./phoenix test --web`). `tools/test-sim-permissions.cjs`
+tests it.
 
 ### Scene transitions
 
@@ -1223,13 +1270,13 @@ same request and reply shapes:
 | Wi-Fi | `com.webos.service.wifi`: `setstate`, `getstatus`, `findnetworks`, `connect` (`ssid` + `security.simpleSecurity.passKey`, or `profileId`; error 10 = wrong password), `deleteprofile`. The shell's Wi-Fi drawer gets the networks from `systemStatus` `wifiNetworks` and sends `{wifiConnect}` to join one | `webos-connman-adapter` `src/wifi_service.c` |
 | Airplane Mode | `com.webos.service.connectionmanager`: `getstatus` (`offlineMode`), `setstate {offlineMode}` | `webos-connman-adapter` `src/connectionmanager_service.c` |
 | Bluetooth | `com.webos.service.bluetooth2`: `adapter/getStatus`, `adapter/setState {powered}`, `adapter/startDiscovery`, `adapter/cancelDiscovery`, `adapter/pair`, `adapter/unpair`, `device/getStatus` | `com.webos.service.bluetooth2` `src/bluetoothmanagerservice.cpp`, `bluetoothmanageradapter.cpp` |
-| Screen & Lock | `com.webos.settingsservice` `get/setSystemSettings {category: "picture", backlight}`; `com.webos.service.systemservice` `get/setPreferences` (`screenTimeout`, `rotationLock`, `wallpaper`, `showAlertsWhenLocked`, `blinkNotifications`) | `settingsservice` `inc/SettingsServiceApi.h`; `luna-sysservice` `Src/PrefsFactory.cpp` (stores any key) |
+| Screen & Lock | `com.webos.settingsservice` `get/setSystemSettings {category: "picture", backlight}`; `com.webos.service.systemservice` `get/setPreferences` (`screenTimeout`, `rotationLock`, `wallpaper`, `showAlertsWhenLocked`, `BlinkNotifications`, `LEDThrobberEnabled`, `notificationLight`) | `settingsservice` `inc/SettingsServiceApi.h`; `luna-sysservice` `Src/PrefsFactory.cpp` (stores any key) |
 | Screen & Lock (PIN) | `com.palm.systemmanager` `getDeviceLockMode`, `setDevicePasscode`, `matchDevicePasscode` (and `getSecurityPolicy`: a security policy's rules; see [Device security](#device-security-erase-usb-drive-mode-and-debugging)): the legacy webOS API; OSE has none, so Phoenix will have to provide it | `openwebos/luna-sysmgr` `Src/base/SystemService.cpp` |
 | Sounds | `com.webos.service.audio` `master/getVolume`, `master/setVolume`, `master/muteVolume`, `getInputVolume` / `setInputVolume` (`streamType` `pringtones`, `palerts`, `pfeedback`, `pmedia`), `playFeedback`, `playSound`, `controlPlayback`; system service `ringtone`, `alerttone`, `notificationtone` (`{name, fullPath}`: Open webOS's alert.wav and notification.wav or any ringtone; the shell plays them for alerts, alarms and reminders, and for notifications, that name no sound of their own, as LunaSysMgr's `AlertWindow` and `BannerMessageHandler` did), `systemSounds`, `x_palm_virtualkeyboard_prefs` (`TapSounds`: Keyboard clicks), `ringtone/listRingtones` | `audiod-pro` `src/modules/masterVolumeManager`, `audioPolicyManager`, `systemSoundsManager`; `luna-sysmgr` `conf/defaultPreferences.txt`, `Src/base/settings/Preferences.cpp` |
 | Text Assist | system service `get/setPreferences`: `x_palm_virtualkeyboard_prefs` (`WordSuggestions`, `AutoCorrect`, `SwipeTyping`, `spaces2period`, `ForgetWords`, `keyboards`), `keyboardShortcuts`, `keyboardNumberRow` (Phoenix: the number row, `true`, `false` or unset, `null`: the form factor's own, on for the tablet keyboard, which had one, off for the phone's, the owner, 12 October 2026; one choice for both form factors once set; systemStatus `tweaks.numberRow`, `null` when unset), `x_palm_virtualkeyboard_settings` `"keyboard size"` (the tablet keyboard's size, -2 to 1, XS to L, 0 the default, where `VirtualKeyboardPreferences.cpp:178-197` kept it beside the keyboard in use; Settings > Text Assist > Keyboard size on tablet layouts writes it, and so does the keyboard's hide key held, the shell's host status `keyboardSize`; every writer of the preference keeps the other keys; systemStatus `keyboardSize`), `keyboardStyle` (Phoenix: the keys' look, `"auto"` = black on a phone and the TouchPad's on a tablet, `"black"`, `"touchpad"`; systemStatus `tweaks.keyboardStyle`), and `x_palm_textinput` (`shortcutChecking` `"autoCorrect"` / `"off"`; Phoenix adds `shortcuts: [{shortcut, text}]`, the user's text replacements). The runtime gives the shell's keyboard `systemStatus` `textAssist` (`suggestions`, `autoCorrect`, `swipe`, `spaces2period`, `forgetWords`, `shortcuts` as `{typed: text}`, `shortcutsOn`); the space bar puts a shortcut's text in (`TextAssist.js` `shortcut()`), in any keyboard language, and backspace puts the shortcut back. Personal Dictionary (Phoenix): `x_palm_textinput.userWords` (the words added) and `removedWords` (`{word: ms}`, learned words deleted, which the keyboard drops once) reach the keyboard as `textAssist.userWords` / `removedWords`; the shell reports the words it learned that its list lacks as host status `learnedWords` (getSystemStatus `learnedWords`), and its "Add" after an undone correction as `dictionaryWordAdded`, which the writer page adds to `userWords` | `luna-sysmgr` `conf/defaultPreferences.txt` (`x_palm_textinput`), `Src/ime/VirtualKeyboardPreferences.cpp` |
 | Date & Time | system service `get/setPreferences` (`timeFormat`, `useNetworkTime`, `useNetworkTimeZone`, `timeZone`), `getPreferenceValues {key: "timeZone"}`, `time/getSystemTime`, `time/setSystemTime {utc}` | `luna-sysservice` `Src/TimePrefsHandler.cpp` |
 | Language & Region | `com.webos.settingsservice` `get/setSystemSettings {keys: ["localeInfo"]}` (`locales.UI`, `locales.FMT`; the runtime gives `locales.UI` to every page as `PalmSystem.locale`, `<html lang>` and `<html dir>`, live; see [phoenix-runtime.js](#phoenix-runtimejs)); the shell hears it as systemStatus `localeInfo` and follows it live: its strings, dates and times (GAPS L1) | `settingsservice` |
-| Device Info | system service `deviceInfo/query`, `osInfo/query`; `com.palm.power` `batteryStatusQuery` (legacy); `com.palm.telephony` `platformQuery` (IMEI/MEID, carrier), `subscriberIdQuery` (`msisdn`: the phone number), `simStatusQuery`, `networkStatusQuery`; settings service `resetSystemSettings`; `org.webosphoenix.service.reset` `eraseUserData` (apps' data and settings; the user's files on the USB drive are kept, as legacy webOS's "Erase Apps & Data") and `fullErase` (everything, files too) (Phoenix, simulator only so far); "Help and tips" and "Run setup again" launch Help and First Use (`{rerun: true}`) | `luna-sysservice` `Src/DeviceInfoService.cpp`, `OsInfoService.cpp` |
+| Device Info | system service `deviceInfo/query`, `osInfo/query`; `com.palm.power` `batteryStatusQuery` (legacy); `com.palm.telephony` `platformQuery` (IMEI/MEID, carrier), `subscriberIdQuery` (`msisdn`: the phone number), `simStatusQuery`, `networkStatusQuery`; settings service `resetSystemSettings`; `org.webosphoenix.service.reset` (Device Info > Reset: the levels, see [Reset and erase](#reset-and-erase)); "Help and tips" and "Run setup again" launch Help and First Use (`{rerun: true}`) | `luna-sysservice` `Src/DeviceInfoService.cpp`, `OsInfoService.cpp` |
 | Backup | `org.webosphoenix.service.backup` `getStatus`, `configure`, `backupNow`, `listBackups`, `inspect`, `restore`, `deleteBackup` | see [Backup](#backup) |
 | Accessibility | system service `get/setPreferences` `accessibility {reduceMotion, highContrast, monoAudio, captions, textSize}` (Phoenix key; the runtime puts `textSize`, a percentage, on every page's root font size and high contrast on its `<html>`, on a device too through a `getPreferences` subscription) | `luna-sysservice` `Src/PrefsFactory.cpp` (stores any key) |
 | Location Services | `com.webos.service.location` `getAllLocationHandlers`, `setState {Handler, state}`, `getLocationUpdates`, `getReverseLocation`; `org.webosphoenix.service.location` `getPermissions`, `setPermission`, `removePermission` (Phoenix) | see [Location](#location) |
@@ -1548,6 +1595,96 @@ need the same. Phoenix's Home app (phoenix-default-apps
 `apps/homeassistant`) uses it. Tests: `shell/tests/tst_pagebridge.qml`,
 `apps/shared/luna/src/pagebridge.test.ts`.
 
+**New windows.** A link with a target (`target=_blank`) or a page's
+`window.open` opens a new card with the page, as BrowserAdapter asked the
+app for one (`createPage(identifier)`, enyo `BasicWebView.js:459`) and the
+browser opened it (`Browser.js:331` `openNewCardWithIdentifier`, the new
+card's view connecting with that identifier: `Browser.js:121`,
+`BasicWebView.js:158`). In phoenix-sim the page opens at once in a view of
+its own, parked in the opener's window (`PageViews.js`), and moves to the
+new card when its view connects; `window.opener` is kept for
+`window.open`, and a `_blank` link has none (Chromium's `noopener`). The
+views are made by `PageViewFactory.qml` (a singleton in a module of
+its own, `Phoenix.Sim.Web`, that only `WebAppWindow.qml` imports, so a
+QML test importing `Phoenix.Sim` does not load Qt WebEngine), not from a
+component of the window, so a page that moved keeps working after the
+card that opened it closes; a page no card took yet goes with its opener.
+Block Popups (`BasicWebView.blockPopups`, on by default) is Qt WebEngine's
+`javascriptCanOpenWindows` off: a script opens a window only from a tap.
+The iframe engine does the same for a same-origin page's links with a
+target. Tests: `tools/test-browser-sim.cjs` (windows, orphan), `tools/test-browser.cjs`.
+
+**Certificates.** A certificate Chromium refuses (self-signed, expired,
+another host's) is asked about with the browser's own SSL dialog: the page
+view defers the error and sends BrowserServer's `dialogSSLConfirm(host,
+code, certFile)` (`BasicWebView.js:421`), the code OpenSSL's that the
+dialog words (`Browser.js:252-268`; `PageViews.sslCode`), the file the
+certificate manager reads for View Certificate. The answer
+(`sendDialogResponse`): Trust Once lets it through, Trust Always also
+keeps the certificate in the certificate store for that host (`sites`),
+so it is let through again without asking until Settings > Certificate
+Manager distrusts or deletes it, and Don't Trust stops the load with no
+error dialog over it. A page opened for a new card that is refused before
+the card's view connects waits, deferred, and the new card's browser asks
+once it takes the page. Chromium keeps a certificate it was told to accept for
+its profile's life, and Qt WebEngine has no way to make it forget one
+(`SSLHostStateDelegateQt` is cleared by none of its APIs; `clearHttpCache`
+does not touch it), so Phoenix decides instead (`PageViews.except`): Trust
+Once holds for the profile's life, as before, while Trust Always holds only
+as long as the store trusts the certificate for that host. The runtime
+tells the shell the sites the store trusts after each change
+(`certificateSites`), and a visit to a site it no longer trusts is held
+before it loads and asked about again (`WebAppWindow._certificateGate`). All of it is by host name, without the port, as
+Chromium keeps its exception (`request_url().host()`, `ssl_manager.cc`):
+a certificate let through on one port of a host is let through on its
+others, which therefore show no padlock either, and the store's sites and
+a revocation cover every port. Private Browsing on or off starts the page
+view again in the other profile with what it carries
+(`PageViews.carried`: its place, the app's redirects and script, Block
+Popups, whether another page opened it). The padlock (`AddressInput.js:84` showed it for any
+https address) shows only over a page the view says is secure: loaded,
+https, its certificate not one let through (compat `phoenix-browser.js`,
+`runtime.webViewSecure`). Tests: `tools/test-browser-sim.cjs`
+(certificate, revoked, ports, new-card certificate, private),
+`shell/tests/tst_pageviews.qml`,
+`apps/settings/src/pages/Certificates.test.tsx`.
+
+**What a page view does, against the app's own page.** The page view
+(`Phoenix/Sim/Web/PageViewFactory.qml`) and the window's own view (`WebAppWindow.qml`
+`view`) answer Qt WebEngine's requests as follows. A page waiting for its
+card (parked) has no adapter to tell yet: what it does waits on the view
+(`PageViews.queue`), and the card that takes it hears it once
+(`PageViews.flush`), after its address, title and padlock (`report()`)
+and before its certificate question (the view's `pendingCert`). The
+address, title and padlock are not queued (the card replays them); the
+load is coalesced (the last progress; a new load replaces the one
+before it); everything else (`mimeNotSupported`, `createPage`,
+`urlRedirected`, `pageMessage`, `phoenixFindResult`) is one-shot, in
+order. At most 100 wait (the oldest one-shot goes first), and the queue
+goes with a parked view that is dropped or released.
+
+| Request | The app's own page | A page view |
+| --- | --- | --- |
+| Close (`window.close()`) | closes its window | a page another page opened closes its card; parked, it goes and the card that comes for it closes; other page views are part of their app's window, which the app closes |
+| Title, address, loading, progress | the window's page | `urlTitleChanged`, `loadStarted`, `loadProgressChanged`, `loadStopped`, `documentLoadFinished`, `mainDocumentLoadFailed` to the adapter |
+| New window | `windowRequested` (`enyo.windows`) | `createPage(identifier)`, a new card (above) |
+| Navigation | the app's links rules (`Links.js`) | the adapter's redirects; the certificate gate |
+| Permissions (location, notifications, camera, microphone, screen) | camera and microphone, as an app's `requiredPermissions`; the rest refused | refused at once: the browser has nothing to ask with (no such dialog in isis-browser, no callback in BrowserAdapter) |
+| Certificate errors | Chromium's refusal | the browser's SSL dialog (above) |
+| Context menu, touch selection | Phoenix's edit popup | the same, over the page view |
+| File inputs, File System Access | Phoenix's pickers | the same |
+| Downloads | the window's downloads | `mimeNotSupported` to the browser (below) |
+| Find on Page | (none) | `phoenixFindResult` |
+| Printing | the runtime's print | the adapter's print (`_print`); a page's own `window.print()` does nothing in either |
+| JavaScript dialogs, HTTP sign-in | Qt WebEngine's own | Qt WebEngine's own, as the app's; BrowserAdapter sent them to the browser's dialogs (`dialogAlert`, `dialogConfirm`, `dialogPrompt`, `dialogUserPassword`, enyo `BasicWebView.js:409-426`), not yet done |
+| Full screen | refused (not handled) | refused, as the app's |
+| The page's process ending | not handled | not handled, as the app's |
+| Favicon | not used | not used: BrowserAdapter had no icon callback; the browser makes bookmark icons from a picture of the page (`Browser.js:496`, `generateIconFromFile`) |
+
+Tests: `tools/test-browser-sim.cjs` (windows, permissions, new-card
+download, new-card certificate), `shell/tests/tst_pageviews.qml`
+(`test_drop`, `test_queue*`).
+
 **Downloads.** A file the page view does not show (a PDF, a link with
 `download`) is not downloaded by Chromium: phoenix-sim's view hands it
 back to the page as BrowserAdapter did, with the plugin's
@@ -1809,8 +1946,15 @@ starting waits until the page has loaded and read its own launch params
 `SysMgrWebBridge.cpp:133-139`): Clock opened while one of its alarms was
 due opens its card, then rings. One that came due while the simulator was
 not running fires when it starts. An activity started with no
-schedule or trigger runs at once, on the page that created it ("Sync now");
-one with an interval schedule is kept but never fires. Tests move the clock on with
+schedule or trigger runs at once, on the page that created it ("Sync now").
+An interval schedule (`{interval, precise?, relative?, skip?, start?,
+end?}`) runs as OSE's activitymanager runs it: the intervals it allows (5m
+to 12h of a fixed set, or whole days, unless `precise`), at the next point
+of its grid (a plain interval's random night-time base, a precise one's
+start, a relative one's last finish), at once if it slipped (not with
+`skip`), and again after each `complete`, with or without `restart`, until
+its `end` (`runtime/phoenix-runtime.js`, "Interval schedules", with the
+source lines). Tests move the clock on with
 `__phoenixRuntime.activities.fireDue(at)`; `activities.list()` shows what is
 scheduled.
 
@@ -2741,8 +2885,10 @@ real accounts service does (onCreate and onEnabled after createAccount,
 onEnabled on capability changes, onCredentialsChanged, onEnabled(false) and
 onDelete before deleteAccount) and registers the kinds. "Sync now"
 (Contacts and Calendar) is an activity with no schedule, which the activity
-manager runs at once. Interval schedules do not run: sync happens when the account is created or enabled,
-and on "Sync now". One sync runs at a time per account across all pages.
+manager runs at once. A connector's periodic sync (its interval activity)
+runs at its time, as on a device; sync also happens when the account is
+created or enabled, and on "Sync now". One sync runs at a time per account
+across all pages.
 
 HTTP needs a way past the browser's same-origin rule: pages served over HTTP
 (`tools/serve-rootfs.py`, the tests) send requests through the server's
@@ -3298,6 +3444,83 @@ stands for an edited `/etc/palm/hardware/catalog.json`, and `"hardware:sim"`
 `apps/settings/src/pages/Hardware.test.tsx`, `server/drivers/tests/run.php`,
 `tools/test-hardware.cjs`.
 
+## Reset and erase
+
+Settings > Device Info > Reset, as the owner decided on 29 November 2026:
+"reset should have the same variations that ios has and follow the
+different levels of erasing and reset that ios offers. the user should be
+able to choose the level of erasing." iOS's five resets (Settings > General >
+Transfer or Reset iPhone > Reset), then legacy webOS's two erases: Erase Apps
+& Data, which kept the files on the USB drive (iOS has no such level), and
+Full Erase, which is iOS's Erase All Content and Settings. webOS's own erases
+are the basis: luna-systemui asked the storage daemon for `erase/EraseVar`
+(`app/SystemManagerAlerts/SystemManagerAlerts.js:404, 439, 542, 592`) and
+Accounts' Erase Device for `erase/EraseAll`, asked twice
+(`com.palm.app.accounts/source/palmID/DeviceEraseConfirmDialog.js:26-60`).
+
+| Level (method) | Clears | Keeps | How |
+| --- | --- | --- | --- |
+| Reset All Settings (`resetSettings`) | every preference back to its default (accessibility, sounds, screen and lock, gestures, Text Assist's options, the keyboards' settings such as clicks, suggestions, the one in use and its size, ...), brightness, the volumes and Mute all sounds (`com.webos.service.audio`), Wi-Fi on, Bluetooth off and airplane mode off (the radios' services; the Bluetooth pairings kept, as iOS keeps them; with the Communicator's kill switch on, what it holds stays held and the reset's default becomes what it puts back when it goes off, `killSwitchPrior`), the clipboard's settings, tracker detection's, automatic updates and the hardware report, and everything the four below clear | data, media, files, apps, accounts, the passcode and the enrolled fingerprints (with "Unlock with fingerprint"), Emergency Info, the language, region, units and time zone, the wallpapers, the keyboards the user added and their order (`x_palm_virtualkeyboard_prefs` `keyboards` and `installed`, `KEPT_KEYBOARD_PREFS`; the first then in use) | live |
+| Reset Network Settings (`resetNetworkSettings`) | Wi-Fi networks and their passwords (connman's profiles: `com.webos.service.wifi/deleteprofile`), VPN profiles (`com.webos.service.vpn/deleteProfile`), cellular settings (`com.palm.wan`: data on, data roaming off; the telephony service's roaming and network type automatic), the proxy, Personal Hotspot off (`org.webosphoenix.tethering`), the system certificates' trust as shipped (`restorecertificates`) | the rest; the carrier's own settings (call waiting, forwarding, caller ID, voicemail number) | live |
+| Reset Keyboard Dictionary (`resetKeyboardDictionary`) | the words the keyboard learned (`x_palm_virtualkeyboard_prefs` `ForgetWords` now, as Settings' Forget Learned Words) and the words added to the dictionary (`x_palm_textinput` `userWords` and `removedWords` empty) | Text Assist's shortcuts and options, the keyboards added | live |
+| Reset Home Screen Layout (`resetHomeScreen`) | the launcher's pages, tabs, groups and dock, and the apps taken off it: the shell builds the layout afresh (`org.webosphoenix.shellhost/post {type: "resetLauncherLayout"}` on a device, from the reset service only; the "launcherLayout" host message `"null"` in phoenix-sim; `Shell.restoreLauncherLayout`) | the apps | live |
+| Reset Location & Privacy (`resetLocationPrivacy`) | every app's answer to the location question (`org.webosphoenix.service.location/removePermission`): each asks again; Location Services on (`com.webos.service.location/setState`) | the rest | live |
+| Erase Apps & Data (`eraseUserData`) | apps, their data (db8, WebAppMgr's storage and cookies), accounts and their tokens, settings, the keyboards added, the passcode, the enrolled fingerprints, the language | the files on the USB drive (`/media/internal`), the system | at the next boot |
+| Erase All Content and Settings = Full Erase (`fullErase`) | all of that, and the files on the USB drive | the system | at the next boot |
+
+The preferences' defaults are one table, the simulator's runtime's (`defaultPrefs`, `runtime.defaultPreferences()`); the device's `services/reset/default-preferences.json` is generated from it (`node tools/gen-reset-defaults.cjs`). `apps/shared/luna/src/preferences-reset.test.ts` fails when the two differ, and when any app, the shell or a service writes a preference (or a settings service key) that is neither in that table nor kept on purpose (`KEPT_PREFERENCES`, `SYSTEM_SETTINGS` in `reset.js`). The keyboards the user added are kept by every reset and cleared only by the erases, as on iOS (the owner, 30 November 2026: "Reset does not clear keyboards; the full reset option does. Like iOS."): Reset All Settings puts `x_palm_virtualkeyboard_prefs` back to its default with its `keyboards` and `installed` lists as they were (`KEPT_KEYBOARD_PREFS` in `reset.js`, the runtime's the same; `reset.test.ts` in both, with two keyboards added).
+
+None of the resets takes the user's data with it (codex review: the clipboard's settings, put back, dropped the clips over the restored limits). Each call was checked for a side effect: the clipboard's `setSettings` takes `prune: false` (the clips stay; the restored limits apply to the clips copied from then on, until the user changes a setting); Bluetooth off keeps the pairings; Personal Hotspot off keeps its name and password; restoring the certificates' trust keeps the ones the user added; tracker detection's settings keep the trackers seen and ignored; the volumes are the system's and the streams', with nothing per app; Location Services on keeps no history to lose. Reset Home Screen Layout takes the user's groups (folders) and tabs with the layout, as iOS's takes its folders. `reset.test.ts` (shared/luna) checks it with real data: 105 clips, a certificate added from a file, an ignored AirTag, a Bluetooth pairing, the hotspot's name and password; `services/reset/reset.test.ts` with the device's own clipboard service.
+
+Settings' other writes are in one table too, `SERVICE_WRITES` in `reset.js`: every service and method a Settings page, First Use or the shell's system menu calls to change something is reset by a level (with the calls that put it back, `SERVICE_RESETS`, which the simulator makes too), kept on purpose with its reason (the Bluetooth and earbuds pairings, the carrier's settings, the passcode, Developer Mode, Just Type's engines for now, the apps chosen for Exhibition, data such as clips and certificates the user added), or an action that is not a setting. `apps/shared/luna/src/service-writes.test.ts` reads the pages and the `@phoenix/luna` clients they import and fails on a write the table lacks (the volumes and Mute all sounds were missed, codex review).
+
+The Full Erase key chord (`SystemScreens._eraseDevice`) and a security policy's last wrong passcode (`services/systemmanager` `eraseDevice`; the runtime's `matchDevicePasscode`) ask `fullErase` too, as the shell and as com.palm.systemmanager, and pass its token straight back: the chord held and the policy are the confirmation, as the original's `com.palm.storage` `erase/EraseAll` and `erase/Wipe` asked nothing more (`WindowServerLuna.cpp:847-879`, `Security.cpp:420-432`). The runtime still answers `com.palm.storage`'s erase for the original apps that call it (Accounts' Erase Device).
+
+`levels {}` (or `describe`) answers each level's `{id, method, title,
+summary, clears, keeps, erases, restarts}`, and the stores' names; Settings
+lists them from it. Every level is two calls: without a token it does nothing
+and answers `errorCode` 1 with `{token, expiresIn: 60000}`; called again with
+`{token}` (once, by that caller, for that level, within the minute) it does
+it. Only a caller holding `phoenix.reset.management` may ask (Settings): the
+hub checks it, and the device's service checks the caller's groups again in
+luna-service2's client-permission files (`errorCode` 3). Settings asks for
+the device's PIN or password first when one is set
+(`matchDevicePasscode`, as Developer Mode does), and an erase asks "Are you
+really sure?".
+
+On a device (`services/reset`, written, not run), a reset a device has no
+service for yet (the VPN service, the modem's) is skipped and named in the
+answer (`skipped: [{store, error}]`). The erases delete nothing live: they
+wipe the OAuth service's sealed tokens and the search index at once, write
+the level to `/var/lib/phoenix/reset/pending` (on the A/B layout,
+`/data/phoenix/reset/pending`) and restart. `phoenix-reset.service`
+(meta-phoenix `phoenix-reset`) runs `erase-at-boot.sh` early in the next
+boot, before `/var`, `/home` and `/media` are mounted: on the A/B layout it
+empties their upper layers on the data partition and `/data/phoenix` (Erase
+Apps & Data keeps `media/upper/internal`), so the device starts as the
+running slot's image, into First Use; on a plain root it empties db8, the
+preferences, WebAppMgr's data, connman's and BlueZ's, Phoenix's services'
+state, `/home` and the installed apps (`/media/internal` for Full Erase).
+Both erases take the enrolled fingerprints, as an iPhone's erase takes
+Touch ID's (Reset All Settings keeps them): `com.webosphoenix.biometric`'s
+names and ids are in `/var/lib/phoenix/biometric`, and fprintd's prints in
+its state directory, `/var/lib/fprint/<user>/<driver>/<device id>/<finger>`
+(fprintd's `src/file_storage.c`, `FILE_STORAGE_PATH`; its unit's
+`StateDirectory=fprint`), which on the A/B layout is in `/var`'s upper
+layer and on a plain root is emptied by name; `phoenix-reset.service` runs
+before `fprintd.service`. On a Halium device the prints are the HAL's (in
+Android's storage or the TEE), for the bridge to remove (GAPS K6).
+Never touched: the root slots, RAUC's state (`/data/rauc`) and
+com.palm.update's (`/var/lib/phoenix/updates`). In phoenix-sim the runtime
+answers the same methods (`runtime/phoenix-runtime.js`,
+"org.webosphoenix.service.reset"): Erase Apps & Data erases the pages' data
+but the files at once, Full Erase restarts phoenix-sim with nothing on it.
+Both take the fake fingerprint reader's prints (`biometric:reader`) and the
+fingerprint service's names (`biometric:state`) with the rest
+(`tools/test-reset.cjs`: none enrolled after either erase, the finger kept
+by Reset All Settings; `services/reset/reset.test.ts`: fprintd's folder on
+both layouts).
+
 ## Device security, erase, USB drive mode and debugging
 
 The rest of luna-sysmgr's `com.palm.systemmanager` and the storage daemon's
@@ -3332,7 +3555,7 @@ next try off for 15 s (`lockedOut`).
 
 | Method | Phoenix |
 | --- | --- |
-| `erase/EraseAll {}`, `erase/Wipe {}` | Full Erase (the Full Erase key chord; a policy's last try): as Settings' Full Erase (`org.webosphoenix.service.reset/fullErase`, which now does the same), then an `erase` host message: phoenix-sim restarts with no data (`simProcess.eraseAndRestart`: its data and cache folders and settings file go) into First Use |
+| `erase/EraseAll {}`, `erase/Wipe {}` | Full Erase, for the original apps that ask it (Accounts' Erase Device; Phoenix's chord and policy wipe ask the reset service now): as Settings' Erase All Content and Settings (`org.webosphoenix.service.reset/fullErase`, [Reset and erase](#reset-and-erase)), then an `erase` host message: phoenix-sim restarts with no data (`simProcess.eraseAndRestart`: its data and cache folders and settings file go) into First Use |
 | `diskmode/hostIsConnected {}` | `{result: true, hostIsConnected}`: a USB cable from a computer is in (the shell says so with the `usbHost` host status; a page waits for it, 3 s at most) |
 | `diskmode/enterMSM {"user-confirmed", enterIMasq}` | an `enterMSM` host message to phoenix-sim's storaged (`SimStorage.qml`) |
 
@@ -3572,8 +3795,8 @@ stands in for luna-sysservice's and the shell's participants (the shell
 tells the pages its layout, `applyHostStatus {launcherLayout}`, and gets a
 restored one back as a `launcherLayout` host message); the temporary
 folder is in memory, the USB drive is the file manager's, and the settings
-are in the shared store. The interval activity does not run there (no
-background process).
+are in the shared store. The daily activity runs at its time while the
+simulator runs, as the activity manager runs interval schedules.
 
 On a device still to do: the shell's `com.palm.sysMgrDataBackup` service;
 `"sync": true` on the core apps' kind files (meta-phoenix); the ACGs that

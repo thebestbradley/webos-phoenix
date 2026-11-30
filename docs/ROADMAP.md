@@ -692,6 +692,20 @@ wirelessly (TV mode, a streaming device for any TV).
 - [ ] C4 Miracast and Google Cast sending
 - [ ] C5 Widevine L1 and certification by the streaming services
 
+## 3.0 (planned)
+
+Decided, not scheduled yet.
+
+- [ ] The OS draws the icon disc (the owner, 30 November 2026). Today
+      Phoenix's own icons have their disc baked into the PNGs
+      (`tools/render-app-icons.cjs`, `art/app-icons/platters/disc.svg`),
+      third-party icons get none, and only full-bleed pictures get a rounded
+      plate (`AppIcon.qml` `plated`, `HiDpi.fullBleed`). Instead the shell
+      draws the disc under every app's picture, as an **icon pack** the
+      user chooses in Settings; the disc pack becomes the default in 3.0,
+      and the baked-in discs come out of Phoenix's PNGs then. Until 3.0 the
+      icons stay as they are. ([spec/GAPS.md](spec/GAPS.md) L10)
+
 ## Later product lines (ideas)
 
 From [BRANDING.md](BRANDING.md); not planned in detail yet.

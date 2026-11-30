@@ -1,0 +1,30 @@
+# Copyright (c) 2026 webOS Phoenix contributors
+# SPDX-License-Identifier: Apache-2.0
+#
+# The erase Settings > Device Info > Reset asked for (Erase Apps & Data,
+# Erase All Content and Settings), done at the boot after it
+# (org.webosphoenix.service.reset: reset.js writes the flag, then restarts;
+# erase-at-boot.sh). On the A/B layout before /var, /home and /media are
+# mounted (their upper layers are on the data partition, at /data); on a
+# plain root once it is writable, before any service starts. The root
+# slots and RAUC's state are never touched.
+
+[Unit]
+Description=webOS Phoenix: the erase asked for at the last boot
+DefaultDependencies=no
+After=data.mount systemd-remount-fs.service
+Before=phoenix-data-prepare.service var.mount home.mount media.mount var-lib-phoenix.mount local-fs.target
+Before=ls-hubd.service webapp-mgr.service surface-manager.service phoenix-overlay.service
+# fprintd (D-Bus activated) holds the enrolled prints the erase removes
+# (/var/lib/fprint, erase-at-boot.sh).
+Before=fprintd.service
+ConditionPathExists=|/data/phoenix/reset/pending
+ConditionPathExists=|/var/lib/phoenix/reset/pending
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh /usr/palm/services/org.webosphoenix.service.reset/erase-at-boot.sh
+
+[Install]
+WantedBy=local-fs.target

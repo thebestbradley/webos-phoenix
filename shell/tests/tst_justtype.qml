@@ -11,6 +11,7 @@
 
 import QtQuick
 import QtTest
+import Phoenix.Native
 import Phoenix.Shell
 import Phoenix.Sim
 
@@ -180,6 +181,19 @@ Item {
             tryVerify(function() { return !shell.justTypeOpen; }, 1000);
             keyClick(Qt.Key_Space);
             compare(windows.alerts.count, 0);
+        }
+
+        // phoenix-sim's drawing of a device's keyboard (SimHardwareKeyboard)
+        // types as the keyboard does (KeyInjector.sendHardwareKey): its first
+        // letter in card view starts Just Type with it.
+        function test_hardwareKeyStartsJustType() {
+            page.scripts = [];
+            page.focus = false;
+            shell.forceActiveFocus();
+            KeyInjector.sendHardwareKey(shell, true, Qt.Key_M, 0, "m");
+            KeyInjector.sendHardwareKey(shell, false, Qt.Key_M, 0, "m");
+            verify(shell.justTypeOpen);
+            tryVerify(function () { return page.scripts.some(function (js) { return js.indexOf('var v="m";') >= 0; }); }, 1000);
         }
 
         // Preferences launches an app from the page: Just Type closes.

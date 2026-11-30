@@ -2412,6 +2412,10 @@ var say = {
     noVpn: function () { return "You haven't set up a VPN yet. You can add one in Settings > VPN."; },
     vpnSignIn: function (name) { return quote(name) + " needs you to sign in. I've opened VPN settings."; },
     vpnOn: function (name) { return "Connecting to " + quote(name) + "."; },
+    // The Communicator's kill switch holds it (DeviceKeys.held).
+    heldBySwitch: function (setting) {
+        return (setting === "mute" ? "The sound stays muted" : SETTING_NAMES[setting] + " stays on") + " while the kill switch is on.";
+    },
     toggleFailed: function (setting, why) { return SETTING_NAMES[setting] + " didn't turn on: " + why + "."; },
     settingsTitle: function (page) { return PAGE_NAMES[page] || "Settings"; },
     nearby: function (q) { return "Here's " + q + " near you, in Maps."; },

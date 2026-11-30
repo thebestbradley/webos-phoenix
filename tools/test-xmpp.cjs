@@ -38,6 +38,11 @@ function loadPlaywright() {
 }
 
 const REPO = path.resolve(__dirname, "..");
+// The bus permissions (docs/SIM-PARITY.md): it lists the accounts, reads its credentials and deletes the account from the
+// Messaging page, as Accounts would (Accounts holds phoenix.appservices.accounts), calls that are the test's, not the
+// app's, so the app gets that group for them here. The connector comes from the Phoenix catalog through the
+// Marketplace's page (servers.startPhoenixDevice), which holds what that needs.
+const BUS_GRANTS = {busGrants: {"org.webosphoenix.messaging": ["phoenix.appservices.accounts"]}};
 const servers = require(path.join(REPO, "apps/marketplace/service/test/servers.cjs"));
 const args = process.argv.slice(2);
 const tablet = args.includes("--tablet");
@@ -79,7 +84,7 @@ async function main() {
     // from it, as on a device; a sideload's own sign-in page is not framed
     // (rule C17 on the device, packagesservice.js checkSignInPage).
     const phoenix = await servers.startPhoenixDevice();
-    const rootfs = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port), "--installed-dir", installedDir,
+    const rootfs = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port), "--host-json", JSON.stringify(BUS_GRANTS), "--installed-dir", installedDir,
                                      ...phoenix.rootfsArgs], { stdio: "ignore" });
     const appUrl = (id, params, file) => `${origin}/usr/palm/applications/${id}/${file || "index.html"}` +
         (params ? "?launchParams=" + encodeURIComponent(JSON.stringify(params)) : "");

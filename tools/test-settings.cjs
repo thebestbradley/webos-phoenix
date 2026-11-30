@@ -558,6 +558,23 @@ async function main() {
         await page.waitForTimeout(200);
         check(last().keyboardAccess.customRepeat === false, "back to the keyboard's own repeat");
         await shot("accessibility-keyboard");
+        // ---- Accessibility > Vision: text size, bold text and high contrast reach the shell ----
+        check(last().textSize === 100 && last().boldText === false && last().highContrast === false,
+              `the shell's text at its own size, regular, normal contrast by default (${last().textSize}, ${last().boldText}, ${last().highContrast})`);
+        await page.click("[data-testid='a11y-textSize']");
+        await page.click("role=option[name='Largest']");
+        await page.click("[data-testid='a11y-boldText']");
+        await page.click("[data-testid='a11y-highContrast']");
+        await page.waitForTimeout(200);
+        check(last().textSize === 150 && last().boldText === true && last().highContrast === true,
+              `Largest, Bold text and High contrast reach the shell (${last().textSize}, ${last().boldText}, ${last().highContrast})`);
+        check(await page.evaluate(() => document.documentElement.classList.contains("phoenix-bold-text")), "and bold text this page");
+        await page.click("[data-testid='a11y-textSize']");
+        await page.click("role=option[name='Default']");
+        await page.click("[data-testid='a11y-boldText']");
+        await page.click("[data-testid='a11y-highContrast']");
+        await page.waitForTimeout(200);
+        check(last().textSize === 100 && last().boldText === false && last().highContrast === false, "and back");
         // ---- Just Type: com.palm.universalsearch, what Just Type reads ------------------
         const usList = () => svc("luna://com.palm.universalsearch/getUniversalSearchList", {});
         await open("justtype");
@@ -605,13 +622,20 @@ async function main() {
                 });
             }, { cancelled: () => false, onCancel: null });
         }), [KEEP, PHOTO]);
+        // Device Info > Reset (Reset.tsx): the erase's sheet, then "Are you
+        // really sure?", then the reset service's token and the erase.
         const erase = async (button) => {
             await open("deviceinfo");
+            await page.click("[data-testid='reset-options']");
             await page.click(`[data-testid='${button}']`);
             await page.waitForSelector("[data-testid='reset-dialog']");
             await shot("deviceinfo-" + button);
+            // The PIN set in Screen & Lock above, while there is one.
+            if (await page.$("[data-testid='reset-passcode']")) await page.fill("[data-testid='reset-passcode']", "1234");
             await page.click("[data-testid='reset-confirm']");
-            await page.waitForSelector(".pui-note");
+            await page.waitForSelector("text=Are you really sure? You cannot undo this.");
+            await page.click("[data-testid='reset-confirm']");
+            await page.waitForSelector("[data-testid='reset-done']");
         };
         await open("deviceinfo");
         await page.waitForSelector("[data-testid='imei']");
@@ -623,12 +647,12 @@ async function main() {
         await plant();
         let st = await state();
         check(st.file && st.photo, "a file and a picture on the USB drive");
-        await erase("erase-data");
+        await erase("erase-eraseUserData");
         st = await state();
         const pref = await svc("luna://com.webos.service.systemservice/getPreferences", { keys: ["wallpaper"] });
         check(st.file && st.photo && pref.wallpaper !== "phoenix-test",
               "Erase Apps & Data: settings gone, the USB drive's files kept (" + JSON.stringify({ st, wallpaper: pref.wallpaper }) + ")");
-        await erase("full-erase");
+        await erase("erase-fullErase");
         st = await state();
         check(!st.file && !st.photo, "Full Erase: the USB drive's files gone too (" + JSON.stringify(st) + ")");
 
