@@ -1268,7 +1268,7 @@ same request and reply shapes:
 | Text Assist | system service `get/setPreferences`: `x_palm_virtualkeyboard_prefs` (`WordSuggestions`, `AutoCorrect`, `SwipeTyping`, `spaces2period`, `ForgetWords`, `keyboards`), `keyboardShortcuts`, `keyboardNumberRow` (Phoenix: the number row, `true`, `false` or unset, `null`: the form factor's own, on for the tablet keyboard, which had one, off for the phone's, the owner, 12 October 2026; one choice for both form factors once set; systemStatus `tweaks.numberRow`, `null` when unset), `x_palm_virtualkeyboard_settings` `"keyboard size"` (the tablet keyboard's size, -2 to 1, XS to L, 0 the default, where `VirtualKeyboardPreferences.cpp:178-197` kept it beside the keyboard in use; Settings > Text Assist > Keyboard size on tablet layouts writes it, and so does the keyboard's hide key held, the shell's host status `keyboardSize`; every writer of the preference keeps the other keys; systemStatus `keyboardSize`), `keyboardStyle` (Phoenix: the keys' look, `"auto"` = black on a phone and the TouchPad's on a tablet, `"black"`, `"touchpad"`; systemStatus `tweaks.keyboardStyle`), and `x_palm_textinput` (`shortcutChecking` `"autoCorrect"` / `"off"`; Phoenix adds `shortcuts: [{shortcut, text}]`, the user's text replacements). The runtime gives the shell's keyboard `systemStatus` `textAssist` (`suggestions`, `autoCorrect`, `swipe`, `spaces2period`, `forgetWords`, `shortcuts` as `{typed: text}`, `shortcutsOn`); the space bar puts a shortcut's text in (`TextAssist.js` `shortcut()`), in any keyboard language, and backspace puts the shortcut back. Personal Dictionary (Phoenix): `x_palm_textinput.userWords` (the words added) and `removedWords` (`{word: ms}`, learned words deleted, which the keyboard drops once) reach the keyboard as `textAssist.userWords` / `removedWords`; the shell reports the words it learned that its list lacks as host status `learnedWords` (getSystemStatus `learnedWords`), and its "Add" after an undone correction as `dictionaryWordAdded`, which the writer page adds to `userWords` | `luna-sysmgr` `conf/defaultPreferences.txt` (`x_palm_textinput`), `Src/ime/VirtualKeyboardPreferences.cpp` |
 | Date & Time | system service `get/setPreferences` (`timeFormat`, `useNetworkTime`, `useNetworkTimeZone`, `timeZone`), `getPreferenceValues {key: "timeZone"}`, `time/getSystemTime`, `time/setSystemTime {utc}` | `luna-sysservice` `Src/TimePrefsHandler.cpp` |
 | Language & Region | `com.webos.settingsservice` `get/setSystemSettings {keys: ["localeInfo"]}` (`locales.UI`, `locales.FMT`; the runtime gives `locales.UI` to every page as `PalmSystem.locale`, `<html lang>` and `<html dir>`, live; see [phoenix-runtime.js](#phoenix-runtimejs)); the shell hears it as systemStatus `localeInfo` and follows it live: its strings, dates and times (GAPS L1) | `settingsservice` |
-| Device Info | system service `deviceInfo/query`, `osInfo/query`; `com.palm.power` `batteryStatusQuery` (legacy); `com.palm.telephony` `platformQuery` (IMEI/MEID, carrier), `subscriberIdQuery` (`msisdn`: the phone number), `simStatusQuery`, `networkStatusQuery`; settings service `resetSystemSettings`; `org.webosphoenix.service.reset` `eraseUserData` (apps' data and settings; the user's files on the USB drive are kept, as legacy webOS's "Erase Apps & Data") and `fullErase` (everything, files too) (Phoenix, simulator only so far); "Help and tips" and "Run setup again" launch Help and First Use (`{rerun: true}`) | `luna-sysservice` `Src/DeviceInfoService.cpp`, `OsInfoService.cpp` |
+| Device Info | system service `deviceInfo/query`, `osInfo/query`; `com.palm.power` `batteryStatusQuery` (legacy); `com.palm.telephony` `platformQuery` (IMEI/MEID, carrier), `subscriberIdQuery` (`msisdn`: the phone number), `simStatusQuery`, `networkStatusQuery`; settings service `resetSystemSettings`; `org.webosphoenix.service.reset` (Device Info > Reset: the levels, see [Reset and erase](#reset-and-erase)); "Help and tips" and "Run setup again" launch Help and First Use (`{rerun: true}`) | `luna-sysservice` `Src/DeviceInfoService.cpp`, `OsInfoService.cpp` |
 | Backup | `org.webosphoenix.service.backup` `getStatus`, `configure`, `backupNow`, `listBackups`, `inspect`, `restore`, `deleteBackup` | see [Backup](#backup) |
 | Accessibility | system service `get/setPreferences` `accessibility {reduceMotion, highContrast, monoAudio, captions, textSize}` (Phoenix key; the runtime puts `textSize`, a percentage, on every page's root font size and high contrast on its `<html>`, on a device too through a `getPreferences` subscription) | `luna-sysservice` `Src/PrefsFactory.cpp` (stores any key) |
 | Location Services | `com.webos.service.location` `getAllLocationHandlers`, `setState {Handler, state}`, `getLocationUpdates`, `getReverseLocation`; `org.webosphoenix.service.location` `getPermissions`, `setPermission`, `removePermission` (Phoenix) | see [Location](#location) |
@@ -3346,6 +3346,61 @@ stands for an edited `/etc/palm/hardware/catalog.json`, and `"hardware:sim"`
 `apps/settings/src/pages/Hardware.test.tsx`, `server/drivers/tests/run.php`,
 `tools/test-hardware.cjs`.
 
+## Reset and erase
+
+Settings > Device Info > Reset, as the owner decided on 29 November 2026:
+"reset should have the same variations that ios has and follow the
+different levels of erasing and reset that ios offers. the user should be
+able to choose the level of erasing." iOS's five resets (Settings > General >
+Transfer or Reset iPhone > Reset), then legacy webOS's two erases: Erase Apps
+& Data, which kept the files on the USB drive (iOS has no such level), and
+Full Erase, which is iOS's Erase All Content and Settings. webOS's own erases
+are the basis: luna-systemui asked the storage daemon for `erase/EraseVar`
+(`app/SystemManagerAlerts/SystemManagerAlerts.js:404, 439, 542, 592`) and
+Accounts' Erase Device for `erase/EraseAll`, asked twice
+(`com.palm.app.accounts/source/palmID/DeviceEraseConfirmDialog.js:26-60`).
+
+| Level (method) | Clears | Keeps | How |
+| --- | --- | --- | --- |
+| Reset All Settings (`resetSettings`) | every preference back to its default (the system service's, `services/reset/default-preferences.json`, the simulator's own defaults), brightness, and everything the four below clear | data, media, files, apps, accounts, the passcode, the language, region and time zone, the wallpapers | live |
+| Reset Network Settings (`resetNetworkSettings`) | Wi-Fi networks and their passwords (connman's profiles: `com.webos.service.wifi/deleteprofile`), VPN profiles (`com.webos.service.vpn/deleteProfile`), cellular settings (`com.palm.wan`: data on, data roaming off; the telephony service's roaming and network type automatic), the proxy | the rest | live |
+| Reset Keyboard Dictionary (`resetKeyboardDictionary`) | the words the keyboard learned and the words added to the dictionary (`x_palm_textinput`: `ForgetWords` now, `userWords` and `removedWords` empty) | Text Assist's shortcuts and options | live |
+| Reset Home Screen Layout (`resetHomeScreen`) | the launcher's pages, tabs, groups and dock, and the apps taken off it: the shell builds the layout afresh (`org.webosphoenix.shellhost/post {type: "resetLauncherLayout"}` on a device, from the reset service only; the "launcherLayout" host message `"null"` in phoenix-sim; `Shell.restoreLauncherLayout`) | the apps | live |
+| Reset Location & Privacy (`resetLocationPrivacy`) | every app's answer to the location question (`org.webosphoenix.service.location/removePermission`): each asks again | the rest | live |
+| Erase Apps & Data (`eraseUserData`) | apps, their data (db8, WebAppMgr's storage and cookies), accounts and their tokens, settings, the passcode, the language | the files on the USB drive (`/media/internal`), the system | at the next boot |
+| Erase All Content and Settings = Full Erase (`fullErase`) | all of that, and the files on the USB drive | the system | at the next boot |
+
+`levels {}` (or `describe`) answers each level's `{id, method, title,
+summary, clears, keeps, erases, restarts}`, and the stores' names; Settings
+lists them from it. Every level is two calls: without a token it does nothing
+and answers `errorCode` 1 with `{token, expiresIn: 60000}`; called again with
+`{token}` (once, by that caller, for that level, within the minute) it does
+it. Only a caller holding `phoenix.reset.management` may ask (Settings): the
+hub checks it, and the device's service checks the caller's groups again in
+luna-service2's client-permission files (`errorCode` 3). Settings asks for
+the device's PIN or password first when one is set
+(`matchDevicePasscode`, as Developer Mode does), and an erase asks "Are you
+really sure?".
+
+On a device (`services/reset`, written, not run), a reset a device has no
+service for yet (the VPN service, the modem's) is skipped and named in the
+answer (`skipped: [{store, error}]`). The erases delete nothing live: they
+wipe the OAuth service's sealed tokens and the search index at once, write
+the level to `/var/lib/phoenix/reset/pending` (on the A/B layout,
+`/data/phoenix/reset/pending`) and restart. `phoenix-reset.service`
+(meta-phoenix `phoenix-reset`) runs `erase-at-boot.sh` early in the next
+boot, before `/var`, `/home` and `/media` are mounted: on the A/B layout it
+empties their upper layers on the data partition and `/data/phoenix` (Erase
+Apps & Data keeps `media/upper/internal`), so the device starts as the
+running slot's image, into First Use; on a plain root it empties db8, the
+preferences, WebAppMgr's data, connman's and BlueZ's, Phoenix's services'
+state, `/home` and the installed apps (`/media/internal` for Full Erase).
+Never touched: the root slots, RAUC's state (`/data/rauc`) and
+com.palm.update's (`/var/lib/phoenix/updates`). In phoenix-sim the runtime
+answers the same methods (`runtime/phoenix-runtime.js`,
+"org.webosphoenix.service.reset"): Erase Apps & Data erases the pages' data
+but the files at once, Full Erase restarts phoenix-sim with nothing on it.
+
 ## Device security, erase, USB drive mode and debugging
 
 The rest of luna-sysmgr's `com.palm.systemmanager` and the storage daemon's
@@ -3380,7 +3435,7 @@ next try off for 15 s (`lockedOut`).
 
 | Method | Phoenix |
 | --- | --- |
-| `erase/EraseAll {}`, `erase/Wipe {}` | Full Erase (the Full Erase key chord; a policy's last try): as Settings' Full Erase (`org.webosphoenix.service.reset/fullErase`, which now does the same), then an `erase` host message: phoenix-sim restarts with no data (`simProcess.eraseAndRestart`: its data and cache folders and settings file go) into First Use |
+| `erase/EraseAll {}`, `erase/Wipe {}` | Full Erase (the Full Erase key chord; a policy's last try): as Settings' Erase All Content and Settings (`org.webosphoenix.service.reset/fullErase`, [Reset and erase](#reset-and-erase)), then an `erase` host message: phoenix-sim restarts with no data (`simProcess.eraseAndRestart`: its data and cache folders and settings file go) into First Use |
 | `diskmode/hostIsConnected {}` | `{result: true, hostIsConnected}`: a USB cable from a computer is in (the shell says so with the `usbHost` host status; a page waits for it, 3 s at most) |
 | `diskmode/enterMSM {"user-confirmed", enterIMasq}` | an `enterMSM` host message to phoenix-sim's storaged (`SimStorage.qml`) |
 

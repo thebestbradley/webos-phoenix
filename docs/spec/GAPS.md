@@ -60,6 +60,8 @@ device, not yet run"):
   com.palm.systemmanager with the passcode as scrypt, and the PIN's length for the
   shell's PIN pad without Done), the bezel swipe, Back (to the page, to the caller, or
   minimizing the card).
+- 🟡 **P1** K8: the reset service (`services/reset`): iOS's resets live, the erases at
+  the next boot (`phoenix-reset.service`); written, not run (PRE-IMAGE-CHECKLIST R1).
 - 🟡 **P1** V5: the Phoenix keyboard as the device's input method: the Maliit plugin
   (`services/keyboard`, phoenix-keyboard) is written and tested over a fake Maliit host,
   the default over OSE's; not run on a device (HARDWARE.md, "What the first image must
@@ -369,6 +371,7 @@ tablet drop-down: **done** (7090c64).
 | ✅ K5 | Lock window above the status bar and menus, with its own bar (date in the centre, no system menu) | **Done**: the bar shows the short date in the centre, and neither the system nor the app menu opens while locked | P1 · S |
 | ✅ K6 | 150 ms InQuad fade; masks at native size | **Done**: 150 ms InQuad; masks at their own height, the top one under the bar | P2 · S |
 | ✅ K7 | EAS policies, Full Erase | **Done** in the simulator: EAS policies from db8 (merged, pending / active, validation, retries, wipe; `--security-policy`); the Full Erase chord (Power + Volume Up, then Home) with its countdown, then the erase and a restart into First Use (`tst_systemscreens`, `tools/test-security.cjs`) | P2 · M |
+| 🟡 K8 | Device Info's reset options (Reset All Settings, Erase Apps & Data, Full Erase) | **Done in the simulator, written for the device** (the owner, 29 November 2026: "reset should have the same variations that ios has and follow the different levels of erasing and reset that ios offers. the user should be able to choose the level of erasing"): Settings > Device Info > Reset lists iOS's five resets (Reset All Settings, Reset Network Settings, Reset Keyboard Dictionary, Reset Home Screen Layout, Reset Location & Privacy) and two erases, webOS's Erase Apps & Data (keeps the USB drive's files; iOS has none) and Erase All Content and Settings (= Full Erase), each with a line on what it clears and keeps, a confirmation sheet, the PIN or password when one is set, and an erase asked twice (`DeviceEraseConfirmDialog.js:39-60`). `org.webosphoenix.service.reset` (the runtime's; `services/reset` on a device, with sysbus files): one method per level and `levels`, a confirmation token for each, `phoenix.reset.management` for the caller; the resets live, the erases at the next boot (`phoenix-reset.service`), never the system or its A/B slots ([APP-RUNTIME.md](../APP-RUNTIME.md#reset-and-erase); `reset.test.ts` in services/reset and shared/luna, `Reset.test.tsx`, `tst_launcher`, `tst_lsm`, `tools/test-reset.cjs`, `tools/test-settings.cjs`). Not yet: run on a device (PRE-IMAGE-CHECKLIST R1); the Full Erase key chord and a policy's wipe still call `com.palm.storage` | P1 · M |
 
 ## 9. Gestures
 
