@@ -228,6 +228,96 @@ Item {
             k.hasKillSwitch = false;
         }
 
+        // Codex on #163: the switch on and holding Do Not Disturb or airplane
+        // mode, the system menu's Unmute Sound or Turn off Airplane Mode
+        // undid it while the switch stayed on. A switch is a position, and
+        // wins while it is set, as the Pre's ringer switch kept the ringer
+        // silent while it was down (NativeAlertManager.cpp:374-382): what it
+        // holds, the menu shows held (not selectable) and every other way
+        // in (Settings or an app through the services, the status reported
+        // back, a direct change) is put back. Off, it is undone, override
+        // tried or not; on at a restart, or its job changed, the new one
+        // is held.
+        function test_heldWhileTheSwitchIsOn() {
+            var k = shell.deviceKeys;
+            var menuMute = findChild(shell, "systemMenuMute");
+            var menuAirplane = findChild(shell, "systemMenuAirplane");
+            var ways = [
+                { name: "the system menu's row", undo: function (fx) { (fx === "dnd" ? menuMute : menuAirplane).action(); } },
+                { name: "the services' report (Settings, an app)", undo: function (fx) {
+                      sys.applyAppStatus(fx === "dnd" ? { muted: false } : { airplaneMode: false }); } },
+                { name: "a direct change", undo: function (fx) {
+                      if (fx === "dnd") sys.muted = false; else sys.airplaneMode = false; } }
+            ];
+            function value(fx) { return fx === "dnd" ? sys.muted : sys.airplaneMode; }
+            k.hasKillSwitch = true;
+            try {
+                ["dnd", "airplane"].forEach(function (fx) {
+                    ways.forEach(function (way) {
+                        var row = fx + ", " + way.name;
+                        sys.killSwitch = "off";
+                        sys.muted = false;
+                        sys.airplaneMode = false;
+                        sys.deviceKeys = { killSwitch: fx };
+                        sys.deviceKeysReady = true;
+                        wait(0);
+                        sys.killSwitch = "on";
+                        compare(value(fx), true, row + ": on");
+                        way.undo(fx);
+                        tryCompare(sys, fx === "dnd" ? "muted" : "airplaneMode", true, 1000, row + ": put back");
+                        compare(k.held, fx, row + ": held");
+                        var menuRow = fx === "dnd" ? menuMute : menuAirplane;
+                        compare(menuRow.selectable, false, row + ": the menu's row is held");
+                        verify(/switch/i.test(findChild(menuRow, fx === "dnd" ? "systemMenuMuteLabel" : "systemMenuAirplaneLabel").text),
+                               row + ": says why");
+                        // Off: undone, the override tried or not.
+                        sys.killSwitch = "off";
+                        compare(value(fx), false, row + ": off undoes it");
+                        compare(k.held, "");
+                        compare(menuRow.selectable, true, row + ": the row free again");
+                        wait(50);
+                        compare(value(fx), false, row + ": and stays undone");
+                    });
+                });
+                // The job changed while it is on: the new one held, the old free.
+                sys.deviceKeys = { killSwitch: "dnd" };
+                wait(0);
+                sys.killSwitch = "on";
+                sys.deviceKeys = { killSwitch: "airplane" };
+                tryCompare(k, "held", "airplane");
+                compare(sys.muted, false);
+                sys.muted = true;
+                sys.muted = false;
+                wait(50);
+                compare(sys.muted, false, "no longer held");
+                sys.airplaneMode = false;
+                tryCompare(sys, "airplaneMode", true, 1000);
+                // The light: nothing else lights it while the switch is on.
+                sys.deviceKeys = { killSwitch: "light" };
+                tryCompare(k, "held", "");
+                compare(shell.notificationLight.suppressed, true);
+                compare(sys.airplaneMode, false);
+                sys.killSwitch = "off";
+                compare(shell.notificationLight.suppressed, false);
+            } finally {
+                sys.killSwitch = "off";
+                sys.deviceKeys = {};
+                sys.muted = false;
+                sys.airplaneMode = false;
+                k.hasKillSwitch = false;
+            }
+        }
+        // On at a restart: what it holds is held from the start.
+        function test_heldAfterARestart() {
+            var d = device({ killSwitch: "on", deviceKeys: { killSwitch: "dnd" }, killSwitchApplied: "dnd" });
+            d.status.deviceKeysReady = true;
+            tryCompare(d.status, "muted", true, 1000);
+            d.status.applyAppStatus({ muted: false });
+            tryCompare(d.status, "muted", true, 1000, "put back");
+            compare(d.keys.held, "dnd");
+            compare(d.keys.capabilities.held, "dnd", "Settings hears it is held");
+        }
+
         // ---- The Prompt Key ---------------------------------------------------------------
 
         function overlay() { return findChild(shell, "assistantOverlay"); }

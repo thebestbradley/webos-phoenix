@@ -455,7 +455,8 @@ export interface SystemStatus {
     /** Phoenix: the shell's layout, "phone" or "tablet" ("" until the shell says; "desktop": the docked desktop mode to come). */
     formFactor?: "phone" | "tablet" | "desktop" | "";
     /** Phoenix: the device's Clicks Communicator keys and switch, as the shell says (its device.json). */
-    keysAndSwitch?: { promptKey?: boolean; clicksKey?: boolean; killSwitch?: boolean };
+    /** held: what the kill switch holds on now ("dnd": muted, "airplane"; "" nothing); while set it wins, and its controls show it held. */
+    keysAndSwitch?: { promptKey?: boolean; clicksKey?: boolean; killSwitch?: boolean; held?: "dnd" | "airplane" | "" };
 }
 
 // ---- The map -----------------------------------------------------------------------

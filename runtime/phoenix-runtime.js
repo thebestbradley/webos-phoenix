@@ -1445,6 +1445,16 @@
     function fail(code, text) {
         return { returnValue: false, errorCode: code, errorText: text };
     }
+    // What the Communicator's kill switch holds on now, as the shell said
+    // (keysAndSwitch.held: "dnd", "airplane", ""): while it is set the
+    // switch wins, and a call that would undo it is refused (DeviceKeys).
+    function killSwitchHeld() {
+        var k = store.get("keysAndSwitch", {}) || {};
+        return k.held === "dnd" || k.held === "airplane" ? k.held : "";
+    }
+    function heldBySwitch() {
+        return fail("HELD_BY_SWITCH", "On because of the kill switch");
+    }
 
     // services["com.palm.db"]["/find"] = function (params, reply, ctx) { ... }
     // reply(response) may be called more than once for subscriptions.
@@ -7699,6 +7709,8 @@
             "/getstatus": function (p, reply, ctx) { watch(p, reply, ctx, cmStatus); },
             "/getStatus": function (p, reply, ctx) { watch(p, reply, ctx, cmStatus); },
             "/setstate": function (p, reply) {
+                if (p.offlineMode === "disabled" && killSwitchHeld() === "airplane")
+                    return reply(heldBySwitch());
                 var s = load();
                 if (p.offlineMode) setOffline(s, p.offlineMode === "enabled");
                 if (p.wifi) setWifi(s, p.wifi === "enabled");
@@ -7894,6 +7906,8 @@
                 reply(ok({ volume: s.audio.volume, soundOutput: p.soundOutput || "alsa" }));
             },
             "/master/muteVolume": function (p, reply) {
+                if (!p.mute && killSwitchHeld() === "dnd")
+                    return reply(heldBySwitch());
                 var s = load();
                 s.audio.muted = !!p.mute;
                 save(s);
@@ -8096,6 +8110,8 @@
             }
         };
         sys["/setPreferences"] = function (p, reply, ctx) {
+            if ("airplaneMode" in p && !p.airplaneMode && killSwitchHeld() === "airplane")
+                return reply(heldBySwitch());
             baseSetPreferences(p, reply, ctx);
             // The airplaneMode preference turns the radios off and on, as
             // LunaSysMgr did when it changed (Preferences
@@ -9190,8 +9206,11 @@
             }
             // The Communicator's keys and switch (getSystemStatus keysAndSwitch).
             if (st.keysAndSwitch && typeof st.keysAndSwitch === "object" && toJson(st.keysAndSwitch) !== toJson(store.get("keysAndSwitch", {}))) {
+                // held: what the kill switch holds on now ("dnd", "airplane",
+                // ""): the services below refuse to undo it (DeviceKeys.held).
                 store.set("keysAndSwitch", { promptKey: st.keysAndSwitch.promptKey === true, clicksKey: st.keysAndSwitch.clicksKey === true,
-                                             killSwitch: st.keysAndSwitch.killSwitch === true });
+                                             killSwitch: st.keysAndSwitch.killSwitch === true,
+                                             held: st.keysAndSwitch.held === "dnd" || st.keysAndSwitch.held === "airplane" ? st.keysAndSwitch.held : "" });
                 changed();
             }
             // The device has a gesture area (getSystemStatus gestureArea).

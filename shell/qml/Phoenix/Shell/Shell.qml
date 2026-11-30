@@ -4172,6 +4172,7 @@ FocusScope {
                 anchors.fill: parent
                 system: shell.system
                 source: shell.source
+                killSwitchHeld: deviceKeys.held
                 // Dock mode's menu is the restricted one (DockModeMenuManager.cpp:142).
                 restricted: shell.dockMode
                 // The positive space, plus 10 (SystemMenu.cpp:945-953).

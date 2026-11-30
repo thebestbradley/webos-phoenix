@@ -197,6 +197,10 @@ FocusScope {
                                    // The Communicator's keys and switch (Settings > Screen & Lock
                                    // shows Keys and Switch where the device.json has them).
                                    keysAndSwitch: phoenix.deviceKeys.capabilities });
+        // (Again as what the kill switch holds changes: Settings shows it held.)
+        phoenix.deviceKeys.capabilitiesChanged.connect(function () {
+            windows.pushSystemStatus({ keysAndSwitch: phoenix.deviceKeys.capabilities });
+        });
         root._pushOrientation();
     }
 

@@ -38,8 +38,14 @@
 //                             menu's own row)
 //                 "light"     the notification light off (lightOff ->
 //                             NotificationLight.suppressed)
-//               On: the job's effect on; off: off again, as the ringer's
-//               silence ended with the switch up. The job changed while it
+//               On: the job's effect on, and held while it is on: the
+//               switch wins over software while set, as the ringer stayed
+//               silent whatever else asked while the switch was down. The
+//               system menu shows what it holds as held (not selectable,
+//               "by the switch"), Settings too (keysAndSwitch.held), the
+//               simulator's services refuse to undo it, and anything that
+//               still does is put back (_hold). Off: off again, as the
+//               ringer's silence ended with the switch up. The job changed while it
 //               is on: the old one undone and the new one done. At start the
 //               position is applied once the preferences are in; what the
 //               switch last did is kept (killSwitchApplied), so that a switch
@@ -74,7 +80,9 @@ Item {
     property int clicksScanCode: 0
     // What the device has, for Settings (com.palm.systemmanager
     // getSystemStatus keysAndSwitch: Screen & Lock shows Keys and Switch).
-    readonly property var capabilities: ({ promptKey: hasPromptKey, clicksKey: hasClicksKey, killSwitch: hasKillSwitch })
+    // held: what the switch holds now ("dnd", "airplane", "" nothing),
+    // for Settings to show its controls held.
+    readonly property var capabilities: ({ promptKey: hasPromptKey, clicksKey: hasClicksKey, killSwitch: hasKillSwitch, held: held })
     // The gesture bar's hold (GestureArea.holdDelay): the same time makes
     // a press a hold.
     property int holdDelay: 400
@@ -179,6 +187,9 @@ Item {
     // What the switch has in effect now ("" nothing).
     property string applied: ""
     readonly property bool lightOff: applied === "light"
+    // A setting the switch holds while it is on (the light is the
+    // shell's own: nothing else lights it).
+    readonly property string held: applied === "dnd" || applied === "airplane" ? applied : ""
     property bool _started: false
 
     function _effect(fn, on) {
@@ -222,6 +233,24 @@ Item {
     // or saved: what they make the switch do waits until that is over, or
     // muted and airplaneMode changed here never reached the system service,
     // which later put its stale muted back.
+    // What it holds, put back when anything else (the system menu, the
+    // services' report of a change Settings or an app made, the ringer)
+    // undoes it while it is on. Later: a report being applied is over
+    // first (as above), so the change goes back to the system service.
+    function _hold() {
+        if (!system)
+            return;
+        if (held === "dnd" && system.muted !== true)
+            system.muted = true;
+        else if (held === "airplane" && system.airplaneMode !== true)
+            system.airplaneMode = true;
+    }
+    Connections {
+        target: keys.system
+        ignoreUnknownSignals: true
+        function onMutedChanged() { if (keys.held === "dnd") Qt.callLater(keys._hold); }
+        function onAirplaneModeChanged() { if (keys.held === "airplane") Qt.callLater(keys._hold); }
+    }
     onReadyChanged: Qt.callLater(_apply)
     onKillSwitchFunctionChanged: Qt.callLater(_apply)
     onKillSwitchOnChanged: _apply()

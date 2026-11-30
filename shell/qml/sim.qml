@@ -2162,6 +2162,10 @@ Item {
         windows.pushSystemStatus({ gestureArea: Theme.gestureAreaHeight > 0 });
         // ... and Keys and Switch where the device has them (DeviceKeys).
         windows.pushSystemStatus({ keysAndSwitch: shell.deviceKeys.capabilities });
+        // (Again as what the kill switch holds changes: Settings shows it held.)
+        shell.deviceKeys.capabilitiesChanged.connect(function () {
+            windows.pushSystemStatus({ keysAndSwitch: shell.deviceKeys.capabilities });
+        });
         // The accessories (none at boot) and what the device is: Settings
         // offers tethering on phones.
         windows.pushSystemStatus({ gamepads: [], usbDrives: [] });
