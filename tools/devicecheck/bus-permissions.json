@@ -4345,7 +4345,8 @@
      "marketplace.management"
     ],
     "listInstalled": [
-     "marketplace.management"
+     "marketplace.management",
+     "phoenix.packages.query"
     ],
     "refresh": [
      "marketplace.management"
@@ -5544,6 +5545,7 @@
     "phoenix.earbuds.management",
     "phoenix.earbuds.query",
     "phoenix.ongoing",
+    "phoenix.packages.query",
     "phoenix.reset.management",
     "phoenix.shellhost.app",
     "phoenix.shellhost.shell",
@@ -5964,6 +5966,7 @@
     "database.operation",
     "oauth.signin",
     "phoenix.accounts.info",
+    "phoenix.accounts.list",
     "phoenix.accounts.read-credentials",
     "service.communication",
     "servicebus.communication",

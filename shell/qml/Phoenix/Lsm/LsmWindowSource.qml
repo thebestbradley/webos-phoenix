@@ -84,9 +84,26 @@ Item {
             source._appMetadata = byId;
             rebuildApps.restart();
         });
+        refreshInstalledKinds();
     }
     function developerRequirement(value) {
         return value === "unlock" ? "unlock" : (value ? "devmode" : "");
+    }
+    // Where the Marketplace installed each app from: its own record
+    // (org.webosphoenix.service.packages listInstalled appKind; the shell
+    // may ask, its perm file's phoenix.packages.query), asked with the
+    // app list and again when one of its installs ends (setOngoing's
+    // clear, sent once the record is saved). SimWindowSource does the same.
+    property var _installedKinds: ({})
+    function refreshInstalledKinds() {
+        lunaCall("luna://org.webosphoenix.service.packages/listInstalled", {}, function(reply) {
+            if (!reply || reply.returnValue === false || !Array.isArray(reply.apps))
+                return;
+            var byId = {};
+            reply.apps.forEach(function(a) { if (a && a.id) byId[String(a.id)] = String(a.appKind || ""); });
+            source._installedKinds = byId;
+            rebuildApps.restart();
+        });
     }
     Timer {
         id: refreshMetadata
@@ -123,7 +140,15 @@ Item {
                     color: "#666666", glyph: lp.title.charAt(0),
                     tab: phoenix.hidden || info.visible === false ? -1 : 0,
                     quickLaunch: i < 4 ? i + 1 : 0,
-                    developer: source.developerRequirement(phoenix.developer)
+                    developer: source.developerRequirement(phoenix.developer),
+                    // appinfo.json "type" (SAM's listApps), which of Palm's
+                    // frameworks its start page loads (its folderPath and
+                    // main; shell/native/appframework.h) and where the
+                    // Marketplace installed it from (refreshInstalledKinds):
+                    // the app's kind (AppKind.js).
+                    type: String(info.type || ""),
+                    framework: info.folderPath ? AppFramework.of(String(info.folderPath), String(info.main || "")) : "",
+                    appKind: source._installedKinds[lp.id] || ""
                 });
             }
         }
@@ -984,6 +1009,9 @@ Item {
         if (p.clear) {
             if (at >= 0)
                 notifications.remove(at);
+            // A Marketplace install ended (packagesservice.js install).
+            if (String(p.id || "").indexOf("org.webosphoenix.service.packages/") === 0)
+                refreshInstalledKinds();
             return;
         }
         var target = p.appId && appInfo(p.appId) ? p.appId : appId;

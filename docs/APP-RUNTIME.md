@@ -1587,6 +1587,96 @@ need the same. Phoenix's Home app (phoenix-default-apps
 `apps/homeassistant`) uses it. Tests: `shell/tests/tst_pagebridge.qml`,
 `apps/shared/luna/src/pagebridge.test.ts`.
 
+**New windows.** A link with a target (`target=_blank`) or a page's
+`window.open` opens a new card with the page, as BrowserAdapter asked the
+app for one (`createPage(identifier)`, enyo `BasicWebView.js:459`) and the
+browser opened it (`Browser.js:331` `openNewCardWithIdentifier`, the new
+card's view connecting with that identifier: `Browser.js:121`,
+`BasicWebView.js:158`). In phoenix-sim the page opens at once in a view of
+its own, parked in the opener's window (`PageViews.js`), and moves to the
+new card when its view connects; `window.opener` is kept for
+`window.open`, and a `_blank` link has none (Chromium's `noopener`). The
+views are made by `PageViewFactory.qml` (a singleton in a module of
+its own, `Phoenix.Sim.Web`, that only `WebAppWindow.qml` imports, so a
+QML test importing `Phoenix.Sim` does not load Qt WebEngine), not from a
+component of the window, so a page that moved keeps working after the
+card that opened it closes; a page no card took yet goes with its opener.
+Block Popups (`BasicWebView.blockPopups`, on by default) is Qt WebEngine's
+`javascriptCanOpenWindows` off: a script opens a window only from a tap.
+The iframe engine does the same for a same-origin page's links with a
+target. Tests: `tools/test-browser-sim.cjs` (windows, orphan), `tools/test-browser.cjs`.
+
+**Certificates.** A certificate Chromium refuses (self-signed, expired,
+another host's) is asked about with the browser's own SSL dialog: the page
+view defers the error and sends BrowserServer's `dialogSSLConfirm(host,
+code, certFile)` (`BasicWebView.js:421`), the code OpenSSL's that the
+dialog words (`Browser.js:252-268`; `PageViews.sslCode`), the file the
+certificate manager reads for View Certificate. The answer
+(`sendDialogResponse`): Trust Once lets it through, Trust Always also
+keeps the certificate in the certificate store for that host (`sites`),
+so it is let through again without asking until Settings > Certificate
+Manager distrusts or deletes it, and Don't Trust stops the load with no
+error dialog over it. A page opened for a new card that is refused before
+the card's view connects waits, deferred, and the new card's browser asks
+once it takes the page. Chromium keeps a certificate it was told to accept for
+its profile's life, and Qt WebEngine has no way to make it forget one
+(`SSLHostStateDelegateQt` is cleared by none of its APIs; `clearHttpCache`
+does not touch it), so Phoenix decides instead (`PageViews.except`): Trust
+Once holds for the profile's life, as before, while Trust Always holds only
+as long as the store trusts the certificate for that host. The runtime
+tells the shell the sites the store trusts after each change
+(`certificateSites`), and a visit to a site it no longer trusts is held
+before it loads and asked about again (`WebAppWindow._certificateGate`). All of it is by host name, without the port, as
+Chromium keeps its exception (`request_url().host()`, `ssl_manager.cc`):
+a certificate let through on one port of a host is let through on its
+others, which therefore show no padlock either, and the store's sites and
+a revocation cover every port. Private Browsing on or off starts the page
+view again in the other profile with what it carries
+(`PageViews.carried`: its place, the app's redirects and script, Block
+Popups, whether another page opened it). The padlock (`AddressInput.js:84` showed it for any
+https address) shows only over a page the view says is secure: loaded,
+https, its certificate not one let through (compat `phoenix-browser.js`,
+`runtime.webViewSecure`). Tests: `tools/test-browser-sim.cjs`
+(certificate, revoked, ports, new-card certificate, private),
+`shell/tests/tst_pageviews.qml`,
+`apps/settings/src/pages/Certificates.test.tsx`.
+
+**What a page view does, against the app's own page.** The page view
+(`Phoenix/Sim/Web/PageViewFactory.qml`) and the window's own view (`WebAppWindow.qml`
+`view`) answer Qt WebEngine's requests as follows. A page waiting for its
+card (parked) has no adapter to tell yet: what it does waits on the view
+(`PageViews.queue`), and the card that takes it hears it once
+(`PageViews.flush`), after its address, title and padlock (`report()`)
+and before its certificate question (the view's `pendingCert`). The
+address, title and padlock are not queued (the card replays them); the
+load is coalesced (the last progress; a new load replaces the one
+before it); everything else (`mimeNotSupported`, `createPage`,
+`urlRedirected`, `pageMessage`, `phoenixFindResult`) is one-shot, in
+order. At most 100 wait (the oldest one-shot goes first), and the queue
+goes with a parked view that is dropped or released.
+
+| Request | The app's own page | A page view |
+| --- | --- | --- |
+| Close (`window.close()`) | closes its window | a page another page opened closes its card; parked, it goes and the card that comes for it closes; other page views are part of their app's window, which the app closes |
+| Title, address, loading, progress | the window's page | `urlTitleChanged`, `loadStarted`, `loadProgressChanged`, `loadStopped`, `documentLoadFinished`, `mainDocumentLoadFailed` to the adapter |
+| New window | `windowRequested` (`enyo.windows`) | `createPage(identifier)`, a new card (above) |
+| Navigation | the app's links rules (`Links.js`) | the adapter's redirects; the certificate gate |
+| Permissions (location, notifications, camera, microphone, screen) | camera and microphone, as an app's `requiredPermissions`; the rest refused | refused at once: the browser has nothing to ask with (no such dialog in isis-browser, no callback in BrowserAdapter) |
+| Certificate errors | Chromium's refusal | the browser's SSL dialog (above) |
+| Context menu, touch selection | Phoenix's edit popup | the same, over the page view |
+| File inputs, File System Access | Phoenix's pickers | the same |
+| Downloads | the window's downloads | `mimeNotSupported` to the browser (below) |
+| Find on Page | (none) | `phoenixFindResult` |
+| Printing | the runtime's print | the adapter's print (`_print`); a page's own `window.print()` does nothing in either |
+| JavaScript dialogs, HTTP sign-in | Qt WebEngine's own | Qt WebEngine's own, as the app's; BrowserAdapter sent them to the browser's dialogs (`dialogAlert`, `dialogConfirm`, `dialogPrompt`, `dialogUserPassword`, enyo `BasicWebView.js:409-426`), not yet done |
+| Full screen | refused (not handled) | refused, as the app's |
+| The page's process ending | not handled | not handled, as the app's |
+| Favicon | not used | not used: BrowserAdapter had no icon callback; the browser makes bookmark icons from a picture of the page (`Browser.js:496`, `generateIconFromFile`) |
+
+Tests: `tools/test-browser-sim.cjs` (windows, permissions, new-card
+download, new-card certificate), `shell/tests/tst_pageviews.qml`
+(`test_drop`, `test_queue*`).
+
 **Downloads.** A file the page view does not show (a PDF, a link with
 `download`) is not downloaded by Chromium: phoenix-sim's view hands it
 back to the page as BrowserAdapter did, with the plugin's
