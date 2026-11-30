@@ -31,6 +31,15 @@ public:
     // `nativeScanCode` is the XKB keycode (evdev code + 8). Returns whether
     // the item accepted the press.
     Q_INVOKABLE bool sendKey(QQuickItem *item, int key, quint32 nativeScanCode);
+    // The same with a modifier key held around it, as a keyboard sends a
+    // chord: the modifier's press, the key's press and release (with the
+    // modifier's flag), the modifier's release, each with its XKB keycode.
+    // A Wayland surface's client builds its modifier state from the
+    // keycodes it is sent (QWaylandKeyboard), not from an event's flags, so
+    // a held Shift has to come as a key of its own. Returns whether the
+    // item accepted the key's press.
+    Q_INVOKABLE bool sendKeyWithModifier(QQuickItem *item, int key, quint32 nativeScanCode,
+                                         int modifierKey, quint32 modifierScanCode);
 
     // The virtual keyboard's keystrokes, as LunaSysMgr's IME sent them
     // (SysmgrIMEModel::sendKeyEvent, SysmgrIMEDataInterface.cpp:167-190):
@@ -68,11 +77,11 @@ public:
     // `modifiers` and `text`, through the platform's queue into the window
     // of `item` as the keyboard's own keys come (a spontaneous event, so
     // KeyboardAccess and every key handler treat it as typed on the
-    // keyboard; autoRepeat: one of the keyboard's own repeats). phoenix-sim's drawing of a device's keyboard types with it.
-    // nativeScanCode: the XKB keycode (evdev + 8) a device's keyboard
-    // gives it (0: none), for keys known only by it (SystemKeys.scanCodes).
+    // keyboard; autoRepeat: one of the keyboard's own repeats; scanCode,
+    // the key's native scan code, as a real keyboard's keys have, 0 none).
+    // phoenix-sim's drawing of a device's keyboard types with it.
     Q_INVOKABLE void sendHardwareKey(QQuickItem *item, bool press, int key, int modifiers, const QString &text,
-                                     bool autoRepeat = false, quint32 nativeScanCode = 0);
+                                     bool autoRepeat = false, int scanCode = 0);
 
     Q_INVOKABLE bool sendWheel(QQuickItem *item, qreal x, qreal y, const QPoint &pixelDelta,
                                const QPoint &angleDelta, int phase, bool inverted);

@@ -24,8 +24,8 @@
 // conversation with that number or buddy if there is one, else a new
 // message to them, with the person's name.
 
-import { useEffect, useMemo, useState } from "react";
-import { db, messaging, personDisplayName, type MessagePart, type Person } from "@phoenix/luna";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { db, messaging, personDisplayName, type ChatThread, type MessagePart, type Person } from "@phoenix/luna";
 import { useLaunchParams } from "@phoenix/luna/react";
 import { AppMenu, BackProvider, RadioToolGroup, ToolBar, ToolButton, useBack } from "@phoenix/ui";
 import { useBuddies, useImAccounts, usePeople, useThreads, useWide } from "./lib/hooks";
@@ -72,6 +72,29 @@ function Messaging() {
     }, [intent, threadsKnown]);
 
     useBack(() => { setView({ kind: "list" }); return true; }, view.kind !== "list");
+
+    // The open conversation deleted elsewhere (its account removed in
+    // Accounts takes its conversations with it): back to the list, not a
+    // blank conversation with a field that sends nowhere. Only one the list
+    // has had: a conversation just made (Compose's onSent) or named by a
+    // notification can be open before the list's query has it. And only one
+    // db8 no longer has: the list is the watch's first page (500, newest
+    // first; db8.ts watch), so with more conversations than that a message
+    // in another one can move this one off the page while it still exists.
+    const listed = useRef(new Set<string>());
+    useEffect(() => {
+        (threads ?? []).forEach((t) => { if (t._id) listed.current.add(t._id); });
+        if (view.kind !== "thread" || !threads || !listed.current.has(view.id) || threads.some((t) => t._id === view.id)) return;
+        const id = view.id;
+        let alive = true;
+        db.get<ChatThread>([id]).then(([t]) => {
+            // Gone: not returned, deleted, or hidden (as watchThreads leaves those out).
+            if (!alive || (t && !t._del && t.flags?.visible !== false)) return;
+            listed.current.delete(id);
+            setView((v) => (v.kind === "thread" && v.id === id ? { kind: "list" } : v));
+        }, () => undefined);
+        return () => { alive = false; };
+    }, [threads, view]);
 
     // A buddy tapped: their conversation, or a new message to them.
     const openBuddy = (r: Recipient) => {

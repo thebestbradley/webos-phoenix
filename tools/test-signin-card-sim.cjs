@@ -201,17 +201,20 @@ async function main() {
         console.log("FAIL " + (e && e.stack || e));
         console.log(simLog.split("\n").filter((l) => /oauth|signin|Error|error/i.test(l)).slice(-30).join("\n"));
     } finally {
-        // The simulator gone (its exit seen, not assumed after a pause)
-        // before its HOME is removed.
+        // Its own way out first, so its web engine's processes go with it:
+        // killed at once, phoenix-sim leaves them running, writing to the
+        // HOME being removed (ENOTEMPTY on .cache); then forced, and its
+        // exit seen (not assumed after a pause) before its HOME is removed.
+        // As tools/test-useragent-sim.cjs.
         const exited = sim.exitCode !== null || sim.signalCode !== null
             ? Promise.resolve() : new Promise((r) => sim.once("exit", r));
         sim.kill("SIGTERM");
-        if (!await Promise.race([exited.then(() => true), sleep(5000).then(() => false)])) {
+        if (!await Promise.race([exited.then(() => true), sleep(10000).then(() => false)])) {
             try { sim.kill("SIGKILL"); } catch (e) { /* gone */ }
             await exited;
         }
         await mock.close();
-        fs.rmSync(home, { recursive: true, force: true });
+        fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 1000 });
     }
     console.log(failures ? failures + " failed" : "all passed");
     process.exit(failures ? 1 : 0);

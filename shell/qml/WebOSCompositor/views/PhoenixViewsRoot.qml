@@ -46,7 +46,12 @@ FocusScope {
         homeButtonOrientationAngle: DeviceConfig.homeButtonOrientationAngle
         displayCornerRadius: DeviceConfig.displayCornerRadius
         displayCutouts: DeviceConfig.displayCutouts
-        source: LsmWindowSource { id: windows }
+        source: LsmWindowSource {
+            id: windows
+            // An app's text field, for the key surface's cursor (as the
+            // stock KeyboardView takes it, KeyboardView.qml:33-38).
+            inputMethod: compositor.inputMethod ? compositor.inputMethod.methods[compositorWindow.displayId] : null
+        }
         system: LsmSystemStatus {}
         // STATUS: the default wallpaper; the wallpaper preference is not
         // read on a device yet.

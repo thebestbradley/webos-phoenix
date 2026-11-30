@@ -175,6 +175,7 @@ import Phoenix.Shell
 import "../Shell/NotificationPolicy.js" as Policy
 import "../Shell/NotificationStacks.js" as Stacks
 import "Links.js" as Links
+import "PageViews.js" as PageViews
 
 Item {
     id: source
@@ -270,6 +271,15 @@ Item {
                  tab: a.tab !== undefined ? a.tab : 0, quickLaunch: a.quickLaunch || webQuickLaunch[a.title] || 0,
                  icon: a.icon, largeIcon: a.largeIcon || "", splashIcon: a.splashIcon || "", splashBackground: a.splashBackground || "",
                  web: true, main: a.main, noWindow: !!a.noWindow,
+                 // appinfo.json "type" (Rootfs::apps: "web" when it names
+                 // none), for the app's kind (AppKind.js).
+                 type: a.type || "",
+                 // Which of Palm's frameworks its start page loads ("mojo",
+                 // "enyo1", ""; shell/native/appframework.h), and where the
+                 // Marketplace installed it from (appKind: listInstalled's,
+                 // refreshInstalledKinds), for its kind (AppKind.js).
+                 framework: a.dir ? AppFramework.of(a.dir, a.mainFile || "") : "",
+                 appKind: _installedKinds[a.id] || "",
                  orientation: a.requestedWindowOrientation || "",
                  webAppId: a.appId || a.id, params: a.params || "", dir: a.dir || "",
                  // Apps the user installed can be deleted, launch points
@@ -302,7 +312,7 @@ Item {
     // and an install as it goes: installState "installing" | "failed" | "",
     // progress 0-100, pending (an app not installed yet: only its icon).
     function _launcherFields() {
-        return { page: "", dynamic: false, category: "", keywords: "", installed: false,
+        return { page: "", dynamic: false, category: "", keywords: "", installed: false, type: "", framework: "", appKind: "",
                  installState: "", progress: -1, pending: false, installReason: "",
                  exhibition: false, exhibitionTitle: "", tapToShare: false,
                  multipleInstances: false, size: 0, scope: "", developer: "", builtinVersion: "" };
@@ -354,6 +364,37 @@ Item {
             if (byId[list[k].id])
                 apps.append(_webEntry(list[k]));
         appsVersion++;
+        Qt.callLater(refreshInstalledKinds);
+    }
+
+    // ---- Where the Marketplace installed each app from ------------------------------
+    // The Marketplace's own record (org.webosphoenix.service.packages
+    // listInstalled: appKind, availability.kindOf's "phoenix", "legacy",
+    // "web", "native", "local") is each app's appKind: an App Museum or
+    // Preware app is a classic webOS app whatever its id (AppKind.js).
+    // Asked again as the apps change and when an install through it ends
+    // (_installStatus), once its record is saved. LsmWindowSource does the
+    // same on a device.
+    property var _installedKinds: ({})
+    function refreshInstalledKinds() {
+        lunaCall("luna://org.webosphoenix.service.packages/listInstalled", {}, function(reply) {
+            if (reply && reply.returnValue !== false && Array.isArray(reply.apps))
+                applyInstalledKinds(reply.apps);
+        });
+    }
+    // list: listInstalled's apps [{id, appKind}].
+    function applyInstalledKinds(list) {
+        var byId = {};
+        (list || []).forEach(function(a) {
+            if (a && a.id)
+                byId[String(a.id)] = String(a.appKind || "");
+        });
+        _installedKinds = byId;
+        for (var i = 0; i < apps.count; ++i) {
+            var e = apps.get(i), k = byId[e.appId] || "";
+            if (String(e.appKind || "") !== k)
+                apps.setProperty(i, "appKind", k);
+        }
     }
 
     function _installerRequest(type, payload) {
@@ -480,6 +521,7 @@ Item {
         var i = _entryIndex(id);
         if (payload.state === "installed") {
             delete all[id];
+            Qt.callLater(refreshInstalledKinds);
             if (i >= 0) {
                 if (apps.get(i).pending)
                     apps.remove(i);   // not installed after all (the list says)
@@ -835,6 +877,11 @@ Item {
             // Behind: the caller's card keeps the front.
             else if (launched !== "" && behind && uid !== "" && uid === focusedUid)
                 cardFocusRequested(uid);
+        } else if (type === "certificateSites") {
+            // The certificate store changed (com.palm.certificatemanager):
+            // the sites it trusts now. A page view's Trust Always that the
+            // store no longer has asks again (PageViews.sitesChanged).
+            PageViews.sitesChanged(payload.sites || []);
         } else if (type === "browserData") {
             // The browser's Clear Cookies and Clear Cache (com.palm.browserServer):
             // the page views' profile (phoenix-sim's simBrowser).
@@ -1012,8 +1059,10 @@ Item {
             // runtime.saveScreenshot could not store a capture.
             captureSaveFailed(String(payload.capture || ""));
         } else if (type === "erase") {
-            // The device was erased (com.palm.storage erase/EraseAll, Wipe;
-            // Settings' Full Erase): it restarts into First Use.
+            // The device was erased (org.webosphoenix.service.reset fullErase:
+            // Settings, the Full Erase chord, a policy's last try; the
+            // originals' com.palm.storage erase/EraseAll): it restarts into
+            // First Use.
             eraseRequested();
         } else if (type === "enterMSM") {
             // com.palm.storage diskmode/enterMSM, for the simulated storaged.
@@ -1727,6 +1776,7 @@ Item {
                 _headless[bootApps[i]] = _webWindow(bootApps[i], info.main, "");
         }
         _systemUiPage = _headless["com.palm.systemui"] || null;
+        refreshInstalledKinds();
         // Not when a demo scene or a test sets the scene up.
         if (bootAppsEnabled)
             for (var j = 0; j < launchAtBootApps.length; ++j)

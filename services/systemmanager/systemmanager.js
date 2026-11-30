@@ -471,7 +471,26 @@ function scryptKdf(crypto, params) {
     };
 }
 
+// The erase on a security policy's last try. The original asked the storage
+// daemon at once, nothing more asked of the user (Security::eraseDevice,
+// Security.cpp:420-432: com.palm.storage/erase/Wipe). Phoenix's is the reset
+// service's Erase All Content and Settings (services/reset, "Phoenix first":
+// storaged was LuneOS's): the policy is the confirmation, so the token its
+// first call answers with is passed straight back in the same path.
+// call(uri, params) -> Promise<payload>; -> the second answer, or the
+// refusal of the first.
+var RESET_ERASE = "luna://org.webosphoenix.service.reset/fullErase";
+function eraseDevice(call) {
+    return Promise.resolve(call(RESET_ERASE, {})).then(function (r) {
+        r = r || {};
+        if (r.returnValue === false && r.errorCode === 1 && typeof r.token === "string" && r.token)
+            return call(RESET_ERASE, { token: r.token });
+        return r;
+    });
+}
+
 module.exports = {
     SERVICE: SERVICE, POLICY_KIND: POLICY_KIND, METHODS: METHODS, STARTUP_KEYS: STARTUP_KEYS,
-    createSystemManager: createSystemManager, aggregatePolicy: aggregatePolicy, strength: strength, scryptKdf: scryptKdf
+    createSystemManager: createSystemManager, aggregatePolicy: aggregatePolicy, strength: strength, scryptKdf: scryptKdf,
+    eraseDevice: eraseDevice
 };

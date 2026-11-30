@@ -1,0 +1,15 @@
+{
+    "phoenix.reset.query": [
+        "org.webosphoenix.service.reset/levels",
+        "org.webosphoenix.service.reset/describe"
+    ],
+    "phoenix.reset.management": [
+        "org.webosphoenix.service.reset/resetKeyboardDictionary",
+        "org.webosphoenix.service.reset/resetHomeScreen",
+        "org.webosphoenix.service.reset/resetLocationPrivacy",
+        "org.webosphoenix.service.reset/resetNetworkSettings",
+        "org.webosphoenix.service.reset/resetSettings",
+        "org.webosphoenix.service.reset/eraseUserData",
+        "org.webosphoenix.service.reset/fullErase"
+    ]
+}

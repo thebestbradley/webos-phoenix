@@ -682,10 +682,6 @@
   "owner": "device audit (docs/DEVICE-AUDIT.md)",
   "row": "C3"
  },
- "luna:unknown-service:org.webosphoenix.service.reset": {
-  "owner": "device audit (docs/DEVICE-AUDIT.md)",
-  "row": "C3"
- },
  "luna:unknown-service:org.webosphoenix.share": {
   "owner": "device audit (docs/DEVICE-AUDIT.md)",
   "row": "C3"

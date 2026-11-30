@@ -20,7 +20,9 @@
 //             PDF in Documents and the job in the Print Manager
 //   find      Find on Page (docs/M6-PLAN.md F4): the find bar counts the
 //             matches and steps through them
-//   private   Private Browsing: the red toolbar, no history
+//   private   Private Browsing: the red toolbar, no history; a page it
+//             opens in a new card is private and handed over in memory,
+//             never in localStorage
 //   prefs     Block Ads & Trackers and Desktop Site are system preferences
 //             the shell hears; the search engines include DuckDuckGo, Bing
 //             and Startpage, and the address bar searches with the one
@@ -192,7 +194,8 @@ async function main() {
         const LINKS = "/__links/page.html";
         await page.route("**/__links/page.html", (route) => route.fulfill({ contentType: "text/html", body:
             "<!doctype html><title>Links</title><body><p><a id='mail' href='mailto:ada@example.com?subject=Hi'>Write to Ada</a></p>" +
-            "<p><a id='here' href='" + CALCULATOR + "'>Calculator</a></p></body>" }));
+            "<p><a id='here' href='" + CALCULATOR + "'>Calculator</a></p>" +
+            "<p><a id='blank' target='_blank' href='" + CALCULATOR + "'>Calculator in a new card</a></p></body>" }));
         await page.goto(browserUrl({ target: origin + LINKS }));
         check(await waitForFrame(LINKS), "handlers: a page with links loads");
         await page.waitForTimeout(500);
@@ -202,6 +205,27 @@ async function main() {
         const mail = host.find((m) => m.type === "launch" && m.payload.id === "com.palm.app.email");
         check(!!mail && mail.payload.params.target === "mailto:ada@example.com?subject=Hi", "handlers: a tapped mailto: link opens Email with it");
         check(await waitForFrame(LINKS), "handlers: the page stays where it was");
+        // A link with a target: a new card with its page (BrowserAdapter's
+        // createPage -> isis-browser Browser.js:331), this one staying.
+        const opened = page.context().waitForEvent("page", { timeout: 10000 }).catch(() => null);
+        await page.frameLocator("object[type='application/x-palm-browser'] iframe").locator("#blank").click();
+        const card = await opened;
+        const cardParams = card && await card.waitForFunction(() => window.enyo && enyo.windowParams && JSON.stringify(enyo.windowParams), null, { timeout: 15000 })
+            .then((h) => h.jsonValue(), () => "");
+        check(!!card && /com\.palm\.app\.browser\/index\.html/.test(card.url()) && /"webviewId":"phoenix-frame-/.test(cardParams || ""),
+              `windows: a target=_blank link opens a new browser card, for the page's identifier (${cardParams})`);
+        const cardPath = () => card.evaluate(() => {
+            const f = document.querySelector("object[type='application/x-palm-browser'] iframe");
+            try { return f && f.contentDocument ? f.contentDocument.location.pathname : ""; } catch (e) { return ""; }
+        });
+        let cardPage = "";
+        for (let t = 0; card && t < 15000 && cardPage !== CALCULATOR; t += 250) { cardPage = await cardPath(); await page.waitForTimeout(250); }
+        check(cardPage === CALCULATOR, `windows: ... which shows the link's page (${cardPage})`);
+        // The handoff leaves the store once the new card has its page.
+        const pendingStored = () => page.evaluate(() => localStorage.getItem("phoenix:webViewPending") || "");
+        check(!(await pendingStored()).includes(CALCULATOR), "windows: the handoff is not kept once the card has the page (" + await pendingStored() + ")");
+        check(await waitForFrame(LINKS), "windows: the page with the link stays in its card");
+        if (card) await card.close();
         await page.frameLocator("object[type='application/x-palm-browser'] iframe").locator("#here").click();
         check(await waitForFrame(CALCULATOR), "handlers: a web link loads in the page view");
 
@@ -360,6 +384,35 @@ async function main() {
         await page.keyboard.press("Enter");
         check(await waitForFrame(PRIVATE), "private: browsing goes on");
         await shot("private");
+        // A link with a target in a private card: a private card with the
+        // page, handed over in memory (the opener's runtime), never through
+        // localStorage, where it would outlive both cards.
+        const SECRET = "/__test/private-secret-target.html";
+        await page.route("**/__test/private-links.html", (route) => route.fulfill({ contentType: "text/html", body:
+            "<!doctype html><title>Private links</title><body><a id='blank' target='_blank' href='" + SECRET + "'>A new card</a></body>" }));
+        await address().click();
+        await address().fill(origin + "/__test/private-links.html");
+        await page.keyboard.press("Enter");
+        check(await waitForFrame("/__test/private-links.html"), "private: a page with a target=_blank link loads");
+        const privOpened = page.context().waitForEvent("page", { timeout: 10000 }).catch(() => null);
+        await page.frameLocator("object[type='application/x-palm-browser'] iframe").locator("#blank").click();
+        const privCard = await privOpened;
+        const onDisk = (p) => p.evaluate((s) => Object.keys(localStorage).filter((k) => (localStorage.getItem(k) || "").includes(s)), SECRET).catch(() => []);
+        check(!!privCard && (await onDisk(page)).length === 0, "private: the new card's page is not in localStorage (" + (await onDisk(page)).join(", ") + ")");
+        const privParams = privCard && await privCard.waitForFunction(() => window.enyo && enyo.windowParams && JSON.stringify(enyo.windowParams), null, { timeout: 15000 })
+            .then((h) => h.jsonValue(), () => "");
+        check(/"phoenixPrivate":true/.test(privParams || ""), `private: the new card is private (${privParams})`);
+        let privPage = "";
+        for (let t = 0; privCard && t < 15000 && privPage !== SECRET; t += 250) {
+            privPage = await privCard.evaluate(() => {
+                const f = document.querySelector("object[type='application/x-palm-browser'] iframe");
+                try { return f && f.contentDocument ? f.contentDocument.location.pathname : ""; } catch (e) { return ""; }
+            }).catch(() => "");
+            await page.waitForTimeout(250);
+        }
+        check(privPage === SECRET, `private: ... which shows the link's page (${privPage})`);
+        check((await onDisk(page)).length === 0, "private: ... and nothing of it is in localStorage once it has it");
+        if (privCard) await privCard.close();
         await page.evaluate(() => __phoenixRuntime.openAppMenu());
         await waitFor(() => menuItem("Private Browsing").isVisible());
         check(await page.evaluate(() => enyo.$.browserApp.$.phoenixPrivateItem.getChecked()), "private: the menu item is checked");

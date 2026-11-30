@@ -26,6 +26,33 @@ bool KeyInjector::sendKey(QQuickItem *item, int key, quint32 nativeScanCode)
     return accepted;
 }
 
+bool KeyInjector::sendKeyWithModifier(QQuickItem *item, int key, quint32 nativeScanCode,
+                                      int modifierKey, quint32 modifierScanCode)
+{
+    if (!item || !item->window())
+        return false;
+    item->forceActiveFocus(Qt::OtherFocusReason);
+
+    Qt::KeyboardModifiers mod = Qt::NoModifier;
+    switch (modifierKey) {
+    case Qt::Key_Shift: mod = Qt::ShiftModifier; break;
+    case Qt::Key_Control: mod = Qt::ControlModifier; break;
+    case Qt::Key_Alt: mod = Qt::AltModifier; break;
+    case Qt::Key_Meta: mod = Qt::MetaModifier; break;
+    default: break;
+    }
+    QKeyEvent modPress(QEvent::KeyPress, modifierKey, mod, modifierScanCode, 0, 0);
+    QCoreApplication::sendEvent(item, &modPress);
+    QKeyEvent press(QEvent::KeyPress, key, mod, nativeScanCode, 0, 0);
+    QCoreApplication::sendEvent(item, &press);
+    const bool accepted = press.isAccepted();
+    QKeyEvent release(QEvent::KeyRelease, key, mod, nativeScanCode, 0, 0);
+    QCoreApplication::sendEvent(item, &release);
+    QKeyEvent modRelease(QEvent::KeyRelease, modifierKey, Qt::NoModifier, modifierScanCode, 0, 0);
+    QCoreApplication::sendEvent(item, &modRelease);
+    return accepted;
+}
+
 static QQuickItem *focusTarget(QQuickItem *client)
 {
     if (!client || !client->window())
@@ -106,17 +133,18 @@ bool KeyInjector::sendWheel(QQuickItem *item, qreal x, qreal y, const QPoint &pi
 }
 
 void KeyInjector::sendHardwareKey(QQuickItem *item, bool press, int key, int modifiers, const QString &text,
-                                  bool autoRepeat, quint32 nativeScanCode)
+                                  bool autoRepeat, int scanCode)
 {
     if (!item || !item->window())
         return;
-    if (nativeScanCode) {
-        // (No synchronous form of this one: delivered at once by the flush.)
-        QWindowSystemInterface::handleExtendedKeyEvent(item->window(), press ? QEvent::KeyPress : QEvent::KeyRelease, key,
-                                                       Qt::KeyboardModifiers(modifiers), nativeScanCode, 0, 0, text, autoRepeat);
+    const QEvent::Type type = press ? QEvent::KeyPress : QEvent::KeyRelease;
+    if (scanCode) {
+        // (No synchronous form of the extended event: delivered at once.)
+        QWindowSystemInterface::handleExtendedKeyEvent(item->window(), type, key, Qt::KeyboardModifiers(modifiers),
+                                                       quint32(scanCode), 0, 0, text, autoRepeat);
         QWindowSystemInterface::flushWindowSystemEvents();
         return;
     }
     QWindowSystemInterface::handleKeyEvent<QWindowSystemInterface::SynchronousDelivery>(
-        item->window(), press ? QEvent::KeyPress : QEvent::KeyRelease, key, Qt::KeyboardModifiers(modifiers), text, autoRepeat);
+        item->window(), type, key, Qt::KeyboardModifiers(modifiers), text, autoRepeat);
 }

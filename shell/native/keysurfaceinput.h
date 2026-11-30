@@ -97,6 +97,7 @@ private:
     int m_slot = 0;
     bool m_down = false;           // reported down
     bool m_touching = false;       // down in this frame
+    bool m_dropping = false;       // after SYN_DROPPED, to its SYN_REPORT
     bool m_haveX = false, m_haveY = false;
     qreal m_x = 0, m_y = 0;
     bool m_moved = false;
