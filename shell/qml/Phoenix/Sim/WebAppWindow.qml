@@ -13,6 +13,7 @@ import QtQuick
 import QtWebEngine
 import Phoenix.Shell
 import Phoenix.Native
+import Phoenix.Sim.Web
 import "Links.js" as Links
 import "PageBridge.js" as PageBridge
 import "PageViews.js" as PageViews

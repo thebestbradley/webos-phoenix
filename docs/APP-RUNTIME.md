@@ -1557,7 +1557,9 @@ card's view connecting with that identifier: `Browser.js:121`,
 its own, parked in the opener's window (`PageViews.js`), and moves to the
 new card when its view connects; `window.opener` is kept for
 `window.open`, and a `_blank` link has none (Chromium's `noopener`). The
-views are made by `PageViewFactory.qml` (a singleton), not from a
+views are made by `PageViewFactory.qml` (a singleton in a module of
+its own, `Phoenix.Sim.Web`, that only `WebAppWindow.qml` imports, so a
+QML test importing `Phoenix.Sim` does not load Qt WebEngine), not from a
 component of the window, so a page that moved keeps working after the
 card that opened it closes; a page no card took yet goes with its opener.
 Block Popups (`BasicWebView.blockPopups`, on by default) is Qt WebEngine's
@@ -1601,7 +1603,7 @@ https, its certificate not one let through (compat `phoenix-browser.js`,
 `apps/settings/src/pages/Certificates.test.tsx`.
 
 **What a page view does, against the app's own page.** The page view
-(`PageViewFactory.qml`) and the window's own view (`WebAppWindow.qml`
+(`Phoenix/Sim/Web/PageViewFactory.qml`) and the window's own view (`WebAppWindow.qml`
 `view`) answer Qt WebEngine's requests as follows; a page waiting for its
 card (parked) tells nobody until the card takes it, which then hears its
 address, title and loading state.

@@ -18,14 +18,28 @@
 // WebAppWindow._dropViews), whichever window made it. The window it is in
 // is page.owner, its visual parent; everything the view does goes through
 // it (page.send, page.owner._...).
+//
+// It is a module of its own (Phoenix.Sim.Web), which only WebAppWindow.qml
+// imports, not a singleton of Phoenix.Sim: a document that imports a module
+// loads every composite singleton its qmldir lists, used or not
+// (QQmlTypeData::resolveTypes, QQmlImports::resolvedCompositeSingletons in
+// qtdeclarative), so every QML test that imports Phoenix.Sim would load
+// QtWebEngine, on the type loader's thread. On Qt 6.8 loading Qt WebEngine
+// Core runs its Q_CONSTRUCTOR_FUNCTION, which (the application being there
+// already) calls QtWebEngineCore::initialize() at once, on that thread, and
+// ensureShareContext() aborts: "QtWebEngineQuick::initialize() must be
+// called from the Qt gui thread" (src/core/api/qtwebenginecoreglobal.cpp,
+// 6.8.1; gone by 6.11). phoenix-sim initializes Qt WebEngine before its
+// application (shell/sim/main.cpp) and loads WebAppWindow.qml only when it
+// shows a web app (SimWindowSource).
 
 pragma Singleton
 
 import QtQuick
 import QtWebEngine
-import "Links.js" as Links
-import "PageBridge.js" as PageBridge
-import "PageViews.js" as PageViews
+import "../Links.js" as Links
+import "../PageBridge.js" as PageBridge
+import "../PageViews.js" as PageViews
 
 QtObject {
     id: factory
