@@ -786,6 +786,54 @@ describe("OAuth drives", () => {
                 .toMatchObject({ returnValue: false, errorCode: E.PERMISSION });
         });
 
+        it("a shortcut's file changed at Google: its entry has the file's version, and opening it again downloads the new one", async () => {
+            const t = gt();
+            const target = t.put("/Shortcut targets/menu.txt", Buffer.from("soup\n"));
+            const g = t.mkdirp("/Shortcuts");
+            const link = Object.assign(t.add(g.id, "Menu link", "file", Buffer.alloc(0)), { mime: "application/vnd.google-apps.shortcut", shortcutTo: target.id });
+            try {
+                const w = await world({ clients: allClients() });
+                const { id } = await signedIn(w, "drive", "gd-shortcut-cache");
+                const before = (await w.methods.statFile({ accountId: id, path: "/Shortcuts/Menu link" })).entry;
+                expect(before).toMatchObject({ size: 5, mtime: target.mtime });
+                const router = deviceRouter(w);
+                const o1 = await router.open({ path: "/media/drives/" + id + "/Shortcuts/Menu link" });
+                expect(o1.returnValue, JSON.stringify(o1)).toBe(true);
+                expect(Buffer.from(w.files.data[o1.path]).toString()).toBe("soup\n");
+                // The file changes; the shortcut itself does not.
+                t.put("/Shortcut targets/menu.txt", Buffer.from("soup and bread\n"), target.mtime + 60000);
+                const o2 = await router.open({ path: "/media/drives/" + id + "/Shortcuts/Menu link" });
+                expect(o2.returnValue, JSON.stringify(o2)).toBe(true);
+                expect(o2.cached).not.toBe(true);
+                expect(Buffer.from(w.files.data[o2.path]).toString()).toBe("soup and bread\n");
+            } finally {
+                t.remove(g);
+                t.remove(t.byPath("/Shortcut targets"));
+            }
+        });
+
+        it("all your Drive with a folder of its own named Shared with me: search puts shared files under the name the listing gives", async () => {
+            const t = gt();
+            const own = t.add(t.root.id, "Shared with me", "folder");
+            const eves = t.add("elsewhere", "Eve's folder", "folder");
+            eves.foreign = true;
+            const recipe = Object.assign(t.add(eves.id, "recipe-shared.txt", "file", Buffer.from("recipe\n")), { sharedWithMe: true, viewOnly: true });
+            try {
+                const w = await world({ clients: allClients() });
+                const { id } = await signedIn(w, "drive", "gd-shared-clash");
+                const top = await root(w, id);
+                expect(top).toEqual(expect.arrayContaining(["Shared with me", "Shared with me (2)"]));
+                expect(await root(w, id, "/Shared with me (2)")).toContain("recipe-shared.txt");
+                const found = (await w.methods.searchFiles({ accountId: id, query: "recipe-shared" })).entries.map((e: any) => e.path);
+                expect(found).toEqual(["/Shared with me (2)/recipe-shared.txt"]);
+                const st = await w.methods.statFile({ accountId: id, path: found[0] });
+                expect(st.returnValue, JSON.stringify(st)).toBe(true);
+            } finally {
+                t.remove(own);
+                t.remove(eves);
+            }
+        });
+
         it("Drive's fields and parameters as Google has them: a field the File resource lacks is refused (400); Phoenix asks none, either access", async () => {
             // The stand-in refuses what Google refuses: "sharedWithMe" is a term of q, the field is sharedWithMeTime.
             const tok = fake.issueToken("googledrive", "https://www.googleapis.com/auth/drive", "phoenix@gdrive.test").access_token;

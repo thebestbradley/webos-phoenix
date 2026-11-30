@@ -106,12 +106,21 @@ function driveError(res, what) {
     return kit.httpError(res.status, what, reason || (b.error && b.error.message) || "");
 }
 
-// A shortcut is what it points to (its own id kept: removing or moving it
-// is the shortcut's; reading is the target's).
-function real(m) {
-    if (!m || m.mimeType !== SHORTCUT || !m.shortcutDetails || !m.shortcutDetails.targetId) return m;
-    return Object.assign({}, m, { mimeType: m.shortcutDetails.targetMimeType || "application/octet-stream", target: m.shortcutDetails.targetId,
-                                  size: undefined, md5Checksum: undefined });
+// A shortcut is what it points to (its own id, name and parents kept:
+// removing or moving it is the shortcut's; reading is the target's). Its
+// content's metadata (size, checksum, version, time, whether it may be
+// edited) is the target's, asked of Drive (targetOf): the shortcut's own
+// version and time stay the same when its file changes, and a copy kept on
+// the device is checked against them (drives.ts openFile).
+var TARGET_FIELDS = "id,mimeType,size,modifiedTime,md5Checksum,version,capabilities(canEdit),webViewLink";
+function isShortcut(m) { return !!(m && m.mimeType === SHORTCUT && m.shortcutDetails && m.shortcutDetails.targetId); }
+function real(m, t) {
+    if (!isShortcut(m)) return m;
+    var x = Object.assign({}, m, { mimeType: m.shortcutDetails.targetMimeType || "application/octet-stream", target: m.shortcutDetails.targetId,
+                                   size: undefined, md5Checksum: undefined });
+    if (!t) return x;
+    return Object.assign(x, { mimeType: t.mimeType || x.mimeType, size: t.size, md5Checksum: t.md5Checksum, version: t.version,
+                              modifiedTime: t.modifiedTime, capabilities: t.capabilities || x.capabilities, webViewLink: t.webViewLink || x.webViewLink });
 }
 function contentId(m) { return m.target || m.id; }
 
@@ -183,12 +192,23 @@ function createGdrive(ctx, opts) {
                 "&fields=" + encodeURIComponent("nextPageToken,files(" + FIELDS + ")") + "&pageSize=1000&spaces=drive" +
                 (token ? "&pageToken=" + encodeURIComponent(token) : "");
             return json("GET", url).then(function (r) {
-                out = out.concat((r.files || []).map(real));
-                return r.nextPageToken ? page(r.nextPageToken) : out;
+                return reals(r.files || []).then(function (files) {
+                    out = out.concat(files);
+                    return r.nextPageToken ? page(r.nextPageToken) : out;
+                });
             });
         }
         return page(null);
     }
+    // Files as real() has them, a shortcut's to a file with its target's
+    // metadata (one request each). A target gone, or not the person's to
+    // see (Drive answers 404 for both): the shortcut as it is, no size.
+    function targetOf(m) {
+        if (!isShortcut(m) || m.shortcutDetails.targetMimeType === FOLDER) return Promise.resolve(real(m));
+        return json("GET", api + "/files/" + encodeURIComponent(m.shortcutDetails.targetId) + "?fields=" + encodeURIComponent(TARGET_FIELDS))
+            .then(function (t) { return real(m, t); }, function (e) { if (e.code === E.NOT_FOUND) return real(m); throw e; });
+    }
+    function reals(files) { return Promise.all(files.map(targetOf)); }
 
     // drive.file: the top of the drive is every file Phoenix may see whose
     // folder it may not (one picked from a folder of the person's, one shared
@@ -435,7 +455,13 @@ function createGdrive(ctx, opts) {
                     if (!parent) {
                         // No parents the person may see: drive.file, at the top; all your Drive, shared with them.
                         if (perFile) return Promise.resolve({ path: "", key: "root" });
-                        return Promise.resolve(m.sharedWithMeTime ? { path: "/" + SHARED_NAME, key: SHARED_ID } : null);
+                        if (!m.sharedWithMeTime) return Promise.resolve(null);
+                        // Under Shared with me as the top lists it: "Shared with me (2)" when
+                        // My Drive has a folder of that name too (named).
+                        return namesIn("root").then(function (list) {
+                            var x = list.filter(function (y) { return y.m.id === SHARED_ID; })[0];
+                            return { path: "/" + (x ? x.name : SHARED_NAME), key: SHARED_ID };
+                        });
                     }
                     return folderPath(parent).then(function (pp) { return pp === null ? null : { path: pp, key: parent }; }, function (e) {
                         // drive.file: a folder Phoenix may not see; what is in it is at the top here.
@@ -463,7 +489,9 @@ function createGdrive(ctx, opts) {
                 return top.then(function (root) {
                     rootId = root.id;
                     byId[root.id] = Promise.resolve("");
-                    return Promise.all((r.files || []).map(real).map(function (m) {
+                    return reals(r.files || []);
+                }).then(function (files) {
+                    return Promise.all(files.map(function (m) {
                         return placeOf(m).then(function (at) {
                             if (at === null) return null;
                             return nameIn(at, m).then(function (path) {
