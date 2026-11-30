@@ -396,5 +396,41 @@ Item {
                 sys.deviceKeys = {};
             }
         }
+
+        // ---- Under the apps' approval sheet --------------------------------------------
+
+        // The sheet over everything waits for its answer: the Prompt Key
+        // opens no Assistant under it (whose field would take the keys),
+        // the Clicks Key opens no app; the flashlight still toggles.
+        function test_underTheApprovalSheet() {
+            var k = shell.deviceKeys;
+            var sheet = shell.biometricSheet;
+            k.hasClicksKey = true;
+            clicksSpy.clear();
+            withAssistant(function (ov) {
+                try {
+                    shell.biometric.prompt = { token: "t1", appId: "org.webosphoenix.passwords", reason: "Copy", fingerprint: false };
+                    tryVerify(function () { return sheet.shown; });
+                    shell.promptKey(true);
+                    shell.promptKey(false);
+                    wait(100);
+                    compare(ov.open, false, "no Assistant under the sheet");
+                    sys.deviceKeys = { clicksKey: { kind: "app", appId: "org.webosphoenix.email" } };
+                    shell.clicksKey();
+                    wait(100);
+                    compare(windows.cards.count, 0, "no app under the sheet");
+                    sys.deviceKeys = { clicksKey: { kind: "action", appId: "org.webosphoenix.memos", params: { text: "" } } };
+                    shell.clicksKey();
+                    wait(100);
+                    compare(windows.cards.count, 0);
+                    compare(clicksSpy.count, 2);
+                } finally {
+                    shell.biometric.prompt = null;
+                    tryVerify(function () { return !sheet.shown; });
+                    k.hasClicksKey = false;
+                    sys.deviceKeys = {};
+                }
+            });
+        }
     }
 }

@@ -520,7 +520,9 @@ FocusScope {
     // M6-PLAN.md F3): held launcher button. Not over the lock screen nor in
     // First Use; nothing when the assistant is off (Settings > Assistant).
     function openAssistant(listen) {
-        if (locked || firstUse || dockMode)
+        // (Nor under the apps' approval sheet, which has the keyboard: the
+        // Prompt Key reaches here past it.)
+        if (locked || firstUse || dockMode || biometricSheet.shown)
             return;
         var show = function () {
             justType.open = false;
@@ -708,7 +710,8 @@ FocusScope {
         }
         backlight.turnOn();
         backlight.activity();
-        if (locked || firstUse)
+        // Under the apps' approval sheet everything waits for its answer.
+        if (locked || firstUse || biometricSheet.shown)
             return;
         if (s.kind === "app")
             openApp(s.appId);
