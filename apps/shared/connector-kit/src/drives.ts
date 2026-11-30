@@ -67,7 +67,7 @@ export interface DriveRouter {
     cancel(p: Json): Promise<Reply>;
     /** quota {path} -> {used, total?} of the drive of path */
     quota(p: Json): Promise<Reply>;
-    /** The drive accounts (for the file manager's list of places). */
+    /** The drive accounts (for the file manager's list of places), as the accounts service has them now. */
     drives(): Promise<DriveAccount[]>;
 }
 
@@ -127,8 +127,14 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
         return m ? m[1] : null;
     }
 
-    async function drives(): Promise<DriveAccount[]> {
-        if (accountsCache && now() - accountsCache.at < 2000) return accountsCache.list;
+    // The drive accounts. What drives there are (/media/drives, drives())
+    // is always the accounts service's answer now (fresh): an account
+    // removed or added in Accounts goes or comes at once. A list of up to
+    // 2 s ago serves only to find the drive of a path (where), so that an
+    // operation over many files (a folder's copy) does not ask the
+    // accounts service for each; a drive it does not have is asked again.
+    async function drives(fresh?: boolean): Promise<DriveAccount[]> {
+        if (!fresh && accountsCache && now() - accountsCache.at < 2000) return accountsCache.list;
         // The accounts, and their templates (which name the service: an
         // account's own capability providers may carry only {id, capability}).
         const [r, t] = await Promise.all([
@@ -155,7 +161,7 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
         if (!rest) return null;
         const i = rest.indexOf("/");
         const id = i < 0 ? rest : rest.slice(0, i);
-        const drive = (await drives()).filter((d) => d.accountId === id)[0];
+        const drive = (await drives()).filter((d) => d.accountId === id)[0] || (await drives(true)).filter((d) => d.accountId === id)[0];
         if (!drive) throw fileError(FILE_ERRORS.NOT_FOUND, "No such drive: " + id + " (its account may have been removed)");
         return { drive, path: i < 0 ? "/" : rest.slice(i) };
     }
@@ -322,12 +328,12 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
 
     const router: DriveRouter = {
         handles,
-        drives,
+        drives: () => drives(true),
 
         list: wrap(async (p) => {
             const path = norm(p.path);
             if (path === DRIVES_ROOT) {
-                const list = await drives();
+                const list = await drives(true);
                 return { path, entries: list.map((d) => ({ name: d.accountId, path: DRIVES_ROOT + "/" + d.accountId, type: "directory", size: 0,
                                                             mtime: 0, mode: 0o755, remote: true, drive: driveInfo(d) })) };
             }
@@ -338,7 +344,7 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
 
         stat: wrap(async (p) => {
             const path = norm(p.path);
-            if (path === DRIVES_ROOT) return { entry: rootEntry((await drives()).length) };
+            if (path === DRIVES_ROOT) return { entry: rootEntry((await drives(true)).length) };
             const w = await where(path) as Where;
             const r = await call(svc(w, "statFile"), { accountId: w.drive.accountId, path: w.path });
             return { entry: entryOut(w, r.entry) };
@@ -408,7 +414,7 @@ export function createDriveRouter(opts: DriveRouterOptions): DriveRouter {
 
         search: wrap(async (p) => {
             const path = norm(p.path || DRIVES_ROOT);
-            const list = path === DRIVES_ROOT ? await drives() : [];
+            const list = path === DRIVES_ROOT ? await drives(true) : [];
             const targets: Where[] = path === DRIVES_ROOT ? list.map((d) => ({ drive: d, path: "/" })) : [await where(path) as Where];
             const out: Json[] = [];
             for (const w of targets) {

@@ -533,6 +533,27 @@ describe("drives as places of the file manager (drives.ts)", () => {
         expect((await router.list({ path: "/media/drives/nobody/x" }))).toMatchObject({ returnValue: false, errorCode: E.NOT_FOUND });
     });
 
+    // What drives there are is the accounts' now: an account removed (or
+    // added) in Accounts goes from (or comes to) /media/drives at once,
+    // not after the account list a moment before has aged (the router kept
+    // it 2 s: Files, refreshing its places as Accounts removed one, made
+    // the file manager list the removed drive: tools/test-drives.cjs
+    // "its drive is gone from Files").
+    it("lists the drives as the accounts are now, one just removed or added among them", async () => {
+        const { w, router } = await routed();
+        expect((await router.list({ path: "/media/drives" })).entries.map((e: any) => e.name)).toEqual(["nc1"]);
+        delete w.accounts.nc1;
+        expect((await router.list({ path: "/media/drives" })).entries).toEqual([]);
+        expect(await router.drives()).toEqual([]);
+        expect((await router.stat({ path: "/media/drives" })).entry).toBeTruthy();
+        // Added again: its folders at once, though the list a moment ago had none.
+        await w.addAccount("nextcloud", await w.methods.checkCredentials({ templateId: T.nextcloud, username: "phoenix", password: "app-password-1",
+                                                                          config: { server: fake.origin } }), "nc2");
+        const photos = await router.list({ path: "/media/drives/nc2/Photos" });
+        expect(photos.returnValue, JSON.stringify(photos)).toBe(true);
+        expect((await router.drives()).map((d) => d.accountId)).toEqual(["nc2"]);
+    });
+
     it("copies from the device to a drive (an upload) and back (a download)", async () => {
         const { w, router } = await routed();
         w.files.data["/media/internal/Pictures/shot.png"] = new Uint8Array(fake.picture);
