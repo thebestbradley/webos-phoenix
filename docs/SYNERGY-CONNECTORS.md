@@ -976,15 +976,60 @@ accounts".
 
 | Connector | Built | Tested against | Waiting on |
 | --- | --- | --- | --- |
-| **Todoist** | Tasks both ways: projects as lists, open tasks and those done in the last 14 days (due dates, priorities, notes); "Add to Todoist" in the share sheet; sign-in with the personal API token, or Todoist's OAuth | Todoist API v1 and OAuth stand-in (13 tests with the kit's conformance suite); Chromium end to end (Connections, sign-in, Tasks both ways, sharing); phoenix-sim | Nothing with the token. Sign In with Todoist: Phoenix's Todoist app and where its secret lives (Q123) |
+| **Todoist** | Tasks both ways: projects as lists, open tasks and those done in the last 14 days (due dates, priorities, notes); "Add to Todoist" in the share sheet; sign-in with the personal API token, or Todoist's OAuth | Todoist API v1 and OAuth stand-in (13 tests with the kit's conformance suite); Chromium end to end (Connections, sign-in, Tasks both ways, sharing); phoenix-sim | Nothing with the token. Sign In with Todoist: Phoenix's Todoist app, its secret on the token relay (Todoist is on its list) and the fixed-port redirect in the setting; Q123 still open |
 | **Bluesky** | People followed as contacts; direct messages in Messaging both ways (labelled not end-to-end encrypted); likes, reposts, follows, mentions, replies and quotes as notifications; posting from the share sheet (link facets, up to four pictures with alt text, one post per share); sign-in with an app password, or AT Protocol OAuth (PAR, PKCE, DPoP) | A PDS, PLC directory and authorization server stand-in that checks DPoP proofs and nonces (17 tests); Chromium end to end; phoenix-sim (sign-in, contacts, a reply sent from Messaging) | Nothing with an app password. Sign In with Bluesky: the client metadata hosted (Q120) and the OAuth service lending its sheet (Q121) |
 | **Microsoft** (Outlook.com, Microsoft 365) | Graph: contacts, calendars and events (repeats both ways, reminders, attendees, a Teams meeting's join address on the event), Microsoft To Do lists and tasks, all both ways; one sign-in (public client, PKCE) | Graph and Microsoft identity platform stand-in (12 tests) | Phoenix's Entra app (the OneDrive one, Q17) with the scopes added. Outlook mail in Email: not built (Q124) |
 | **Google** | Calendar (sync tokens, a 410 starting over), contacts through the People API, Google Tasks (a task moved between lists keeps its id), all both ways; Meet addresses on events | Calendar, People, Tasks and OAuth stand-in (10 tests) | Phoenix's Google project (the Drive one) with the three APIs on, and Google's verification of the sensitive scopes before more than 100 users |
-| **Zoom** | Upcoming meetings in a read-only "Zoom" calendar with where to join (a recurring meeting's occurrences one by one); a `createMeeting` method that schedules one (neither Calendar nor the Assistant calls it yet) | Zoom API v2 and OAuth stand-in (7 tests) | Phoenix's Zoom app, and the token relay with the OAuth service's broker (Q49, Q122) |
-| **LinkedIn** | Sign In with LinkedIn (OpenID Connect); sharing as the user (Posts API); connections on contact cards from the user's own `Connections.csv`, imported from a file | OpenID Connect, Posts API and OAuth stand-in (11 tests, the CSV reader among them) | Phoenix's LinkedIn app (its Page verified), and the token relay |
+| **Zoom** | Upcoming meetings in a read-only "Zoom" calendar with where to join (a recurring meeting's occurrences one by one); a `createMeeting` method that schedules one (neither Calendar nor the Assistant calls it yet) | Zoom API v2 and OAuth stand-in (7 tests) | Phoenix's Zoom app, and Zoom on the token relay's list, which it is not (Q49, Q122: Zoom takes the secret only by HTTP Basic) |
+| **LinkedIn** | Sign In with LinkedIn (OpenID Connect); sharing as the user (Posts API); connections on contact cards from the user's own `Connections.csv`, imported from a file | OpenID Connect, Posts API and OAuth stand-in (11 tests, the CSV reader among them) | Phoenix's LinkedIn app (its Page verified), and its secret on the token relay (built; LinkedIn is on its list) |
 | **Google Drive** (27 November 2026, the owner: both scopes, the user decides) | A place in Files, the file pickers and Save to Files; at sign-in the person chooses "Files you open with Phoenix" (`drive.file`: Google's Picker comes with the sign-in, `trigger_onepick`; what Phoenix uploads and what is picked; a picked file whose folder Phoenix may not see is at the top; signing in again from the account picks more) or "All your Drive" (`drive`); the account keeps the choice, and signing in again changes it | Drive API v3 and OAuth stand-in that enforces the scope (`drives/service/test/fake-drives.cjs`: with `drive.file` only the app's and the picked files, 404 for the rest; the Picker's picks; `drive` refused until approved) (3 tests in `drives.test.ts`); Chromium: the choice, the sign-in, the picked picture in Files (`tools/test-drives.cjs` 9) | Phoenix's Google project (Q17). `drive.file` works once the consent screen is verified; "All your Drive" needs Google's verification and the yearly assessment (Q77): until then Google refuses it beyond the project's test users, and the page says so |
 | **Gmail** in Email (27 November 2026, the owner: an app password, now) | Gmail as its own account type in Email's Add Account, as webOS had it (`com.palm.google`, mail only, `compat/rootfs`): the address and an app password; Google's servers filled in (imap.gmail.com 993 SSL, smtp.gmail.com 465 SSL; 587 with TLS in Manual Setup); the page says to turn on 2-Step Verification and links Google's app-password page; Google's refusal of the account's own password ("Application-specific password required") or of a wrong one is said in plain words with a button to that page; a Workspace address is checked against Google's servers too | The simulator's mail transports answer `validateAccount` as mojomail does and make the new account and its folders (`accountCreated`), with stand-ins for Google's servers (`tools/test-email.cjs` 6: refused, wrong, Manual Setup, the account, its Sent Mail) | Nothing from Google. A real Gmail account needs a device: mojomail's IMAP and SMTP (`mojomail-imap`, `-smtp`), which the simulator only stands in for (no TCP from a page). Signing in with Google (OAuth, XOAUTH2) instead of an app password: the restricted mail scope (row "Gmail with OAuth", P3) |
-| **Slack** | Direct messages and channels in Messaging both ways (one conversation's history per sync outside the Slack Marketplace, all of them once listed), the workspace's people as contacts, direct messages and mentions as notifications | Slack Web API stand-in with Slack's 2025 limits (8 tests) | Phoenix's Slack app, the token relay with the broker, and the Slack Marketplace listing (Q17) |
+| **Slack** | Direct messages and channels in Messaging both ways (one conversation's history per sync outside the Slack Marketplace, all of them once listed), the workspace's people as contacts, direct messages and mentions as notifications | Slack Web API stand-in with Slack's 2025 limits (8 tests) | Phoenix's Slack app, the broker's https callback (not built; Slack is not on the token relay's list), and the Slack Marketplace listing (Q17) |
+
+**Audit, 28 November 2026, brought up to date on 30 November 2026**
+(`origin/main` 0997e55c, after #122, #112, #115 and #148; the owner's
+registration sheet, click by click: [CONNECTOR-REGISTRATIONS.md](CONNECTOR-REGISTRATIONS.md)).
+The ids come only from `/etc/palm/<name>/clients.json` (`ctx.systemConfig`),
+which the image build now writes from `PHOENIX_CONNECTOR_CLIENTS`
+(meta-phoenix `phoenix-apps_git.bb:91-117`, `tools/connector-clients.py`;
+Q76) and the simulator from `tools/connector-clients.py FILE --sim`
+("The registrations in an image and the simulator", 4.1). The token relay
+is built ("The token relay", 4.1): the OAuth service's `relay`
+(`services/oauth/oauthservice.js:183-202`), the account service's
+`tokenRelay` (`services/account/accountservice.js:771`) and
+Phoenix-Web-Services #29 (`/v1/oauth-broker/<provider>/exchange` and
+`/refresh`), for Box, LinkedIn and Todoist only. The vitest counts
+below are from 30 November 2026 on 0997e55c; the Chromium counts are
+from the 28 November run (not run again).
+
+| Connector | Tests | Waiting on |
+| --- | --- | --- |
+| **Microsoft** (+ OneDrive) | vitest 13/13 | The Entra app (C1); work accounts: publisher verification |
+| **Google** (Calendar, Contacts, Tasks) | vitest 15/15 | The Google project and Desktop client (C2); sensitive-scope verification past 100 users |
+| **Drives**: Google Drive | vitest (drives 58/58) | C2's project with the Drive API (C3). The per-user choice of scope is built (#115: `drives/service/connector.js:112-128`); `drive`: restricted, CASA, until then the project's test users only |
+| **Drives**: Dropbox, Box | as above; Box through the relay: `relay-e2e.test.ts` (7, skipped without `PWS_DIR`) | The Dropbox app (C5; production approval after 50 users); the Box app (C6) and its secret on the server (Q78: the relay) |
+| **Drives**: Nextcloud, ownCloud, WebDAV, S3, SFTP | vitest 58/58 and SFTP 20/20; Chromium `test-drives` 30/30 | Nothing |
+| **Todoist** | vitest 13/13; Chromium `test-connectors` 31/31 | Nothing with the token. OAuth: the app, its secret on the relay (on the relay's list) and its exact-match redirect (the fixed port in the setting); Q123 still open |
+| **Bluesky** | vitest 17/17; Chromium `test-connectors` 31/31 | Nothing with an app password. OAuth: Q120, Q121 (no `sheet` method, `oauthservice.js:140`) |
+| **XMPP**, **Matrix**, **Delta Chat** | vitest 23/23, 12/12, 14/14; Chromium `test-xmpp` 30/30, `test-matrix` 19/19, `test-deltachat` 20/20 | Nothing |
+| **Zoom** | vitest 7/7 | Not on the relay's list yet (Q122: Zoom takes the secret only by HTTP Basic); the app |
+| **LinkedIn** | vitest 11/11 | The app (its Page verified) and its secret on the relay (on the relay's list), with the fixed-port redirect in the setting |
+| **Slack** | vitest 8/8 | Not on the relay's list: the broker's https callback (not built; the user token comes in `authed_user`), Marketplace review |
+| **Gmail** in Email | Chromium `test-email` (Gmail's step, 6), but no test reaches a mail server (the simulator's transports are simulated) | App password, built (#115): a device run of mojomail with Gmail (local). XOAUTH2 after: restricted scope, CASA, mojomail's XOAUTH2 |
+| **iCloud** | Built (#112): `apps/dav` vitest 294/294; Chromium `test-icloud-sync` (a stand-in of iCloud's two hosts; needs Radicale) | Contacts and calendars: nothing. Mail: Email's `icloud.com` presets, not built |
+| **Outlook mail** | none | Not built: XOAUTH2 in mojomail and a token for `outlook.office.com` (1 to 2 weeks after Gmail's XOAUTH2) |
+
+The connector kit: vitest 166/166 and 1 skipped (`kit`, `pim`,
+`share-page`, `publish`, `turns`; the skipped one needs `third_party`);
+in all, `npx vitest run connectors shared/connector-kit` 377 passed, 8
+skipped (the kit's one and `relay-e2e.test.ts`'s 7). The relay's own
+tests: `services/oauth/oauth.test.ts` 31/31 and
+`services/account/accountservice.test.ts` 45/45;
+`tools/test-connector-clients.py` passed. On 28 November
+`test-signin-card` passed and `test-xmpp-server` skipped its checks (no
+Prosody in the container). The Chromium tests need the submodules
+(`git submodule update --init`): without `third_party/core-apps` every
+one stops at "no sign-in page", the Accounts app being missing.
 
 Shared pieces in the kit for these: `registeredClient`, `notAvailable`,
 `viaRelay`, `oauthSignIn` and `restApi` (`src/registered.ts`), calendar and
