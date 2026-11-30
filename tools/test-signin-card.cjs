@@ -52,6 +52,7 @@ const outIdx = args.indexOf("--out");
 const outDir = outIdx >= 0 ? args[outIdx + 1] : path.join(REPO, "build", "signin-card-tests");
 const { createDeviceOAuth, SIGNIN_APP } = require(path.join(REPO, "services/oauth/device.js"));
 const { createFakeProvider } = require(path.join(REPO, "services/oauth/test/fake-provider.cjs"));
+const { freeFixedPort } = require(path.join(REPO, "services/oauth/test/fixed-port.cjs"));
 const { createFakeMastodon } = require(path.join(REPO, "apps/fediverse/service/test/fake-mastodon.cjs"));
 const synckit = require(path.join(REPO, "apps/shared/synckit/src/index.js"));
 const OWNER = "org.webosphoenix.service.test";
@@ -160,7 +161,7 @@ async function main() {
         request: synckit.createRequest({ userAgent: "webOS-Phoenix-OAuth-test" }),
         fs, path, crypto, http, dir, launchCard, closeCard,
         bar: (info) => bars.push(info),
-        fixedPort: 42000 + Math.floor(Math.random() * 6000)
+        fixedPort: await freeFixedPort(net)
     });
     const params = (extra) => Object.assign({ authorizationEndpoint: provider.authorizationEndpoint, tokenEndpoint: provider.tokenEndpoint,
                                               revocationEndpoint: provider.revocationEndpoint, clientId: provider.clientId, scope: "files.read",
