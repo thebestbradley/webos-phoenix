@@ -113,6 +113,19 @@
 //   5. After any interleaving, once every request has ended, the service is
 //      idle with the reader free (no claim, no operation, no request), and
 //      the next enrolment and read work.
+//   6. Nothing live is stuck: with every call answered and no finger down,
+//      each enrolment or read still live has the reader's operation running
+//      for it (started, not finished), and the reader runs nothing else. A
+//      call that fails ends what it belongs to with a terminal answer, or
+//      is harmless (Codex on #162, 4735306654: a no-match's restart that
+//      failed was only logged, and the read stayed live reading nothing).
+//      The catches that only log or ignore, and why that is harmless: the
+//      clean-up's Stop and Release (fprintd refuses them only when nothing
+//      is ours to stop or release; the device gone takes its claim with
+//      it), a removal kept pending (kept, retried, and no finger read until
+//      it is gone), the reader's info and enrol stages (only the status), a
+//      failed lock mode or policy (fail closed). No method rejects: a
+//      failure under one is its FAILED answer.
 
 "use strict";
 
@@ -369,8 +382,18 @@ function createBiometric(deps) {
     // as soon as its handle is there.
     function begin(r, free, start) {
         r.free = free;
-        r.handle = start();
+        try { r.handle = start(); } catch (e) { free(); throw e; }
         if (r.stopWanted) stopRequest(r);
+    }
+    // A request whose set-up failed outright (a dependency threw or
+    // rejected): off the list, its reader stopped, and FAILED answered (invariant 2): its first answer, since every
+    // step that can fail comes before it. Cancelled already: CANCELLED.
+    function failed(r, e) {
+        var live = isLive(r);
+        r.dead = true;
+        settleRequest(r);
+        stopRequest(r);
+        return live ? fail("FAILED", String(e && e.message || e)) : fail("CANCELLED", "Cancelled");
     }
     // A request's reader operation, ended once: the reader's own clean-up
     // (fprintd's Stop and release) frees the slot when it is done, so the
@@ -598,6 +621,10 @@ function createBiometric(deps) {
                 if (p.subscribe) first.subscribed = true;
                 return first;
                 });
+            }).catch(function (e) {
+                // Something under it failed outright: the enrolment ends
+                // (it would hold "enroll", BUSY, for ever otherwise).
+                return failed(mine, e);
             });
         },
         cancelEnroll: function () {
@@ -809,7 +836,7 @@ function createBiometric(deps) {
                 return first;
                 });
                 });
-            });
+            }).catch(function (e) { return failed(mine, e); });
         },
         "phoenix/cancelVerify": function (p, sender) {
             if (!deps.isShell(sender)) return Promise.resolve(fail("DENIED", "Only the shell reads fingers"));
@@ -848,6 +875,20 @@ function createBiometric(deps) {
             return passcodeEvent(p.event);
         }
     };
+
+    // No method rejects or throws (service.js would never answer it): a
+    // failure under one is its FAILED answer (invariant 2).
+    Object.keys(methods).forEach(function (name) {
+        var fn = methods[name];
+        methods[name] = function (p, sender, emit) {
+            var r;
+            try { r = Promise.resolve(fn(p, sender, emit)); } catch (e) { r = Promise.reject(e); }
+            return r.catch(function (e) {
+                log(name + ": " + String(e && e.message || e));
+                return fail("FAILED", String(e && e.message || e));
+            });
+        };
+    });
 
     // Removals left from before a restart (the service stopped between the
     // reader's delete and the save): done now, not at the next read

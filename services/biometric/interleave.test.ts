@@ -8,7 +8,9 @@
 // in any order, and may fail. Seeded sequences of enrolments, reads,
 // cancels, removals, passcode events, revocations, service restarts and
 // the reader unplugged and plugged back; after each, everything still out
-// is let go, every request cancelled, and the invariants at the top of
+// is let go and what is still live checked to be really running (invariant
+// 6, before anything is cancelled), then every request cancelled, and the
+// invariants at the top of
 // biometric.js checked, then the service must still enrol and read a
 // finger. A failure prints its seed and the shortest sequence that still
 // fails (BIO_SEED=<seed> runs that seed alone; BIO_SEQUENCES=<n> more).
@@ -66,6 +68,10 @@ type Stream = { kind: "enroll" | "verify"; label: string; core: number; items: A
 // restarts), and the model the invariants are checked against.
 function world(seed: number) {
     const rand = prng((seed ^ 0x9e3779b9) >>> 0);
+    // The failures added later (a refused Stop, the device lock service
+    // failing) draw from their own stream, so the seeds kept below still
+    // replay the interleavings they were found with.
+    const rand2 = prng((seed ^ 0x85ebca6b) >>> 0);
     const violations: string[] = [];
     const trace: string[] = [];
     const v = (what: string) => { violations.push(what); };
@@ -117,6 +123,8 @@ function world(seed: number) {
                 case "VerifyStop":
                     if (!mine) { v(method + " without the claim"); return [false, err("ClaimDevice")]; }
                     if (!fp.operation.startsWith(method === "EnrollStop" ? "enroll" : "verify")) return [false, err("NoActionInProgress")];
+                    // Refused at any point (a no-match's restart included): nothing changes.
+                    if (rand2() < fp.failRate) return [false, err("Internal")];
                     fp.operation = "";
                     return [true, undefined];
                 case "DeleteEnrolledFinger": {
@@ -218,8 +226,11 @@ function world(seed: number) {
         conns.set(conn, { alive: true, listeners: new Map() });
         const id = ++coreId;
         const myConn = conn;
-        const later = <T>(label: string, value: () => T) => new Promise<T>((resolve) => {
-            pending.push({ conn: myConn, label, apply: () => {}, run: () => { if (conns.get(myConn)!.alive) resolve(value()); } });
+        const later = <T>(label: string, value: () => T) => new Promise<T>((resolve, reject) => {
+            pending.push({ conn: myConn, label, apply: () => {}, run: () => {
+                if (!conns.get(myConn)!.alive) return;
+                try { resolve(value()); } catch (e) { reject(e); }
+            } });
         });
         core = bio.createBiometric({
             state: {
@@ -230,6 +241,8 @@ function world(seed: number) {
             reader: backends.createFprintdBackend({ bus: bus(myConn), user: "root" }),
             passcode: {
                 verify: (p: string) => later("passcode.verify", () => {
+                    // The device lock service failing outright.
+                    if (fp.failRate && rand2() < 0.05) throw new Error("matchDevicePasscode failed");
                     const good = p === CODE && mode !== "none";
                     if (good && coreId === id) passcodeEvent("matched");
                     return good;
@@ -375,6 +388,28 @@ function world(seed: number) {
     }
     function state() { return saved ? JSON.parse(saved) : bio.emptyState(); }
 
+    // With nothing left to answer (every call let go, no finger down), every
+    // reader request still live is reading or enrolling on the reader right
+    // now: fprintd's operation runs for it, not finished. Anything else is
+    // a request stuck live with nothing that could end it (Codex on #162,
+    // 4735306654: a no-match's restart failed, the read stayed live and
+    // claimed, reading nothing). And the reader runs nothing nobody asked.
+    function checkLive(when: string) {
+        const live = (typeof core.requests === "function" ? core.requests() : [])
+            .filter((k: string) => k === "enroll" || k.startsWith("verify:"));
+        if (live.length > 1) v(when + ": two reader requests live: " + live.join(", "));
+        const running = fp.claim === conn && fp.operation && !fp.finished ? fp.operation : "";
+        live.forEach((k: string) => {
+            const want = k === "enroll" ? running.startsWith("enroll:") : running === "verify";
+            if (!want) v(when + ": " + k + " is live but the reader is " + (fp.operation ? fp.operation + (fp.finished ? ", finished" : "") : "idle"));
+        });
+        if (running && !live.length) v(when + ": the reader runs " + running + " for no request");
+        streams.filter((x) => x.core === coreId && !x.terminals && x.items.length).forEach((x) => {
+            const k = x.kind === "enroll" ? "enroll" : "verify:" + x.purpose;
+            if (!live.includes(k)) v(when + ": " + x.label + " is open but its request is gone");
+        });
+    }
+
     function checkIdle(when: string, strict = false) {
         if (fp.claim !== null) v(when + ": the reader is still claimed");
         if (fp.operation) v(when + ": the reader is still " + fp.operation);
@@ -417,6 +452,11 @@ function world(seed: number) {
             const n = Math.floor(rand() * 13);
             for (let i = 0; i < n; i++) await step();
         }
+        // Everything let go, nothing cancelled: what is live must be running.
+        trace.push("-- quiet");
+        ending = true;
+        await drain("quieting");
+        checkLive("before cancelling");
         // Every request ended, everything let go.
         trace.push("-- cancel all");
         ending = true;
@@ -552,7 +592,16 @@ const REGRESSIONS: [number, string[], string][] = [
     // whose print was gone; enrolling then reused its handle.
     [610, ["enroll", "cancelVerify:prompt", "remove", "restart"], "two fingers share a print"],
     // Unplugged and plugged back: the cached device was gone for good.
-    [5, ["enroll", "unplug"], "could not enrol afterwards"]
+    [5, ["enroll", "unplug"], "could not enrol afterwards"],
+    // Found on 64f2d854 with the liveness check (checkLive) and refused
+    // Stops. Codex 4735306654: a no-match's restart failed (its VerifyStart,
+    // or its VerifyStop) and was only logged; the read stayed live and
+    // claimed, reading nothing, and its caller never heard it end.
+    [84, ["passcodeChange", "restart", "passcodeSet", "revoke:tokens", "enroll", "remove", "verify:prompt"], "verify:prompt is live but the reader is idle"],
+    [1130, ["cancelVerify:prompt", "passcodeEntered", "verify:unlock", "remove", "replug", "verify:unlock"], "verify:unlock is live but the reader is verify, finished"],
+    // The device lock service failing outright: authorize rejected, so the
+    // bus never answered it (service.js answers what a method resolves).
+    [16, ["cancelEnroll", "enroll", "verify:unlock", "remove", "enroll"], "authorize rejected"]
 ];
 
 describe("every interleaving keeps the service's invariants", () => {

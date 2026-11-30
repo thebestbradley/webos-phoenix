@@ -61,11 +61,16 @@ function fakeFprintd(opts: Any = {}) {
                     }); });
                 }
                 if (!claimed) return Promise.reject(err("ClaimDevice"));
+                // failStarts: the starts after the first n are refused.
+                if (opts.failStartsAfter !== undefined && calls.filter((c) => c.startsWith(method)).length > opts.failStartsAfter)
+                    return Promise.reject(err("Internal"));
                 if (operation) return Promise.reject(err("AlreadyInUse"));
                 operation = method === "EnrollStart" ? "enroll:" + args[0] : "verify";
                 return Promise.resolve();
             case "EnrollStop":
             case "VerifyStop":
+                // failStop: fprintd refuses the stop (nothing changes).
+                if (opts.failStop) return Promise.reject(err("Internal"));
                 // holdStop: fprintd still stopping (VerifyStop answers late).
                 if (opts.holdStop) return new Promise<void>((res) => { stopping.push(() => { operation = ""; res(); }); });
                 operation = "";
@@ -112,6 +117,7 @@ function fakeFprintd(opts: Any = {}) {
         },
         listening(signal: string) { return (listeners[signal] || []).length; },
         allowDelete() { opts.deleteFails = []; },
+        set failStop(v: boolean) { opts.failStop = v; },
         holdStop() { opts.holdStop = true; },
         // holdList: ListEnrolledFingers answers when let go (finishList).
         holdList() { opts.holdList = true; },
@@ -664,6 +670,25 @@ describe("fprintd: a cancelled operation never touches the reader again", () => 
         expect(f.operation).toBe("verify");
         await v.cancel();
     });
+
+    // Codex on #162 (4735306654): after a no-match, a VerifyStop or the
+    // next VerifyStart that failed was only logged: the read stayed live,
+    // claimed, reading nothing, and its caller never heard it end.
+    for (const how of ["VerifyStart", "VerifyStop"]) {
+        it(`a read whose restart fails (${how}) ends, failed, and frees the reader`, async () => {
+            const f = fakeFprintd({ prints: ["right-index-finger"], ...(how === "VerifyStart" ? { failStartsAfter: 1 } : {}) });
+            const r = backends.createFprintdBackend({ bus: f.bus, user: "root" });
+            const events: Any[] = [];
+            r.verify((e: Any) => events.push(e));
+            await settle();
+            expect(f.operation).toBe("verify");
+            if (how === "VerifyStop") f.failStop = true;
+            f.emit("VerifyStatus", "verify-no-match", true);
+            await settle();
+            expect(events).toEqual([{ type: "nomatch" }, { type: "failed", message: "The reader failed" }]);
+            expect(f.claimed).toBe(false);
+        });
+    }
 
     it("a removal that could not claim the reader releases nobody's claim", async () => {
         const f = fakeFprintd({ prints: ["left-thumb"] });

@@ -130,7 +130,8 @@ function createFprintdBackend(o) {
 
     // One claimed operation: claim, start, follow the signal, stop and
     // release. start(dev, live) begins it; onStatus(result, done, dev, live,
-    // track) -> "stop" ends it. live() is false once the operation has
+    // track, end) -> "stop" ends it (end() ends it later, from a call that
+    // failed). live() is false once the operation has
     // ended: every step that waited checks it before it touches the reader
     // again (Codex on #162).
     //
@@ -157,7 +158,7 @@ function createFprintdBackend(o) {
         function live() { return !ended; }
         function listener(result, done) {
             if (ended) return;
-            var r = onStatus(String(result), !!done, dev, live, track);
+            var r = onStatus(String(result), !!done, dev, live, track, finish);
             if (r === "stop") finish();
         }
         function finish() {
@@ -251,7 +252,7 @@ function createFprintdBackend(o) {
         verify: function (onEvent) {
             var op = operation("VerifyStatus", function (d) {
                 return d.call("VerifyStart", "any");
-            }, "VerifyStop", function (result, done, d, live, track) {
+            }, "VerifyStop", function (result, done, d, live, track, end) {
                 var kind = result.replace(/^verify-/, "");
                 if (kind === "match") {
                     // "any": fprintd does not say which finger.
@@ -267,8 +268,17 @@ function createFprintdBackend(o) {
                     // restart now would go after it; the interleaving test).
                     if (!live()) return "";
                     // Tracked: the clean-up waits for it (one call out at a time).
+                    // A restart that fails ends the read, failed: logging
+                    // it left the read live and claimed with nothing
+                    // reading, and its caller never heard it end (Codex on
+                    // #162, 4735306654).
                     track(d.call("VerifyStop").then(function () { return live() ? d.call("VerifyStart", "any") : null; }))
-                        .catch(function (e) { log("verify restart: " + String(e && e.message || e)); });
+                        .catch(function (e) {
+                            log("verify restart: " + String(e && e.message || e));
+                            if (!live()) return;
+                            onEvent({ type: "failed", message: "The reader failed" });
+                            end();
+                        });
                     return "";
                 }
                 if (RETRY[kind]) {
