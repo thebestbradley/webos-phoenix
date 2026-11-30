@@ -258,6 +258,14 @@ function call(page, uri, params) {
     return page.evaluate(`new Promise((resolve) => { var b = new PalmServiceBridge(); b.onservicecallback = (t) => resolve(JSON.parse(t));
                           b.call(${JSON.stringify(uri)}, ${JSON.stringify(JSON.stringify(params || {}))}); })`);
 }
+// The device password is Settings' to set (Screen & Lock): the pages this
+// test types into hold no systemmanager.passcode, and since the simulator
+// refuses what ls-hubd refuses (runtime/phoenix-runtime.js, "Bus
+// permissions") the test sets it as Settings, which holds the group.
+function asSettings(page, uri, params) {
+    return page.evaluate(`new Promise((resolve) => window.__phoenixRuntime.dispatch(${JSON.stringify(uri)}, ${JSON.stringify(params || {})}, resolve,
+                          { cancelled: () => false, caller: "org.webosphoenix.settings" }))`);
+}
 function screenshot(name) {
     const file = path.join(outDir, name);
     try { execFileSync("import", ["-window", windowId(), file]); } catch (e) { return "(no screenshot: " + e.message + ")"; }
@@ -413,7 +421,7 @@ async function main() {
             // The characters people trip over, those the layout has.
             const plan = layoutPlan().filter((p) => "a/?\\|~`'\"@{}[]^€éèàßäÄ°§µ".indexOf(p.ch) >= 0);
             const pass = plan.map((p) => p.ch).join("");
-            const set = await call(notes, "luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "password", passCode: pass });
+            const set = await asSettings(notes, "luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "password", passCode: pass });
             check(set && set.returnValue === true, `${form} ${layout}: a password set (${JSON.stringify(set)})`);
             xdo("key", "F3");
             await until(() => notes.evaluate("localStorage.getItem('phoenix:deviceLocked') === 'true'"), 10000);
@@ -427,7 +435,7 @@ async function main() {
             const unlocked = await until(() => notes.evaluate("localStorage.getItem('phoenix:deviceLocked') === 'false'"), 8000);
             if (!check(!!unlocked, `${form} ${layout}: the lock screen takes the password ${JSON.stringify(pass)}`))
                 console.log("     " + typedShot + "\n     " + screenshot(`typing-lock-${form}-${layout}.png`));
-            await call(notes, "luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "none", passCode: "", oldPasscode: pass });
+            await asSettings(notes, "luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "none", passCode: "", oldPasscode: pass });
             if (!unlocked) break;
         }
     } catch (e) {
