@@ -4295,6 +4295,9 @@
     "authorize": [
      "oauth.signin"
     ],
+    "cancel": [
+     "oauth.signin"
+    ],
     "client": [
      "oauth.signin"
     ],
@@ -4373,6 +4376,37 @@
     ],
     "updateAll": [
      "marketplace.management"
+    ]
+   }
+  },
+  "org.webosphoenix.service.reset": {
+   "methods": {
+    "describe": [
+     "phoenix.reset.query"
+    ],
+    "eraseUserData": [
+     "phoenix.reset.management"
+    ],
+    "fullErase": [
+     "phoenix.reset.management"
+    ],
+    "levels": [
+     "phoenix.reset.query"
+    ],
+    "resetHomeScreen": [
+     "phoenix.reset.management"
+    ],
+    "resetKeyboardDictionary": [
+     "phoenix.reset.management"
+    ],
+    "resetLocationPrivacy": [
+     "phoenix.reset.management"
+    ],
+    "resetNetworkSettings": [
+     "phoenix.reset.management"
+    ],
+    "resetSettings": [
+     "phoenix.reset.management"
     ]
    }
   },
@@ -5218,6 +5252,8 @@
     "phoenix.devmode.query",
     "phoenix.earbuds.management",
     "phoenix.earbuds.query",
+    "phoenix.reset.management",
+    "phoenix.reset.query",
     "service.communication",
     "servicebus.communication",
     "settings.management",
@@ -6074,6 +6110,32 @@
     "com.webos.service.devmode",
     "org.webosphoenix.nova",
     "org.webosphoenix.ongoing"
+   ]
+  },
+  "org.webosphoenix.service.reset": {
+   "groups": [
+    "index.erase",
+    "oauth.erase",
+    "phoenix.shellhost.app",
+    "service.communication",
+    "servicebus.communication",
+    "settings.management",
+    "systemsettings.management",
+    "systemsettings.query",
+    "wifi.management",
+    "wifi.query"
+   ],
+   "outbound": [
+    "com.palm.telephony",
+    "com.palm.wan",
+    "com.webos.service.systemservice",
+    "com.webos.service.vpn",
+    "com.webos.service.wifi",
+    "com.webos.settingsservice",
+    "org.webosphoenix.service.index",
+    "org.webosphoenix.service.location",
+    "org.webosphoenix.service.oauth",
+    "org.webosphoenix.shellhost"
    ]
   },
   "org.webosphoenix.service.slack": {

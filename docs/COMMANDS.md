@@ -1495,6 +1495,12 @@ The runtime in a WebAppMgr stand-in:
 NODE_PATH="$(npm root -g)" node tools/test-runtime-device.cjs
 ```
 
+Settings > Device Info > Reset: each level, the PIN, the bus refusing another app:
+
+```sh
+NODE_PATH="$(npm root -g)" node tools/test-reset.cjs
+```
+
 QR Scanner with the fake camera:
 
 ```sh

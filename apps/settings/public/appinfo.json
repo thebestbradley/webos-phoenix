@@ -48,6 +48,8 @@
         "phoenix.devmode.query",
         "phoenix.earbuds.management",
         "phoenix.earbuds.query",
+        "phoenix.reset.management",
+        "phoenix.reset.query",
         "settings.management",
         "settings.query",
         "systemmanager.passcode",
