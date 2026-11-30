@@ -14,10 +14,10 @@
 # TARGET (default: all of them). Which host CPU runs which disk:
 # docs/VIRTUALIZATION.md, "Which VM software, which CPU".
 #   vmware      Phoenix-NAME-vmware.vmwarevm/: phoenix.vmx + a monolithic
-#               sparse VMDK (NVMe, e1000e, HD Audio, xHCI, EFI). VMware
+#               sparse VMDK (NVMe, e1000e or on arm64 vmxnet3, HD Audio, xHCI, EFI). VMware
 #               Fusion opens the folder; Workstation opens the .vmx.
-#   ova         Phoenix-NAME.ova: an OVF 1.0 descriptor (EFI; AHCI, or NVMe
-#               for arm64; e1000e)
+#   ova         Phoenix-NAME.ova: an OVF 1.0 descriptor (EFI; AHCI and e1000e,
+#               or NVMe and vmxnet3 for arm64)
 #               + a stream-optimized VMDK + a SHA256 manifest, for importers
 #               (VMware Workstation and ESXi, Proxmox's qm importovf).
 #               VirtualBox reads no firmware from a plain OVF: use its
@@ -27,7 +27,7 @@
 #               USB tablet, virtio-net, virtio-scsi)
 #   parallels   Phoenix-NAME-parallels/: phoenix.hdd (Parallels' expanding
 #               disk bundle: DiskDescriptor.xml + the .hds image) +
-#               install-parallels.sh (prlctl: EFI, the disk, start)
+#               install-parallels.sh (prlctl: EFI, the disk on SATA, virtio-net, start)
 #   libvirt     Phoenix-NAME-libvirt/: phoenix.qcow2 + phoenix.xml (UEFI,
 #               virtio, SPICE with the agent channel) + install.sh
 #               (virsh define / virt-install --import). GNOME Boxes imports
@@ -152,7 +152,9 @@ for t in $TARGETS; do
     vmware)
         pkg "Phoenix-$NAME-vmware.vmwarevm"
         convert vmdk subformat=monolithicSparse "$p/phoenix.vmdk"
-        if [ "$ARCH" = arm64 ]; then guest=arm-other6xlinux-64; else guest=other6xlinux-64; fi
+        # Arm guests on Fusion: vmxnet3 is the NIC Broadcom KB 315602 gives them
+        # (with UEFI and NVMe); x86-64 keeps e1000e.
+        if [ "$ARCH" = arm64 ]; then guest=arm-other6xlinux-64 nic=vmxnet3; else guest=other6xlinux-64 nic=e1000e; fi
         write "$p/phoenix.vmx" <<EOF
 .encoding = "UTF-8"
 config.version = "8"
@@ -167,7 +169,7 @@ nvme0.present = "TRUE"
 nvme0:0.present = "TRUE"
 nvme0:0.fileName = "phoenix.vmdk"
 ethernet0.present = "TRUE"
-ethernet0.virtualDev = "e1000e"
+ethernet0.virtualDev = "$nic"
 ethernet0.connectionType = "nat"
 ethernet0.addressType = "generated"
 usb.present = "TRUE"
@@ -359,6 +361,10 @@ EOF
     </Snapshots>
 </Parallels_disk_image>
 EOF
+        # The disk on SATA: prlctl's --iface is ide, scsi or sata (its
+        # "virtual hard drive" reference), and Parallels on Apple silicon has
+        # no NVMe controller (KB 128914). The NIC virtio (--adapter-type
+        # virtio | e1000 | e1000e | rtl), which the kernel builds in.
         write "$p/install-parallels.sh" <<EOF
 #!/bin/sh
 # Register "$LABEL" in Parallels Desktop 19 or later (Pro or Business:
@@ -369,7 +375,8 @@ VM=\${1:-"$LABEL"}
 HERE=\$(cd "\$(dirname "\$0")" && pwd)
 prlctl create "\$VM" --distribution linux --no-hdd
 prlctl set "\$VM" --cpus $CPUS --memsize $MEM --efi-boot on --efi-secure-boot off
-prlctl set "\$VM" --device-add hdd --image "\$HERE/phoenix.hdd" --iface nvme
+prlctl set "\$VM" --device-add hdd --image "\$HERE/phoenix.hdd" --iface sata
+prlctl set "\$VM" --device-set net0 --adapter-type virtio
 prlctl set "\$VM" --device-bootorder "hdd0"
 prlctl start "\$VM"
 EOF

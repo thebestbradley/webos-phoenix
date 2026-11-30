@@ -7,8 +7,9 @@
 # tar (DSP0243 section 5.3: the .ovf, then the .mf, then the files in the
 # order the References list them), a SHA256 manifest, EFI firmware for
 # VMware's importers (vmw:Config firmware, as Workstation and ovftool
-# write it), AHCI (x86-64) or NVMe (arm64) and e1000e, which the VM kernel
-# builds in or as a module (phoenix-vm-hypervisors.cfg).
+# write it), AHCI (x86-64) or NVMe (arm64), and e1000e (x86-64) or vmxnet3
+# (arm64: the NIC Broadcom KB 315602 gives Arm guests on Fusion), which the
+# VM kernel builds in or as a module (phoenix-vm-hypervisors.cfg).
 #
 #   make-ova.py --vmdk FILE --capacity BYTES --name NAME --label LABEL
 #               --arch arm64|x86-64 --cpus N --memory MIB --out FILE.ova
@@ -31,6 +32,7 @@ size = os.path.getsize(o.vmdk)
 # the importer's own guest type goes beside it.
 vbox_os = "Linux_arm64" if o.arch == "arm64" else "Linux_64"
 vmw_os = "arm-other6xlinux-64" if o.arch == "arm64" else "other6xlinux-64"
+nic_type = "VmxNet3" if o.arch == "arm64" else "E1000e"
 # The disk's controller. x86-64: AHCI, which every importer and every
 # PC firmware knows. arm64: NVMe, as the .vmx has it: the arm64 OVA's
 # importer is VMware Fusion on Apple silicon, and the arm64 UEFI of QEMU,
@@ -113,7 +115,7 @@ ovf = f"""<?xml version="1.0" encoding="UTF-8"?>
         <rasd:Connection>NAT</rasd:Connection>
         <rasd:ElementName>ethernet0</rasd:ElementName>
         <rasd:InstanceID>5</rasd:InstanceID>
-        <rasd:ResourceSubType>E1000e</rasd:ResourceSubType>
+        <rasd:ResourceSubType>{nic_type}</rasd:ResourceSubType>
         <rasd:ResourceType>10</rasd:ResourceType>
       </Item>
       <Item ovf:required="false">

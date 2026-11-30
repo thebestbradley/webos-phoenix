@@ -24,10 +24,10 @@ scripts/make-vm-packages.sh --disk ....wic --dry-run                            
 
 | Target | What it writes | Opens in |
 | --- | --- | --- |
-| `vmware` | `Phoenix-NAME-vmware.vmwarevm/`: `phoenix.vmx` (EFI, NVMe, e1000e, HD Audio, xHCI, SVGA) + monolithic sparse VMDK | VMware Fusion (the folder), Workstation (the `.vmx`) |
-| `ova` | `Phoenix-NAME.ova`: an OVF 1.0 descriptor (EFI through `vmw:Config`; AHCI on x86-64, NVMe on arm64; e1000e) + a stream-optimized VMDK + a SHA256 manifest | VMware Workstation and ESXi, `ovftool`, Proxmox `qm importovf` |
+| `vmware` | `Phoenix-NAME-vmware.vmwarevm/`: `phoenix.vmx` (EFI, NVMe, e1000e (vmxnet3 on arm64), HD Audio, xHCI, SVGA) + monolithic sparse VMDK | VMware Fusion (the folder), Workstation (the `.vmx`) |
+| `ova` | `Phoenix-NAME.ova`: an OVF 1.0 descriptor (EFI through `vmw:Config`; AHCI and e1000e on x86-64, NVMe and vmxnet3 on arm64) + a stream-optimized VMDK + a SHA256 manifest | VMware Workstation and ESXi, `ovftool`, Proxmox `qm importovf` |
 | `virtualbox` | `Phoenix-NAME-virtualbox/`: `phoenix.vdi` + `install-virtualbox.sh` (VBoxManage: the disk's platform, EFI, VMSVGA, USB tablet, virtio-net, virtio-scsi) | VirtualBox 7.1 or later |
-| `parallels` | `Phoenix-NAME-parallels/`: `phoenix.hdd` (Parallels' disk bundle: `DiskDescriptor.xml` + an expanding `.hds`) + `install-parallels.sh` (prlctl: EFI, NVMe) | Parallels Desktop 19 or later (Pro or Business, for `prlctl`) |
+| `parallels` | `Phoenix-NAME-parallels/`: `phoenix.hdd` (Parallels' disk bundle: `DiskDescriptor.xml` + an expanding `.hds`) + `install-parallels.sh` (prlctl: EFI, SATA, virtio-net) | Parallels Desktop 19 or later (Pro or Business, for `prlctl`) |
 | `libvirt` | `Phoenix-NAME-libvirt/`: `phoenix.qcow2` + `phoenix.xml` (UEFI, virtio, SPICE) + `install.sh` | virt-manager, `virsh`, GNOME Boxes (the qcow2) |
 | `proxmox` | `Phoenix-NAME-proxmox/`: `phoenix.qcow2` + `install-proxmox.sh` (`qm create` with OVMF, the disk by `import-from`) | Proxmox VE 8 |
 | `hyperv` | `Phoenix-NAME-hyperv/`: `phoenix.vhdx` (dynamic) + `Install-Phoenix.ps1` (Generation 2, Secure Boot off) | Hyper-V |
@@ -65,6 +65,10 @@ it wraps: an x86-64 package needs an x86-64 disk, and none exists yet (see
 
 - every converted disk passes `qemu-img check` and has the same blocks as the source (`qemu-img compare`);
 - each config names its disk, EFI, a controller the kernel has built in, and the disk's architecture;
+- each package's disk controller, NIC, display, firmware and guest type is one its VM software offers on
+  that host CPU, and the kernel drives it (`ALLOWED` and `DRIVER` in the test, each cell with its source:
+  for example Parallels has no NVMe on Apple silicon, [KB 128914](https://kb.parallels.com/en/128914),
+  and `prlctl`'s `--iface` is ide, scsi or sata; Broadcom's KB 315602 gives Arm guests on Fusion vmxnet3);
 - the OVA has the OVF first in the tar, then its manifest (whose SHA256s match), then the disk;
 - the OVF's references, capacity and controller items agree with each other;
 - the libvirt domain passes libvirt's RelaxNG schema (`virt-xml-validate`);
@@ -72,7 +76,7 @@ it wraps: an x86-64 package needs an x86-64 disk, and none exists yet (see
 
 `--boot DISK --arch arm64|x86-64` makes each package from a real UEFI disk, then boots its converted disk under
 QEMU with UEFI firmware (AAVMF or OVMF), on the controller that package's
-config gives it: NVMe for VMware and Parallels, AHCI for the OVA, virtio-scsi
+config gives it: NVMe for VMware, AHCI for the OVA and Parallels, virtio-scsi
 for VirtualBox and Proxmox, virtio-blk for libvirt and raw. The arm64 OVA uses NVMe because the arm64
 UEFI of QEMU, UTM and Proxmox (edk2's ArmVirtQemu, AAVMF) has no AHCI driver: a disk on AHCI is not
 even offered as a boot option there (seen on 28 November 2026: `map: No mapping found`). QEMU has no model of
@@ -103,7 +107,9 @@ UEFI GPT disks with GRUB, as the A/B disk is. The run was
 | raw | virtio-blk | 100 s | 38 s |
 
 The arm64 times include about 40 s of the firmware's network boot attempts, which came before the disk
-in that run. The test now gives the disk `bootindex=0`.
+in that run. The test now gives the disk `bootindex=0`. Parallels' disk was on NVMe in that run; it is
+on SATA now (Parallels has no NVMe on Apple silicon), so `--boot` boots it on AHCI on x86-64 and skips it
+on arm64, where AAVMF has no AHCI driver: only Parallels itself (step 4 below) shows that one boots.
 
 ## An x86-64 VM image: what is missing
 
@@ -166,10 +172,12 @@ screenshot of the lock screen. That fills QA.md's "Other VM software" row.
    `Phoenix-*-raw/disk.img` as the boot disk. Or run `tools/phoenix-vz`. The console is on `hvc0`.
 3. **VMware Fusion 13.5+.** Open `Phoenix-*-vmware.vmwarevm`.
    - Check that Fusion accepts `guestOS = "arm-other6xlinux-64"`, `virtualHW.version = "21"`, NVMe
-     and e1000e on arm. If it does not, note which key it refuses.
+     and vmxnet3 on arm. If it does not, note which key it refuses.
    - Try `mks.enable3d = "TRUE"` for vmwgfx's GL.
    - Also File > Import the `.ova`.
 4. **Parallels Desktop.** Run `sh Phoenix-*-parallels/install-parallels.sh`.
+   - It attaches the disk on SATA and sets `net0` to virtio. Check that it boots to the lock screen
+     (`prlctl list -i` shows the devices), and note the video device Parallels chose.
    - Check that Parallels accepts the `phoenix.hdd` bundle QEMU wrote. If it does not, run
      `prl_disk_tool check --hdd phoenix.hdd` and send its output.
    - The fallback is File > Open on the `.vmwarevm`, which Parallels converts.

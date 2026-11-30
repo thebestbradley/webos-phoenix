@@ -19,7 +19,8 @@
 # .wic, or a stand-in such as Debian's nocloud image as raw) and starts its
 # converted disk under QEMU with UEFI firmware (AAVMF or OVMF, from
 # qemu-efi-aarch64 / ovmf) on the controller that target's config gives it
-# (NVMe for VMware and Parallels, AHCI for the OVA (NVMe on arm64), virtio-scsi for
+# (NVMe for VMware, AHCI for Parallels (not booted on arm64: AAVMF has no AHCI
+# driver) and the OVA (NVMe on arm64), virtio-scsi for
 # VirtualBox and Proxmox, virtio-blk for libvirt and raw; Hyper-V's storvsc
 # has no QEMU model, so its VHDX goes on virtio-blk), until the serial
 # console shows getty's login prompt; emergency or rescue mode, a kernel
@@ -204,7 +205,7 @@ def test_packages(tmp, arch):
     same(disk, "parallels", os.path.join(hdd, hds), A + " parallels")
     sh_ok(os.path.join(p, "install-parallels.sh"), A + " parallels")
     txt = open(os.path.join(p, "install-parallels.sh")).read()
-    check(A + " parallels: EFI, NVMe", "--efi-boot on" in txt and "--iface nvme" in txt)
+    check(A + " parallels: EFI, SATA", "--efi-boot on" in txt and "--iface sata" in txt)
 
     # libvirt
     p = os.path.join(out, "Phoenix-t-libvirt")
@@ -259,6 +260,166 @@ def test_packages(tmp, arch):
     shutil.rmtree(out)
 
 
+# ---- Each package's devices: what its VM software offers on that host CPU, and
+# what the VM kernel drives. A value not in its cell fails. -----------------------
+
+# Sources, cited by key in ALLOWED.
+DOCS = {
+    "fusion-arm": "Broadcom KB 315602, Arm guests in Fusion on Apple silicon: UEFI required, NVMe recommended, "
+                  "SATA supported, SCSI not recommended, vmxnet3 the recommended NIC, vmwgfx from 5.19",
+    "vmware-x86": "VMware's x86 Linux guests: NVMe/SATA, e1000e, SVGA (vmwgfx), EFI",
+    "prl-arm": "Parallels KB 128914 (Apple silicon): NVMe disk controller support unsupported",
+    "prlctl-hdd": "Parallels Desktop CLI, virtual hard drive: --iface <ide | scsi | sata> (no nvme)",
+    "prlctl-net": "Parallels Desktop CLI, virtual network adapter: --adapter-type <virtio | e1000 | e1000e | rtl>",
+    "vbox-arm": "VirtualBox PlatformPropertiesImpl.cpp, PlatformArchitecture_ARM: buses SATA, SCSI, SAS, USB, "
+                "PCIe, VirtioSCSI; NICs I825xx, Virtio, UsbNet; graphics QemuRamFB, VBoxSVGA, VMSVGA; firmware EFI*",
+    "vbox-x86": "VirtualBox PlatformPropertiesImpl.cpp, PlatformArchitecture_x86: VirtioSCSI, Virtio NIC, VMSVGA, EFI",
+    "vbox-cli": "VBoxManageStorageController.cpp: --add virtio (or virtio-scsi) is StorageBus_VirtioSCSI",
+    "hyperv": "Hyper-V Generation 2 (the only one on Windows on Arm): UEFI, the VHDX on synthetic SCSI, "
+              "synthetic NIC and video",
+    "qemu": "QEMU/KVM (libvirt, Proxmox): virtio-blk, virtio-scsi-pci, virtio-net, virtio-gpu, OVMF/AAVMF",
+}
+# (target, arch) -> {setting: (allowed values, source)}
+_VMW_ARM = {"disk": ({"nvme", "sata"}, "fusion-arm"), "nic": ({"vmxnet3"}, "fusion-arm"),
+            "display": ({"svga"}, "fusion-arm"), "firmware": ({"efi"}, "fusion-arm"),
+            "guest": ({"arm-other6xlinux-64"}, "fusion-arm")}
+_VMW_X86 = {"disk": ({"nvme", "sata"}, "vmware-x86"), "nic": ({"e1000e", "vmxnet3"}, "vmware-x86"),
+            "display": ({"svga"}, "vmware-x86"), "firmware": ({"efi"}, "vmware-x86"),
+            "guest": ({"other6xlinux-64"}, "vmware-x86")}
+_PRL = {"disk": ({"sata"}, "prl-arm, prlctl-hdd"), "nic": ({"virtio"}, "prlctl-net"),
+        "display": ({"default"}, "prlctl (no video device option)"), "firmware": ({"efi"}, "prlctl --efi-boot"),
+        "guest": ({"linux"}, "prlctl create --distribution")}
+_QEMU = lambda disk: {"disk": ({disk}, "qemu"), "nic": ({"virtio"}, "qemu"), "display": ({"virtio-gpu"}, "qemu"),
+                      "firmware": ({"efi"}, "qemu"), "guest": ({"linux"}, "qemu")}
+_HYPERV = {"disk": ({"storvsc"}, "hyperv"), "nic": ({"netvsc"}, "hyperv"), "display": ({"hyperv"}, "hyperv"),
+           "firmware": ({"efi"}, "hyperv"), "guest": ({"gen2"}, "hyperv")}
+ALLOWED = {
+    ("vmware", "arm64"): _VMW_ARM, ("vmware", "x86-64"): _VMW_X86,
+    # The arm64 OVA's importers are VMware's Arm hosts; its UEFI under QEMU has no AHCI (make-ova.py).
+    ("ova", "arm64"): dict(_VMW_ARM, disk=({"nvme"}, "fusion-arm, make-ova.py")),
+    ("ova", "x86-64"): dict(_VMW_X86, disk=({"sata"}, "vmware-x86 (AHCI: every importer)")),
+    ("virtualbox", "arm64"): {"disk": ({"virtio-scsi"}, "vbox-arm, vbox-cli"), "nic": ({"virtio"}, "vbox-arm"),
+                              "display": ({"vmsvga"}, "vbox-arm"), "firmware": ({"efi"}, "vbox-arm"),
+                              "guest": ({"Linux_arm64"}, "VirtualBox Global.cpp: Other Linux (ARM 64-bit)")},
+    ("virtualbox", "x86-64"): {"disk": ({"virtio-scsi"}, "vbox-x86, vbox-cli"), "nic": ({"virtio"}, "vbox-x86"),
+                               "display": ({"vmsvga"}, "vbox-x86"), "firmware": ({"efi"}, "vbox-x86"),
+                               "guest": ({"Linux_64"}, "VirtualBox Global.cpp: Other Linux (64-bit)")},
+    ("parallels", "arm64"): _PRL, ("parallels", "x86-64"): _PRL,
+    ("libvirt", "arm64"): _QEMU("virtio-blk"), ("libvirt", "x86-64"): _QEMU("virtio-blk"),
+    ("proxmox", "arm64"): _QEMU("virtio-scsi"), ("proxmox", "x86-64"): _QEMU("virtio-scsi"),
+    ("hyperv", "arm64"): _HYPERV, ("hyperv", "x86-64"): _HYPERV,
+}
+# The device -> the kernel option that drives it. The root's disk must be built in
+# (no initramfs: phoenix-vm.cfg); the rest may be modules.
+DRIVER = {
+    "disk": {"nvme": "BLK_DEV_NVME", "sata": "SATA_AHCI", "virtio-scsi": "SCSI_VIRTIO",
+             "virtio-blk": "VIRTIO_BLK", "storvsc": "HYPERV_STORAGE"},
+    "nic": {"e1000e": "E1000E", "vmxnet3": "VMXNET3", "virtio": "VIRTIO_NET", "netvsc": "HYPERV_NET"},
+    "display": {"svga": "DRM_VMWGFX", "vmsvga": "DRM_VMWGFX", "virtio-gpu": "DRM_VIRTIO_GPU",
+                "hyperv": "DRM_HYPERV", "default": "DRM_SIMPLEDRM"},
+}
+KCONFIG = [os.path.join(REPO, "meta-phoenix", "recipes-kernel", "linux", "files", f)
+           for f in ("phoenix-vm.cfg", "phoenix-vm-hypervisors.cfg")]
+
+
+def kconfig():
+    k = {}
+    for f in KCONFIG:
+        for line in open(f):
+            m = re.match(r"^CONFIG_(\w+)=(\S+)", line)
+            if m:
+                k[m.group(1)] = m.group(2)
+    return k
+
+
+def arg(txt, flag):
+    m = re.search(re.escape(flag) + r"[ =]([^ \\\n]+)", txt)
+    return m.group(1).strip("'\"") if m else None
+
+
+def settings(out, target):
+    # What each package's config gives its VM: {disk, nic, display, firmware, guest}.
+    if target == "vmware":
+        v = vmx(os.path.join(out, "Phoenix-t-vmware.vmwarevm", "phoenix.vmx"))
+        disk = next((b for b in ("nvme", "sata", "scsi", "ide") if v.get(b + "0:0.fileName") == "phoenix.vmdk"), None)
+        return {"disk": disk, "nic": v.get("ethernet0.virtualDev"),
+                "display": "svga" if v.get("svga.present") == "TRUE" else None,
+                "firmware": v.get("firmware"), "guest": v.get("guestOS")}
+    if target == "ova":
+        ns = {"o": "http://schemas.dmtf.org/ovf/envelope/1",
+              "rasd": "http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_ResourceAllocationSettingData"}
+        vmw = "{http://www.vmware.com/schema/ovf}"
+        with tarfile.open(os.path.join(out, "Phoenix-t.ova")) as t:
+            env = ET.fromstring(t.extractfile("Phoenix-t.ovf").read())
+        sub = {}
+        for it in env.findall("o:VirtualSystem/o:VirtualHardwareSection/o:Item", ns):
+            st = it.find("rasd:ResourceSubType", ns)
+            sub.setdefault(it.find("rasd:ResourceType", ns).text, st.text if st is not None else None)
+        cfg = {c.get(vmw + "key"): c.get(vmw + "value") for c in env.iter(vmw + "Config")}
+        return {"disk": {"vmware.nvme.controller": "nvme", "AHCI": "sata"}.get(sub.get("20"), sub.get("20")),
+                "nic": (sub.get("10") or "").lower() or None, "display": "svga",  # VMware's VMs always have SVGA
+                "firmware": cfg.get("firmware"),
+                "guest": env.find("o:VirtualSystem/o:OperatingSystemSection", ns).get(vmw + "osType")}
+    if target == "virtualbox":
+        txt = open(os.path.join(out, "Phoenix-t-virtualbox", "install-virtualbox.sh")).read()
+        add = arg(txt, "--add")
+        return {"disk": {"virtio": "virtio-scsi", "virtio-scsi": "virtio-scsi", "pcie": "nvme"}.get(add, add),
+                "nic": arg(txt, "--nictype1"), "display": arg(txt, "--graphicscontroller"),
+                "firmware": arg(txt, "--firmware"), "guest": arg(txt, "--ostype")}
+    if target == "parallels":
+        txt = open(os.path.join(out, "Phoenix-t-parallels", "install-parallels.sh")).read()
+        return {"disk": arg(txt, "--iface"), "nic": arg(txt, "--adapter-type"), "display": "default",
+                "firmware": "efi" if arg(txt, "--efi-boot") == "on" else None, "guest": arg(txt, "--distribution")}
+    if target == "libvirt":
+        dom = ET.fromstring(open(os.path.join(out, "Phoenix-t-libvirt", "phoenix.xml")).read())
+        bus = dom.find("devices/disk/target").get("bus")
+        video = dom.find("devices/video/model").get("type")
+        return {"disk": {"virtio": "virtio-blk"}.get(bus, bus), "nic": dom.find("devices/interface/model").get("type"),
+                "display": {"virtio": "virtio-gpu"}.get(video, video), "firmware": dom.find("os").get("firmware"),
+                "guest": "linux" if dom.find("os/type").text == "hvm" else None}
+    if target == "proxmox":
+        txt = open(os.path.join(out, "Phoenix-t-proxmox", "install-proxmox.sh")).read()
+        disk = "virtio-scsi" if arg(txt, "--scsihw") == "virtio-scsi-pci" and "--scsi0 " in txt else arg(txt, "--scsihw")
+        vga = arg(txt, "--vga")
+        return {"disk": disk, "nic": (arg(txt, "--net0") or "").split(",")[0] or None,
+                "display": {"virtio": "virtio-gpu"}.get(vga, vga),
+                "firmware": "efi" if arg(txt, "--bios") == "ovmf" else arg(txt, "--bios"),
+                "guest": "linux" if arg(txt, "--ostype") == "l26" else arg(txt, "--ostype")}
+    if target == "hyperv":
+        txt = open(os.path.join(out, "Phoenix-t-hyperv", "Install-Phoenix.ps1")).read()
+        gen2 = arg(txt, "-Generation") == "2"
+        # Generation 2: the -VHDPath disk on its synthetic SCSI controller, a synthetic
+        # NIC on -SwitchName, synthetic video, UEFI. A legacy adapter would be named.
+        return {"disk": "storvsc" if gen2 else "ide", "nic": "netvsc" if "-IsLegacy" not in txt else "legacy",
+                "display": "hyperv", "firmware": "efi" if gen2 else "bios", "guest": "gen2" if gen2 else "gen1"}
+    raise KeyError(target)
+
+
+def test_device_matrix(tmp):
+    k = kconfig()
+    for arch in ("arm64", "x86-64"):
+        disk = os.path.join(tmp, "matrix-%s.wic" % arch)
+        standin(disk)
+        out = os.path.join(tmp, "matrix-" + arch)
+        targets = sorted(t for t, a in ALLOWED if a == arch)
+        r = make(disk, out, arch, targets)
+        if not check("matrix %s: made" % arch, r.returncode == 0, r.stdout[-400:]):
+            continue
+        for t in targets:
+            got = settings(out, t)
+            for key, (allowed, src) in ALLOWED[(t, arch)].items():
+                check("matrix %s %s: %s %r is what it supports" % (t, arch, key, got[key]), got[key] in allowed,
+                      "allowed %s (%s)" % (sorted(allowed), src))
+                opt = DRIVER.get(key, {}).get(got[key])
+                if key in DRIVER:
+                    want = ("y",) if key == "disk" else ("y", "m")
+                    check("matrix %s %s: the kernel drives %s %r" % (t, arch, key, got[key]),
+                          opt is not None and k.get(opt) in want,
+                          "CONFIG_%s=%s in %s, want %s" % (opt, k.get(opt), "phoenix-vm*.cfg", "|".join(want)))
+        shutil.rmtree(out)
+        os.remove(disk)
+
+
 def test_cli(tmp):
     disk = os.path.join(tmp, "phoenix-vm-x86-64.wic")
     standin(disk, 4 << 20)
@@ -294,7 +455,7 @@ BOOT = {
     "vmware": ("Phoenix-t-vmware.vmwarevm/phoenix.vmdk", "vmdk", "nvme"),
     "ova": (None, "vmdk", "ahci"),  # nvme for arm64: boot() below
     "virtualbox": ("Phoenix-t-virtualbox/phoenix.vdi", "vdi", "virtio-scsi"),
-    "parallels": (None, "parallels", "nvme"),
+    "parallels": (None, "parallels", "ahci"),  # not on arm64: boot() below
     "libvirt": ("Phoenix-t-libvirt/phoenix.qcow2", "qcow2", "virtio-blk"),
     "proxmox": ("Phoenix-t-proxmox/phoenix.qcow2", "qcow2", "virtio-scsi"),
     "hyperv": ("Phoenix-t-hyperv/phoenix.vhdx", "vhdx", "virtio-blk"),
@@ -366,6 +527,14 @@ def boot(disk, arch, targets, timeout, keep):
             if not check("boot %s: made" % t, r.returncode == 0, r.stdout[-400:]):
                 continue
             rel, fmt, ctl = BOOT[t]
+            if t == "parallels" and arch == "arm64":
+                # Parallels' arm64 disk is on SATA (KB 128914: no NVMe on Apple
+                # silicon), and AAVMF has no AHCI driver: QEMU cannot stand in
+                # for Parallels' firmware here. local's checklist boots it.
+                print("skip boot parallels (arm64): SATA, which AAVMF cannot boot; Parallels itself only")
+                results.append((t, fmt, ctl, None, 0, []))
+                shutil.rmtree(out)
+                continue
             if t == "ova" and arch == "arm64":
                 ctl = "nvme"
             if t == "ova":
@@ -434,7 +603,8 @@ def boot(disk, arch, targets, timeout, keep):
         shutil.rmtree(work, ignore_errors=True)
     print("\nboot results (%s, %s):" % (arch, os.path.basename(disk)))
     for t, fmt, ctl, ok, secs, dev in results:
-        print("  %-10s %-9s %-11s %-5s %4ds  %s" % (t, fmt, ctl, "ok" if ok else "FAIL", secs, ",".join(dev)))
+        print("  %-10s %-9s %-11s %-5s %4ds  %s" % (t, fmt, ctl, {True: "ok", False: "FAIL", None: "skip"}[ok], secs,
+                                                   ",".join(dev)))
 
 
 def main():
@@ -460,6 +630,7 @@ def main():
         test_boot_state()
         with tempfile.TemporaryDirectory() as tmp:
             test_cli(tmp)
+            test_device_matrix(tmp)
             for arch in ("arm64", "x86-64"):
                 test_packages(tmp, arch)
     print("\n%d checks, %d failed" % (checks, len(failures)))
