@@ -1161,6 +1161,9 @@ FocusScope {
     // then Just Type hides, or the launcher closes, or the app minimizes, or
     // the launcher opens.
     function gestureUp() {
+        // Under the approval sheet everything waits for its answer.
+        if (biometricSheet.shown)
+            return;
         if (emergencyShown) {
             closeEmergency();
             return;
@@ -1197,7 +1200,7 @@ FocusScope {
     // The meta key's Edit commands (SystemUiController::slotCopy and the
     // rest): to Just Type while it is open, else to the app in front.
     function metaEdit(action) {
-        if (locked)
+        if (locked || biometricSheet.shown)
             return;
         backlight.activity();
         if (justType.open) {
@@ -1214,7 +1217,7 @@ FocusScope {
     // A hardware keyboard shortcut's action (GAPS V8). Not over the lock
     // screen (but for nothing), First Use or the emergency window.
     function shortcut(action) {
-        if (locked || firstUse || emergencyShown)
+        if (locked || firstUse || emergencyShown || biometricSheet.shown)
             return;
         shortcutSheet.shown = false;
         if (action === "next" || action === "previous") {
@@ -1253,7 +1256,7 @@ FocusScope {
     // not over the lock screen or the emergency window (Qt::Key_Search,
     // SystemUiController.cpp:607-618).
     function searchKey() {
-        if (locked || emergencyShown || firstUse)
+        if (locked || biometricSheet.shown || emergencyShown || firstUse)
             return;
         if (justType.open)
             justType.open = false;
@@ -1273,6 +1276,8 @@ FocusScope {
             backlight.turnOn();
             return;
         }
+        if (biometricSheet.shown)
+            return;
         if (emergencyShown) {
             closeEmergency();
             return;
@@ -1305,7 +1310,7 @@ FocusScope {
     // Key_CoreNavi_SwipeDown (SystemUiController.cpp:498-525): in card view,
     // with nothing open over it, the active card comes up maximized.
     function gestureDown() {
-        if (locked || emergencyShown || notes.dashboardOpen || systemMenu.open || launcher.open || justType.open)
+        if (locked || biometricSheet.shown || emergencyShown || notes.dashboardOpen || systemMenu.open || launcher.open || justType.open)
             return;
         if (cards.count > 0 && cards.maximizeProgress === 0)
             cards.maximize();
@@ -1317,6 +1322,12 @@ FocusScope {
     // Just Type is up: the key goes to its page, which closes it. Otherwise
     // the focused app gets it.
     function gestureBack() {
+        // The approval sheet over everything: Back (or Esc) cancels it, in
+        // either mode, as it cancels the lock screen's panel (below).
+        if (biometricSheet.shown) {
+            biometricSheet.cancel();
+            return;
+        }
         if (emergencyShown) {
             source.back(emergencyWindow.windowKey);
             return;
@@ -1481,7 +1492,7 @@ FocusScope {
     // between the app and card view (so a tap in Just Type closes it, rather
     // than maximizing the card behind it).
     function gestureTap() {
-        if (locked || emergencyShown || (firstUse && cards.count < 2))
+        if (locked || biometricSheet.shown || emergencyShown || (firstUse && cards.count < 2))
             return;
         if (notes.dashboardOpen)
             notes.dashboardOpen = false;
@@ -1882,7 +1893,7 @@ FocusScope {
     // OK instead ("how do" came out "howdo").
     SystemKeys {
         id: alertKeys
-        enabled: notes.alertShown && !shell.locked && !justType.open
+        enabled: notes.alertShown && !shell.locked && !justType.open && !biometricSheet.shown
         keys: [Qt.Key_Tab, Qt.Key_Backtab, Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right,
                Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space]
         onPressed: (key, autoRepeat) => shell._dialogKey({ key: key })
@@ -2794,6 +2805,11 @@ FocusScope {
             // Only the lock screen's password panel (LockWindow).
             if (panel.inputClient)
                 c = { kind: "item", item: panel, state: { type: 1, actions: 0, flags: 0, enterKeyLabel: "" } };
+        } else if (biometricSheet.shown) {
+            // Only the approval sheet's password panel, as the lock
+            // screen's: not the app's field or page under it.
+            if (biometricSheet.panel.inputClient)
+                c = { kind: "item", item: biometricSheet.panel, state: { type: 1, actions: 0, flags: 0, enterKeyLabel: "" } };
         } else if (_isTextField(_focusItem)) {
             c = { kind: "item", item: _focusItem, state: _editorStateFor(_focusItem) };
         } else if (_webInput && _webInput.uid === _focusedWindowUid) {
@@ -2879,8 +2895,9 @@ FocusScope {
     // with it the keyboard.
     function hideKeyboard() {
         var c = imeClient;
-        // The lock screen's password panel keeps its focus.
-        if (!c || c.item === lockScreen.unlockPanel) {
+        // The lock screen's and the approval sheet's password panels keep
+        // their focus.
+        if (!c || c.item === lockScreen.unlockPanel || c.item === biometricSheet.panel) {
             _hideIMEInternal();
             return;
         }
@@ -3006,6 +3023,7 @@ FocusScope {
         if (locked)
             keyboardAccess.clearModifiers();
         _lockFocus();
+        Qt.callLater(_sheetFocus);
         _askAfterUnlock();
         var o = maximizedCardOrientation();
         if (!locked && o !== "free")
@@ -3035,6 +3053,41 @@ FocusScope {
         _focusBeforeLock = null;
         if (back && back.visible && (!f || f === shell || _hasFocusInside(lockScreen)))
             back.forceActiveFocus();
+    }
+
+    // The approval sheet has the keyboard while it shows, as the lock
+    // screen does (above): in fingerprint mode the app under it had kept
+    // it, and typing or Enter reached the field the sheet hid (Codex on
+    // #163). Hidden by the lock, the lock screen takes it, and the sheet
+    // again once unlocked; answered, what had it before gets it back,
+    // unless something else took it meanwhile. (Called later: the lock's
+    // own focus moves first, _lockFocus.)
+    property Item _focusBeforeSheet: null
+    function _sheetFocus() {
+        var f = Window.activeFocusItem;
+        if (biometricSheet.shown) {
+            if (biometricSheet.hasKeys())
+                return;
+            if (!_focusBeforeSheet && f && !_hasFocusInside(lockScreen))
+                _focusBeforeSheet = f;
+            biometricSheet.takeKeys();
+            Qt.callLater(_updateImeClient);
+            return;
+        }
+        if (locked)
+            return;
+        var back = _focusBeforeSheet;
+        _focusBeforeSheet = null;
+        // Gone with the sheet (or left on the lock screen it waited
+        // behind): back where it was, else the shell's.
+        var lost = !f || f === shell || f === Window.contentItem || biometricSheet.hasKeys()
+            || (back !== null && _hasFocusInside(lockScreen));
+        if (!lost)
+            return;
+        if (back && back.visible && back.enabled)
+            back.forceActiveFocus();
+        else if (f !== shell)
+            shell.forceActiveFocus();
     }
 
     // Nothing is moving that a resize would upset (okToResizeUi:
@@ -4060,6 +4113,26 @@ FocusScope {
                 id: speechEngine
                 command: shell.speechCommand
             }
+            // The apps' approval (com.webosphoenix.biometric authenticate):
+            // over everything in the UI but the virtual keyboard, which a
+            // password is typed on, and the tablet's bezel and the
+            // keyboard button (whose swipe and tap it answers itself: the
+            // swipe waits, gestureUp). In the UI root, it turns with it.
+            BiometricSheet {
+                id: biometricSheet
+                objectName: "biometricSheet"
+                anchors.fill: parent
+                biometric: shell.biometric
+                source: shell.source
+                locked: shell.locked || shell.firstUse
+                keyboardHeight: shell._imeOwnsSpace ? notes.negativeSpace : 0
+                onShownChanged: Qt.callLater(shell._sheetFocus)
+            }
+            Connections {
+                target: biometricSheet.panel
+                function onInputClientChanged() { Qt.callLater(shell._updateImeClient); }
+            }
+
             VirtualKeyboard {
                 id: ime
                 objectName: "virtualKeyboard"
@@ -4371,15 +4444,6 @@ FocusScope {
         id: sheetDelay
         interval: 1000
         onTriggered: shortcutSheet.shown = true
-    }
-    BiometricSheet {
-        id: biometricSheet
-        objectName: "biometricSheet"
-        anchors.fill: parent
-        z: 99995
-        biometric: shell.biometric
-        source: shell.source
-        locked: shell.locked || shell.firstUse
     }
     ShortcutSheet {
         id: shortcutSheet
