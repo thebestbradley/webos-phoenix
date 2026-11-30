@@ -53,6 +53,7 @@
     },
     "LEDThrobberEnabled": true,
     "BlinkNotifications": true,
+    "blinkNotifications": true,
     "notificationLight": {
         "patterns": {},
         "appColors": {},
