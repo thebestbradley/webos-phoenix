@@ -43,9 +43,9 @@ Rectangle {
     // whose keys' touch is not confirmed): a click is a key, and that is all.
     property bool keySurface: true
 
-    // The keyboard has an Orange key (device.json orangeKey): its
+    // The keyboard has an Orange key (device.json orangeKey): it and its
     // characters are drawn and typed. Without one (the Minimal Phone 2's
-    // is not known), none.
+    // is not known), none: no 123 key, whose Alt would latch nothing.
     property bool orange: true
     readonly property var alternates: !orange ? ({}) : ({
         q: "#", w: "1", e: "2", r: "3", t: "(", y: ")", u: "_", i: "-", o: "+", p: "@",
@@ -69,15 +69,15 @@ Rectangle {
         var shift = ["\u21e7", Qt.Key_Shift, "", 1.5];
         var back = ["\u232b", Qt.Key_Backspace, "\b", 1];
         var enter = ["\u21b5", Qt.Key_Return, "\r", 1.5];
-        var orange = ["123", Qt.Key_Alt, "", 2];
+        var orange = kb.orange ? [["123", Qt.Key_Alt, "", 2]] : [];
         var space = ["", Qt.Key_Space, " ", 5];
         if (layout === "azerty")
             return [keys("qwertyuiop"), keys("asdfghjkl;"),
                     [shift].concat(keys("zxcvbn"), [back, enter]),
-                    [orange, key("m"), space, key(","), key(".")]];
+                    orange.concat([key("m"), space, key(","), key(".")])];
         return [keys("qwertyuiop"), keys("asdfghjkl").concat([back]),
                 [shift].concat(keys("zxcvbnm"), [enter]),
-                [orange, key(","), space, key("."), key("/")]];
+                orange.concat([key(","), space, key("."), key("/")])];
     }
 
     // The keys laid out: {label, key, text, x, y, w, h} in this item's pixels.

@@ -44,6 +44,7 @@ void KeyboardAccess::letGoOfHeldKeys()
 {
     m_symAlone = false;
     m_suppressed.clear();
+    m_shiftedAs.clear();
     const bool mods = m_physicalMods != Qt::KeyboardModifiers();
     m_physicalMods = {};
     if (mods)
@@ -397,6 +398,14 @@ QChar usBase(QChar c)
     const int i = shifted.indexOf(c);
     return i >= 0 ? base.at(i) : c.toLower();
 }
+// The reverse: what a US keyboard's key types with Shift ("1" is "!").
+QChar usShifted(QChar c)
+{
+    static const QString shifted = QStringLiteral("!@#$%^&*()_+{}|:\"~<>?");
+    static const QString base = QStringLiteral("1234567890-=[]\\;'`,./");
+    const int i = base.indexOf(c);
+    return i >= 0 ? shifted.at(i) : c.toUpper();
+}
 } // namespace
 
 QString KeyboardAccess::remapTarget(int key) const
@@ -574,6 +583,37 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
     Qt::KeyboardModifiers mods = key->modifiers();
     QString text = key->text();
     bool changed = false;
+    // A latched or locked Shift, as a held one: the key's shifted
+    // character, not only a letter's capital (send()), in the layout
+    // (sticky Shift then 1 is "!"; the keyboard sent "1", not knowing of
+    // the latch). Not with Orange, Ctrl or Meta in effect: Orange types the
+    // key's alternate (deliverPress) and a shortcut keeps its key. The
+    // release is sent as the press was.
+    bool shifted = false;
+    if (m_shiftedAs.contains(code)) {
+        const QPair<int, QString> as = m_shiftedAs.value(code);
+        if (!press && !key->isAutoRepeat())
+            m_shiftedAs.remove(code);
+        code = as.first;
+        text = as.second;
+        shifted = changed = true;
+    } else if (press && !key->isAutoRepeat() && !isModifierKey(code) && text.size() == 1 && !text.at(0).isLetter()
+               && ((m_latched | m_locked) & Qt::ShiftModifier) && !(mods & Qt::ShiftModifier)
+               && !((mods | m_latched | m_locked) & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
+        int k = code;
+        QString t = text;
+        if (m_layout == QLatin1String("auto") || !translate(m_layout, code, true, &k, &t)) {
+            const QChar c = usShifted(text.at(0));
+            t = QString(c);
+            k = c.unicode();
+        }
+        if (t != text) {
+            m_shiftedAs.insert(code, qMakePair(k, t));
+            code = k;
+            text = t;
+            shifted = changed = true;
+        }
+    }
     if (!m_remap.isEmpty()) {
         const Qt::KeyboardModifiers m = (mods & ~strippedModifiers()) | m_remapHeld;
         if (m != mods) {
@@ -590,7 +630,7 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
             if (t != text) { text = t; changed = true; }
         }
     }
-    if (m_layout != QLatin1String("auto") && !(mods & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier))) {
+    if (!shifted && m_layout != QLatin1String("auto") && !(mods & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier))) {
         int k = code;
         QString t = text;
         if (translate(m_layout, code, mods & Qt::ShiftModifier, &k, &t) && (k != code || t != text)) {

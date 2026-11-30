@@ -24,6 +24,9 @@ Item {
         width: 300
         height: 40
         focus: true
+        // The keys' releases, as the field gets them.
+        property var released: []
+        Keys.onReleased: (e) => { if (!e.isAutoRepeat) released.push(e.key); }
     }
 
     TestCase {
@@ -36,6 +39,7 @@ Item {
             // abort, on 6.8, the device's Qt: fail on the warning here too.
             failOnWarning(/keyToAscii/);
             field.text = "";
+            field.released = [];
             field.forceActiveFocus();
         }
         function cleanup() {
@@ -237,6 +241,51 @@ Item {
             // Control does not latch (only the ones named).
             keyClick(Qt.Key_Control);
             compare(access.latchedModifiers, 0);
+        }
+
+        // A latched or locked Shift is a held one for every key, not only
+        // the letters: sticky Shift then 1 is "!" (it typed "1" with Shift,
+        // so a sticky-keys user had no "!" at all), in the layout the
+        // keyboard has, and the key's release is the shifted key its press
+        // was. Orange with it still types the key's Orange character.
+        function test_latchedShiftShiftsSymbols() {
+            access.stickyKeys = true;
+            [Qt.Key_1, Qt.Key_Period, Qt.Key_Slash].forEach(function (k) {
+                keyClick(Qt.Key_Shift);
+                keyClick(k);
+            });
+            compare(field.text, "!>?");
+            compare(field.released, [Qt.Key_Shift, Qt.Key_Exclam, Qt.Key_Shift, Qt.Key_Greater, Qt.Key_Shift, Qt.Key_Question]);
+            compare(access.keysDown, 0);
+            // Locked: every key shifted until Shift again.
+            field.text = "";
+            keyClick(Qt.Key_Shift);
+            keyClick(Qt.Key_Shift);
+            keyClick(Qt.Key_2);
+            keyClick(Qt.Key_A);
+            keyClick(Qt.Key_Shift);
+            keyClick(Qt.Key_2);
+            compare(field.text, "@A2");
+            // QWERTZ's Shift+1 and Shift+7 (the layout's own), and its Z.
+            field.text = "";
+            access.layout = "qwertz";
+            [Qt.Key_1, Qt.Key_7, Qt.Key_Y].forEach(function (k) {
+                keyClick(Qt.Key_Shift);
+                keyClick(k);
+            });
+            compare(field.text, "!/Z");
+            access.layout = "auto";
+            // A built-in keyboard's: Shift and Orange latched, the Orange character.
+            access.stickyKeys = false;
+            access.latchingModifiers = Qt.ShiftModifier | Qt.AltModifier;
+            access.alternates = { ".": "$" };
+            field.text = "";
+            keyClick(Qt.Key_Shift);
+            keyClick(Qt.Key_Alt);
+            keyClick(Qt.Key_Period);
+            keyClick(Qt.Key_Shift);
+            keyClick(Qt.Key_Period);
+            compare(field.text, "$>");
         }
 
         // A held key with Orange repeats its Orange character, from the

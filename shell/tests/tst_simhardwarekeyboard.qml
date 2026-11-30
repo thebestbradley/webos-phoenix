@@ -56,6 +56,12 @@ Item {
         function cleanup() {
             status.hardwareKeyboardPrefs = { layout: "auto", remap: {} };
             kb.layout = "auto";
+            kb.orange = true;
+            shell.keyboardAccess.clearModifiers();
+            shell.deviceKeyboard = { builtIn: false, orangeKey: "", symKey: "", alternates: {} };
+        }
+        function drawn(label) {
+            return kb.keys.filter(function (k) { return k.label === label; })[0];
         }
 
         // Every key with a character on it types that character.
@@ -71,6 +77,49 @@ Item {
                 want += k.label.toLowerCase();
             });
             compare(field.text, want, layout + ": each key types its label");
+        }
+
+        // The Clicks Communicator (device.json: builtIn, orangeKey "alt"):
+        // the drawn Shift and 123 keys, clicked (a press and release, no
+        // key held with another), latch for the next key; Shift then "."
+        // is ">", as a held Shift.
+        function test_clicksModifiers() {
+            shell.deviceKeyboard = { builtIn: true, orangeKey: "alt", symKey: "", alternates: kb.alternates };
+            compare(shell.keyboardAccess.latchingModifiers, Qt.ShiftModifier | Qt.AltModifier);
+            kb.type(drawn("\u21e7"));
+            kb.type(drawn("A"));
+            kb.type(drawn("B"));
+            kb.type(drawn("123"));
+            kb.type(drawn("W"));
+            kb.type(drawn("\u21e7"));
+            kb.type(drawn("."));
+            compare(field.text, "Ab1>");
+        }
+
+        // The Minimal Phone 2 (device.json: builtIn, no Orange key known):
+        // Shift still latches (it did only with an Orange key, so the drawn
+        // Shift, never held, typed lowercase), and no Orange key is drawn
+        // (its 123 sent an Alt that did nothing).
+        function test_minimalPhoneShiftLatches() {
+            shell.deviceKeyboard = { builtIn: true, orangeKey: "", symKey: "", alternates: {} };
+            kb.orange = false;
+            verify(!kb.keys.some(function (k) { return k.key === Qt.Key_Alt; }), "no Orange key drawn");
+            kb.type(drawn("\u21e7"));
+            kb.type(drawn("A"));
+            kb.type(drawn("B"));
+            kb.type(drawn("\u21e7"));
+            kb.type(drawn("\u21e7"));
+            kb.type(drawn("C"));
+            kb.type(drawn("D"));
+            compare(field.text, "AbCD");
+            compare(shell.keyboardAccess.lockedModifiers, Qt.ShiftModifier);
+            compare(shell.keyboardAccess.latchingModifiers, Qt.ShiftModifier);
+        }
+
+        // No built-in keyboard (a Bluetooth one, the default): nothing
+        // latches unless sticky keys are on.
+        function test_noBuiltInNoLatch() {
+            compare(shell.keyboardAccess.latchingModifiers, 0);
         }
 
         function test_qwerty() { typesItsLabels("qwerty"); }

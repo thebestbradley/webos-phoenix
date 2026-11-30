@@ -231,6 +231,9 @@ private:
     // A key sent as something else (an Orange character): what its
     // release is sent as.
     QHash<int, QPair<int, QString>> m_sentAs;
+    // A key a latched or locked Shift sent shifted ("1" as "!"), by the
+    // keyboard's key: what its release (and repeats) are sent as.
+    QHash<int, QPair<int, QString>> m_shiftedAs;
 
     int m_sending = 0;  // > 0 while this sends an event of its own
 

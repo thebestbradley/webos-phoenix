@@ -173,7 +173,10 @@ tested; the device side is written and waits for units (GAPS V10).
   the Pre's (`WindowServer.cpp:619-625`, `PreKeymap.h:42`); Clicks' 123 key
   is the Orange key (`orangeKey: "alt"`), and Sym has no known key yet
   (`symKey: ""`). Shift and Orange latch for one key and lock pressed twice
-  (the Pre's, and Clicks' own guide for the 123 key); Orange types each
+  (the Pre's, and Clicks' own guide for the 123 key); Shift latches on every
+  built-in keyboard, one with no Orange key known too (the Minimal Phone
+  2's), and a latched Shift shifts every key as a held one (Shift then `.`
+  is `>`); Orange types each
   key's alternate (`hardwareKeyboard.alternates`; the simulator's legends
   are Phoenix's own, after BlackBerry's, until Clicks' are known); Sym
   alone shows the virtual keyboard's symbols, where the Pre's opened

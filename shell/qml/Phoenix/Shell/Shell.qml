@@ -1777,8 +1777,8 @@ FocusScope {
         // holds (or latches) for the key that follows, so Orange and a
         // key's digit dials or searches a number (OverlayWindowManager.cpp:
         // 981-985: Key_Shift and Key_Alt, the Pre's Orange, opened it too).
-        if (DeviceConfig.builtInKeyboard && !locked && !firstUse && !cards.maximized && !justType.open && !event.isAutoRepeat
-                && (event.key === Qt.Key_Shift || (DeviceConfig.orangeKey !== "" && event.key === _modifierKey(DeviceConfig.orangeKey)))) {
+        if (deviceKeyboard.builtIn && !locked && !firstUse && !cards.maximized && !justType.open && !event.isAutoRepeat
+                && (event.key === Qt.Key_Shift || (deviceKeyboard.orangeKey !== "" && event.key === _modifierKey(deviceKeyboard.orangeKey)))) {
             startJustType("");
             return;
         }
@@ -1997,10 +1997,15 @@ FocusScope {
         // hardwareKeyboard): Shift and Orange latch for the next key and
         // lock pressed twice; Orange types the keys' alternates; Sym alone
         // shows the symbols (symbolKey).
-        latchingModifiers: DeviceConfig.builtInKeyboard && DeviceConfig.orangeKey !== ""
-            ? (Qt.ShiftModifier | shell._modifierMask(DeviceConfig.orangeKey)) : 0
-        alternates: DeviceConfig.keyboardAlternates
-        symKey: shell._modifierKey(DeviceConfig.symKey)
+        // Shift latches on every built-in keyboard, Orange where there is
+        // one: each its own key, as luna-sysmgr kept them
+        // (WindowServer.cpp:937-950, sShiftDown and aAltDown apart). A
+        // keyboard with no Orange key known (the Minimal Phone 2's) still
+        // latches Shift: one-handed, a key is never held with another.
+        latchingModifiers: shell.deviceKeyboard.builtIn
+            ? (Qt.ShiftModifier | shell._modifierMask(shell.deviceKeyboard.orangeKey)) : 0
+        alternates: shell.deviceKeyboard.alternates
+        symKey: shell._modifierKey(shell.deviceKeyboard.symKey)
         onSymKeyTapped: shell.symbolKey()
         // A swipe across the keys never types (KeySurface).
         suppressTyping: keySurface.suppressKeys
@@ -2008,6 +2013,14 @@ FocusScope {
         // simulator's F-keys and Escape beside the device's own).
         passKeys: systemKeys.keys
     }
+    // The keyboard built into the device, from its device.json
+    // hardwareKeyboard (DeviceConfig; a test sets its own).
+    property var deviceKeyboard: ({
+        builtIn: DeviceConfig.builtInKeyboard,
+        orangeKey: DeviceConfig.orangeKey,
+        symKey: DeviceConfig.symKey,
+        alternates: DeviceConfig.keyboardAlternates
+    })
     // The modifiers held down on the keyboard now (not latched or locked):
     // those reached the app with the keyboard's own keys.
     function _physicalModifiers() {
@@ -2452,7 +2465,7 @@ FocusScope {
     // puts it away again (GAPS V8 (1)).
     // A keyboard built into the device (the Clicks Communicator's: device.json
     // hardwareKeyboard.builtIn) is always attached.
-    readonly property bool hardwareKeyboard: !!(system && system.hardwareKeyboard) || DeviceConfig.builtInKeyboard
+    readonly property bool hardwareKeyboard: !!(system && system.hardwareKeyboard) || deviceKeyboard.builtIn
     property bool _keyboardAskedFor: false
     function showVirtualKeyboard() {
         if (!imeClient)
