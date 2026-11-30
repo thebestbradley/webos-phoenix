@@ -469,8 +469,13 @@ Item {
         function test_keyDuringCoastIsTyped() {
             drag(10, 20, 10, 8, 6, 8);
             verify(surface.coasting);
-            wait(surface.keyGuard + 50);
-            verify(!surface.suppressKeys, "a coast alone drops no keys");
+            // The guard's end, however late its timer is delivered (a
+            // fixed wait(keyGuard + 50) saw it still running on a busy
+            // macOS runner); the coast never ends by itself here
+            // (autoMomentum false), so a coast that dropped keys would
+            // fail this.
+            tryVerify(function () { return !surface.suppressKeys; }, 5000, "a coast alone drops no keys");
+            verify(surface.coasting, "still coasting after the guard");
             surface.keyPressed();
             verify(!surface.coasting);
             verify(!surface.suppressKeys, "the key that stopped it is not dropped");
@@ -482,8 +487,9 @@ Item {
         function test_touchToTypeDuringCoastIsTyped() {
             drag(10, 20, 10, 8, 6, 8);
             verify(surface.coasting);
-            wait(surface.keyGuard + 50);
-            verify(!surface.suppressKeys);
+            // As above: the guard's end, not a fixed time.
+            tryVerify(function () { return !surface.suppressKeys; }, 5000, "a coast alone drops no keys");
+            verify(surface.coasting, "still coasting after the guard");
             surface.touchBegin(10, 20, 2000);
             verify(!surface.coasting, "the finger landing stops the coast");
             surface.keyPressed();

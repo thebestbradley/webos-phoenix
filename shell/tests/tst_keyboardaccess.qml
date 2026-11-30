@@ -259,9 +259,12 @@ Item {
             access.repeatInterval = 40;
             keyClick(Qt.Key_Alt);
             KeyInjector.sendHardwareKey(field, true, Qt.Key_W, 0, "w");
-            wait(260);
+            // Held until two repeats came, however late the timer runs: a
+            // fixed wait(260) saw only one on a busy macOS runner (each
+            // repeat starts the next interval when it is delivered, so a
+            // stalled event loop fits fewer into a fixed time).
+            tryVerify(function () { return field.text.length >= 3; }, 5000, "two repeats while held");
             KeyInjector.sendHardwareKey(field, false, Qt.Key_W, 0, "w");
-            verify(field.text.length >= 3, field.text);
             compare(field.text.replace(/1/g, ""), "", "custom repeat: " + field.text);
         }
 
