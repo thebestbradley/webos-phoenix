@@ -85,6 +85,34 @@
 //
 // STATUS: the core is run by the simulator and the QML tests; on a device
 // written, not run (service.js).
+//
+// INVARIANTS. Every change here keeps these, under any interleaving of the
+// callers, the reader's answers (in any order, late or failing), the
+// passcode's events, a service restart and the reader unplugged;
+// interleave.test.ts drives seeded sequences of all of them against a fake
+// fprintd and checks each after every sequence:
+//   1. At most one reader claim, released exactly once. Every use of the
+//      reader (an enrolment or a read for its whole life, a removal, the
+//      prints' list) holds the reader's one slot (acquire/serial) until the
+//      reader is free again; within an operation one call is out at a time
+//      and the clean-up waits for it (backends.js, operation).
+//   2. Each operation settles exactly once: a request answers once, and a
+//      subscription ends once (a refusal, a cancel, done or a match, the
+//      last failure) and hears nothing after.
+//   3. No authorization outlives a passcode change: a change or removal
+//      revokes every token and ends an enrolment underway (an authorize
+//      already checking issues none), and no finger counts until the
+//      passcode is entered again.
+//   4. pendingRemoval holds only prints that still exist, and never a
+//      finger's own: a removal the reader answers "already gone" (or whose
+//      print its list no longer shows) is done; a print enrolled anew under
+//      a pending handle is the finger's. One the reader could not answer
+//      for (unplugged, failing) stays until it can, and no finger is read
+//      meanwhile (fail closed); the service retries at its start and
+//      before every read.
+//   5. After any interleaving, once every request has ended, the service is
+//      idle with the reader free (no claim, no operation, no request), and
+//      the next enrolment and read work.
 
 "use strict";
 
@@ -214,7 +242,7 @@ function createBiometric(deps) {
         if (!r) return false;
         r.dead = true;
         delete requests[key];
-        stopHandle(r.handle);
+        stopRequest(r);
         if (reply) r.emit(reply);
         return true;
     }
@@ -306,64 +334,115 @@ function createBiometric(deps) {
         cancelRequest("enroll", reply);
     }
 
-    // ---- The reader's prints: one operation at a time ------------------------------
+    // ---- The reader: one user at a time ----------------------------------------
     // fprintd ties each operation to a claim of the reader, one at a time
-    // (AlreadyInUse otherwise): removals, and the enrolments and reads that
-    // wait for them, go in turn. A print Phoenix let go of stays listed in
-    // pendingRemoval until the reader has really deleted it (Codex on #162:
-    // removals run at once failed silently and left a print that a later
-    // "any" verify matched).
+    // (AlreadyInUse otherwise), so every use of the reader holds its one
+    // slot, in turn: an enrolment or a read from its start until the reader
+    // has let it go (fprintd's Stop answered and the claim released), and a
+    // removal or the prints' list while it runs (invariant 1). An enrolment
+    // and a read end the reads before they wait (they take over the
+    // reader), and a removal does too; a removal waits for an enrolment.
+    // A print Phoenix let go of stays listed in pendingRemoval until the
+    // reader has deleted it (Codex on #162: removals run at once failed
+    // silently and left a print that a later "any" verify matched).
     var chain = Promise.resolve();
+    // The slot, once every earlier holder has freed it: resolves with free().
+    function acquire() {
+        var free;
+        var held = new Promise(function (r) { free = r; });
+        var got = chain.then(function () { return free; });
+        chain = got.then(function () { return held; });
+        return got;
+    }
+    // fn() run in the slot; the slot is freed when its promise settles.
     function serial(fn) {
-        var next = chain.then(fn, fn);
-        chain = next.then(function () {}, function () {});
-        return next;
+        return acquire().then(function (free) {
+            var p;
+            try { p = Promise.resolve(fn()); } catch (e) { p = Promise.reject(e); }
+            p.then(free, free);
+            return p;
+        });
     }
-    // An operation's end: the reader's own clean-up (fprintd's Stop and
-    // release) goes in the line, so the next claim waits for it (Codex on
-    // #162: an enrolment claimed the reader a stopping read still held).
-    function stopHandle(h) {
-        if (!h) return;
+    // A request's reader operation, started in the slot it acquired: the
+    // slot is its until the operation's end (stopRequest) has freed the
+    // reader. Ended while starting (an event at once, or a cancel): stopped
+    // as soon as its handle is there.
+    function begin(r, free, start) {
+        r.free = free;
+        r.handle = start();
+        if (r.stopWanted) stopRequest(r);
+    }
+    // A request's reader operation, ended once: the reader's own clean-up
+    // (fprintd's Stop and release) frees the slot when it is done, so the
+    // next user waits for it (Codex on #162: an enrolment claimed the
+    // reader a stopping read still held). Not started yet: whoever holds
+    // its slot sees it gone and frees it.
+    function stopRequest(r) {
+        if (!r || r.stopped) return;
+        if (!r.handle) { r.stopWanted = true; return; }
+        r.stopped = true;
         var done;
-        try { done = h.cancel(); } catch (e) { done = null; }
-        serial(function () { return done; });
+        try { done = r.handle.cancel(); } catch (e) { done = null; }
+        var free = r.free || function () {};
+        Promise.resolve(done).then(free, free);
     }
-    function removeFromReader(ref) {
-        return serial(function () { return deps.reader.remove(ref); });
+    // In the slot: ref off the reader. A removal that fails is done all the
+    // same when the reader's list no longer shows the print (invariant 4;
+    // Codex on #162, 4735156599: one already gone stayed pending for ever,
+    // and no finger was read again); one the reader still holds fails.
+    function removeNow(ref) {
+        return Promise.resolve().then(function () { return deps.reader.remove(ref); }).catch(function (e) {
+            if (typeof deps.reader.list !== "function") throw e;
+            return Promise.resolve(deps.reader.list()).then(function (held) {
+                if ((held || []).indexOf(ref) >= 0) throw e;
+            }, function () { throw e; });
+        });
+    }
+    function forgetRemoval(ref) {
+        var s = load();
+        if (s.pendingRemoval.indexOf(ref) < 0) return;
+        s.pendingRemoval = s.pendingRemoval.filter(function (r) { return r !== ref; });
+        save(s);
     }
     // Every pending removal, in turn; true when none is left.
     function drainRemovals() {
         var refs = load().pendingRemoval.slice();
         return refs.reduce(function (p, ref) {
             return p.then(function () {
-                return removeFromReader(ref).then(function () {
+                return serial(function () {
                     var s = load();
-                    s.pendingRemoval = s.pendingRemoval.filter(function (r) { return r !== ref; });
-                    save(s);
-                }, function (e) {
-                    log("the reader kept a removed print: " + String(e && e.message || e));
+                    // Done meanwhile, or the handle is a finger's own again
+                    // (enrolled anew): nothing to delete.
+                    if (s.pendingRemoval.indexOf(ref) < 0) return null;
+                    if (s.fingers.some(function (f) { return f.ref === ref; })) return forgetRemoval(ref);
+                    return removeNow(ref).then(function () { forgetRemoval(ref); }, function (e) {
+                        log("the reader kept a removed print: " + String(e && e.message || e));
+                    });
                 });
             });
-        }, serial(function () {})).then(function () { return load().pendingRemoval.length === 0; });
+        }, Promise.resolve()).then(function () { return load().pendingRemoval.length === 0; });
     }
     // The reader holds only Phoenix's own prints: pending removals done and,
     // where the reader can list its prints (fprintd), any it holds that
-    // Phoenix does not know (from before a wipe, another tool) deleted too.
-    // False while one is left: no finger is read then, since a reader that
-    // matches "any" (fprintd) would let that print unlock.
+    // Phoenix does not know (from before a wipe, another tool, an enrolment
+    // the service stopped before it could save) deleted too. False while
+    // one is left: no finger is read then, since a reader that matches
+    // "any" (fprintd) would let that print unlock.
     function readerClean() {
         return drainRemovals().then(function (empty) {
             if (!empty) return false;
             if (typeof deps.reader.list !== "function") return true;
-            return serial(function () { return deps.reader.list(); }).then(function (held) {
-                var known = load().fingers.map(function (f) { return f.ref; });
-                var strangers = (held || []).filter(function (r) { return known.indexOf(r) < 0; });
-                if (!strangers.length) return true;
-                var s = load();
-                strangers.forEach(function (r) { if (s.pendingRemoval.indexOf(r) < 0) s.pendingRemoval.push(r); });
-                save(s);
-                return drainRemovals();
-            }, function () { return false; });
+            return serial(function () {
+                return Promise.resolve(deps.reader.list()).then(function (held) {
+                    var s = load();
+                    var known = s.fingers.map(function (f) { return f.ref; });
+                    var strangers = (held || []).filter(function (r) { return known.indexOf(r) < 0 && s.pendingRemoval.indexOf(r) < 0; });
+                    if (!strangers.length) return false;
+                    s.pendingRemoval = s.pendingRemoval.concat(strangers);
+                    save(s);
+                    return true;
+                });
+            }).then(function (more) { return more ? drainRemovals() : true; }, function () { return false; });
         });
     }
     // Enrolling needs a fresh passcode: a change or removal revokes every
@@ -469,12 +548,12 @@ function createBiometric(deps) {
                 // One user of the reader at a time (fprintd's claim): a
                 // verify in progress gives way, and removals finish first.
                 endSessions(fail("CANCELLED", "The reader is enrolling"));
-                return serial(function () {}).then(function () {
-                if (gone()) return fail("CANCELLED", "Cancelled");
+                return acquire().then(function (free) {
+                if (gone()) { free(); return fail("CANCELLED", "Cancelled"); }
                 mine.emit = emit || function () {};
-                if (!validToken(p.token)) return release(fail("NOT_AUTHORIZED", "Enter the passcode first"));
+                if (!validToken(p.token)) { free(); return release(fail("NOT_AUTHORIZED", "Enter the passcode first")); }
                 var needed = 0;
-                mine.handle = deps.reader.enroll(function (ev) {
+                begin(mine, free, function () { return deps.reader.enroll(function (ev) {
                     if (!isLive(mine)) return;
                     if (ev.type === "progress") {
                         needed = ev.needed;
@@ -483,8 +562,15 @@ function createBiometric(deps) {
                         mine.emit(ok({ stage: "retry", message: ev.message || "Try again" }));
                     } else if (ev.type === "done") {
                         settleRequest(mine);
-                        stopHandle(mine.handle);
+                        stopRequest(mine);
                         var s2 = load();
+                        // The reader made this print just now: a removal
+                        // still pending under its handle, or a finger
+                        // holding it, was of a print already gone (deleted
+                        // before the service could save it); deleting it
+                        // now would delete this one (invariant 4).
+                        s2.pendingRemoval = s2.pendingRemoval.filter(function (x) { return x !== ev.ref; });
+                        s2.fingers = s2.fingers.filter(function (x) { return x.ref !== ev.ref; });
                         if (s2.fingers.length >= MAX_FINGERS) {
                             // Off the reader, in turn and kept until it is
                             // gone (it was removed at once, beside the
@@ -504,10 +590,10 @@ function createBiometric(deps) {
                         mine.emit(ok({ stage: "done", finger: { id: f.id, name: f.name }, needed: needed, done: needed }));
                     } else if (ev.type === "failed") {
                         settleRequest(mine);
-                        stopHandle(mine.handle);
+                        stopRequest(mine);
                         mine.emit(fail("FAILED", ev.message || "The reader could not enrol this finger"));
                     }
-                });
+                }); });
                 var first = ok({ stage: "started", needed: r[0].stages || 0 });
                 if (p.subscribe) first.subscribed = true;
                 return first;
@@ -532,11 +618,22 @@ function createBiometric(deps) {
             var f = s.fingers.filter(function (x) { return x.id === p.id; })[0];
             if (!f) return Promise.resolve(fail("NOT_FOUND", "No such fingerprint"));
             // Off the reader first: a print the reader still has would match.
-            return removeFromReader(f.ref).then(function () {
-                var s2 = load();
-                s2.fingers = s2.fingers.filter(function (x) { return x.id !== p.id; });
-                save(s2);
-                if (!s2.fingers.length) endSessions(fail("NOT_AVAILABLE", "No fingerprints"));
+            // The reads end first (they hold the reader, and one must not
+            // match the print going); an enrolment is waited for.
+            endSessions(fail("CANCELLED", "The reader is removing a fingerprint"));
+            return serial(function () {
+                // Gone meanwhile (the passcode's removal): its handle may be
+                // a new finger's by now, so nothing is deleted.
+                var s1 = load();
+                if (!s1.fingers.some(function (x) { return x.id === p.id; })) return null;
+                return removeNow(f.ref).then(function () {
+                    var s2 = load();
+                    s2.fingers = s2.fingers.filter(function (x) { return x.id !== p.id; });
+                    s2.pendingRemoval = s2.pendingRemoval.filter(function (x) { return x !== f.ref; });
+                    save(s2);
+                });
+            }).then(function () {
+                if (!load().fingers.length) endSessions(fail("NOT_AVAILABLE", "No fingerprints"));
                 return ok();
             }, function (e) {
                 return fail("FAILED", "The reader kept it: " + String(e && e.message || e));
@@ -610,14 +707,16 @@ function createBiometric(deps) {
             // caller had gone, and on fprintd kept the claim). Its replies go
             // to no one until it starts: the answer says CANCELLED.
             var key = "verify:" + session;
-            cancelRequest(key);
+            // The read it replaces ends too, with an answer (invariant 2):
+            // its subscription would stay open otherwise.
+            cancelRequest(key, fail("CANCELLED", "Replaced by a newer read"));
             var mine = register(key, { purpose: purpose });
             function gone() { return !isLive(mine); }
             function release(r) { settleRequest(mine); return r; }
             function end() {
                 if (!isLive(mine)) return false;
                 settleRequest(mine);
-                stopHandle(mine.handle);
+                stopRequest(mine);
                 return true;
             }
             return status().then(function (st) {
@@ -629,12 +728,19 @@ function createBiometric(deps) {
                 if (purpose === "unlock" && s.unlockEnabled === false) return release(fail("NOT_AVAILABLE", "Unlock with fingerprint is off"));
                 if (st.passcodeRequired) return release(fail("PASSCODE_REQUIRED", "Enter the passcode", { passcodeRequired: st.passcodeRequired }));
                 if (enrolling()) return release(fail("BUSY", "The reader is enrolling"));
+                // One read at a time (the reader's one claim): this one takes
+                // over from another session's, as the simulator's reader does.
+                keysStarting("verify:").forEach(function (k) {
+                    if (k !== key) cancelRequest(k, fail("CANCELLED", "The reader is reading for another request"));
+                });
                 return readerClean().then(function (clean) {
                 if (gone()) return fail("CANCELLED", "Cancelled");
                 if (!clean) return release(fail("NOT_AVAILABLE", "The reader still holds a removed fingerprint"));
-                if (enrolling()) return release(fail("BUSY", "The reader is enrolling"));
+                return acquire().then(function (free) {
+                if (gone()) { free(); return fail("CANCELLED", "Cancelled"); }
+                if (enrolling()) { free(); return release(fail("BUSY", "The reader is enrolling")); }
                 mine.emit = emit || function () {};
-                mine.handle = deps.reader.verify(function (ev) {
+                begin(mine, free, function () { return deps.reader.verify(function (ev) {
                     if (!isLive(mine) || mine.matched) return;
                     var s2 = load();
                     if (ev.type === "match") {
@@ -664,8 +770,7 @@ function createBiometric(deps) {
                             // again then (Codex on #162: a lockdown during
                             // the check still gave a match).
                             mine.matched = true;
-                            stopHandle(mine.handle);
-                            mine.handle = null;
+                            stopRequest(mine);
                             policyPending().then(function (pending) {
                                 if (!isLive(mine)) return;
                                 settleRequest(mine);
@@ -698,10 +803,11 @@ function createBiometric(deps) {
                         end();
                         mine.emit(fail("FAILED", ev.message || "The reader stopped"));
                     }
-                });
+                }); });
                 var first = ok({ event: "started", session: session, failuresLeft: st.failuresLeft });
                 if (p.subscribe) first.subscribed = true;
                 return first;
+                });
                 });
             });
         },
@@ -743,6 +849,13 @@ function createBiometric(deps) {
         }
     };
 
+    // Removals left from before a restart (the service stopped between the
+    // reader's delete and the save): done now, not at the next read
+    // (invariant 4). After this call, not in it: a QML binding that
+    // creates the service (tst_fingerprint.qml) would otherwise depend on
+    // the state it reads, and make a new service whenever it is saved.
+    Promise.resolve().then(function () { if (load().pendingRemoval.length) drainRemovals(); });
+
     function unwatch(emit) {
         statusWatchers = statusWatchers.filter(function (w) { return w !== emit; });
         if (promptWatchers.has(emit)) {
@@ -759,7 +872,9 @@ function createBiometric(deps) {
         requirePasscode: requirePasscode,
         status: status,
         notifyStatus: notifyStatus,
-        broker: broker
+        broker: broker,
+        // The tests: the requests still registered (none once idle).
+        requests: function () { return Object.keys(requests); }
     };
 }
 

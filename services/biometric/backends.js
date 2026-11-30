@@ -77,6 +77,14 @@ function errorName(e) {
     return String(e && (e.type || e.name) || "") + " " + String(e && e.message || e || "");
 }
 
+// fprintd's answer that the device object is gone (unplugged, or fprintd
+// restarted): the cached device is dropped, so a reader plugged back in
+// (a new object path) is found again.
+function gone(e) {
+    return /UnknownObject|UnknownMethod|ServiceUnknown|NoReply|NoSuchDevice|Disconnected/.test(errorName(e));
+}
+function noop() {}
+
 function createFprintdBackend(o) {
     var bus = o.bus, user = o.user || "root", sensor = o.sensor || "";
     var log = o.log || function () {};
@@ -84,15 +92,31 @@ function createFprintdBackend(o) {
 
     function device() {
         if (!devicePromise) {
-            devicePromise = bus.proxy(FPRINT, "/net/reactivated/Fprint/Manager", FPRINT + ".Manager").then(function (m) {
+            var p = bus.proxy(FPRINT, "/net/reactivated/Fprint/Manager", FPRINT + ".Manager").then(function (m) {
                 return m.call("GetDefaultDevice");
             }).then(function (path) {
                 return bus.proxy(FPRINT, String(path), FPRINT + ".Device");
-            });
+            }).then(function (d) { return watched(d, p); });
+            devicePromise = p;
             // Not cached when it failed: a reader plugged in later is found.
-            devicePromise.catch(function () { devicePromise = null; });
+            p.catch(function () { if (devicePromise === p) devicePromise = null; });
         }
         return devicePromise;
+    }
+    // The device's calls, each forgetting the device when fprintd says it
+    // is gone (the interleaving test: unplugged and plugged back, the
+    // reader stayed unusable until the service restarted).
+    function watched(d, p) {
+        function forget(e) {
+            if (gone(e) && devicePromise === p) devicePromise = null;
+            throw e;
+        }
+        return {
+            call: function () { return d.call.apply(d, arguments).catch(forget); },
+            get: function (prop) { return d.get(prop).catch(forget); },
+            on: function (sig, fn) { d.on(sig, fn); },
+            off: function (sig, fn) { d.off(sig, fn); }
+        };
     }
     function enrolled(dev) {
         return dev.call("ListEnrolledFingers", user).then(function (l) { return (l || []).map(String); }, function (e) {
@@ -101,84 +125,90 @@ function createFprintdBackend(o) {
         });
     }
     function release(dev) {
-        return dev.call("Release").catch(function () {});
+        return dev.call("Release").catch(noop);
     }
 
-    // One claimed operation: claim, start, follow the signal, stop and release.
-    // start(dev, live) begins it; onStatus(result, done, dev, live) -> "stop"
-    // ends it. live() is false once the operation has ended: every step that
-    // waited (the claim, the prints' list, a restart after a no-match)
-    // checks it before it touches the reader again, so a cancelled
-    // operation never starts anything on the next one's claim (Codex on
-    // #162). The claim is released once, by whoever ends the operation
-    // first, and only while this operation holds it (owned): fprintd ties
-    // the claim to the service's one D-Bus connection, so a Release from an
-    // old operation would free the next one's.
-    // released: settles once the reader is free again (Stop answered and
-    // the claim released, or never claimed); cancel() returns it.
+    // One claimed operation: claim, start, follow the signal, stop and
+    // release. start(dev, live) begins it; onStatus(result, done, dev, live,
+    // track) -> "stop" ends it. live() is false once the operation has
+    // ended: every step that waited checks it before it touches the reader
+    // again (Codex on #162).
+    //
+    // One call of an operation is out at a time, and the clean-up waits
+    // for it: the set-up (claim, the prints' list, the start) and a
+    // restart after a no-match are tracked (track), and the clean-up (Stop,
+    // then Release) goes after whatever is out. So a start that answers
+    // late never lands after the Release, on nobody's claim or the next
+    // operation's (the interleaving test). The clean-up runs once (cleanup,
+    // reused by whoever ends the operation: the cancel, the reader's own
+    // end, or a set-up that failed) and released settles when it is done
+    // (Codex on #162, 4735156592: a start that failed during a cancel's
+    // Stop ran a second clean-up, which found nothing owned and settled
+    // released while the first still held the claim).
     function operation(signal, start, stopMethod, onStatus, onError) {
-        var dev = null, ended = false, claiming = true, owned = false;
+        var dev = null, ended = false, claimed = false, started = false, cleanup = null;
         var freed;
         var released = new Promise(function (res) { freed = res; });
-        function live() { return !ended; }
-        // Give the claim back, once.
-        function giveBack(stop) {
-            if (!owned) return Promise.resolve();
-            owned = false;
-            var d = dev;
-            return (stop ? d.call(stopMethod).catch(function () {}) : Promise.resolve()).then(function () { return release(d); });
+        var out = Promise.resolve();
+        function track(p) {
+            out = out.then(function () { return p.then(noop, noop); });
+            return p;
         }
+        function live() { return !ended; }
         function listener(result, done) {
             if (ended) return;
-            var r = onStatus(String(result), !!done, dev, live);
+            var r = onStatus(String(result), !!done, dev, live, track);
             if (r === "stop") finish();
         }
         function finish() {
-            if (ended) return released;
-            ended = true;
-            if (dev) dev.off(signal, listener);
-            // Still claiming: the claim's answer gives it back (below).
-            if (claiming) return released;
-            giveBack(true).then(freed, freed);
+            if (!ended) {
+                ended = true;
+                if (dev) dev.off(signal, listener);
+            }
+            if (!cleanup) {
+                cleanup = out.then(function () {
+                    if (!claimed) return null;
+                    claimed = false;
+                    var d = dev;
+                    return (started ? d.call(stopMethod).catch(noop) : Promise.resolve()).then(function () { return release(d); });
+                }).then(freed, freed);
+            }
             return released;
         }
-        device().then(function (d) {
+        track(device().then(function (d) {
             dev = d;
-            if (ended) {
-                claiming = false;
-                freed();
-                return null;
-            }
+            if (ended) return null;
             return d.call("Claim", user).then(function () {
-                claiming = false;
-                owned = true;
-                if (ended) {
-                    giveBack(false).then(freed, freed);
-                    return null;
-                }
+                claimed = true;
+                if (ended) return null;
                 d.on(signal, listener);
+                started = true;
                 return start(d, live);
             });
         }).catch(function (e) {
-            claiming = false;
-            var was = ended;
-            ended = true;
-            if (dev) dev.off(signal, listener);
-            // Released by this operation only if it still holds the claim.
-            giveBack(true).then(freed, freed);
-            if (was) return;
+            if (ended) return;
+            finish();
             onError(/AlreadyInUse/.test(errorName(e)) ? "The reader is in use" : /NoSuchDevice/.test(errorName(e))
                     ? "No fingerprint reader" : "The reader failed: " + String(e && e.message || e));
-        });
+        }));
         return { cancel: finish, released: released };
     }
 
     return {
         info: function () {
-            return device().then(function (d) {
-                return d.get("num-enroll-stages").then(function (n) { return n; }, function () { return 0; }).then(function (n) {
-                    return { available: true, sensor: sensor, stages: n > 0 ? n : 0 };
+            // The cached device gone (unplugged, fprintd restarted): fprintd
+            // is asked for the reader again, once.
+            function stages(again) {
+                return device().then(function (d) {
+                    return d.get("num-enroll-stages").catch(function (e) {
+                        if (!gone(e)) return 0;
+                        if (again) return stages(false);
+                        throw e;
+                    });
                 });
+            }
+            return stages(true).then(function (n) {
+                return { available: true, sensor: sensor, stages: n > 0 ? n : 0 };
             }, function (e) {
                 return { available: false, sensor: sensor,
                          reason: /NoSuchDevice/.test(errorName(e)) ? "No fingerprint reader" : "fprintd: " + String(e && e.message || e) };
@@ -221,7 +251,7 @@ function createFprintdBackend(o) {
         verify: function (onEvent) {
             var op = operation("VerifyStatus", function (d) {
                 return d.call("VerifyStart", "any");
-            }, "VerifyStop", function (result, done, d, live) {
+            }, "VerifyStop", function (result, done, d, live, track) {
                 var kind = result.replace(/^verify-/, "");
                 if (kind === "match") {
                     // "any": fprintd does not say which finger.
@@ -231,8 +261,13 @@ function createFprintdBackend(o) {
                 if (kind === "no-match") {
                     onEvent({ type: "nomatch" });
                     // A verify ends at its result: the next touch needs another.
-                    // Not once the read was cancelled meanwhile.
-                    d.call("VerifyStop").then(function () { return live() ? d.call("VerifyStart", "any") : null; })
+                    // Not once the read was cancelled meanwhile, the
+                    // service's answer to this one included (the last
+                    // failure ends the read: its clean-up has begun, and a
+                    // restart now would go after it; the interleaving test).
+                    if (!live()) return "";
+                    // Tracked: the clean-up waits for it (one call out at a time).
+                    track(d.call("VerifyStop").then(function () { return live() ? d.call("VerifyStart", "any") : null; }))
                         .catch(function (e) { log("verify restart: " + String(e && e.message || e)); });
                     return "";
                 }
@@ -250,11 +285,19 @@ function createFprintdBackend(o) {
             return device().then(enrolled);
         },
         // Released only when this removal's own claim succeeded: a Claim
-        // refused (AlreadyInUse) belongs to someone else.
+        // refused (AlreadyInUse) belongs to someone else. A print already
+        // gone is removed: fprintd answers NoEnrolledPrints for a finger it
+        // holds no print for (fprintd's src/device.c, delete_enrolled_finger),
+        // which is what a removal wants (Codex on #162, 4735156599: a
+        // removal done twice, or done before the service stopped and could
+        // save it, stayed pending for ever).
         remove: function (ref) {
             return device().then(function (d) {
                 return d.call("Claim", user).then(function () {
-                    return d.call("DeleteEnrolledFinger", String(ref)).then(function () { return release(d); }, function (e) {
+                    return d.call("DeleteEnrolledFinger", String(ref)).catch(function (e) {
+                        if (/NoEnrolledPrints/.test(errorName(e))) return null;
+                        throw e;
+                    }).then(function () { return release(d); }, function (e) {
                         return release(d).then(function () { throw e; });
                     });
                 });

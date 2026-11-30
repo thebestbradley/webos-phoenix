@@ -29,6 +29,7 @@ function fakeFprintd(opts: Any = {}) {
     let operation = "";
     const stopping: (() => void)[] = [];
     const listing: (() => void)[] = [];
+    const starting: ((e?: Any) => void)[] = [];
     const err = (name: string) => Object.assign(new Error(name), { type: "net.reactivated.Fprint.Error." + name });
     const device = {
         call(method: string, ...args: Any[]) {
@@ -50,6 +51,15 @@ function fakeFprintd(opts: Any = {}) {
             }
             case "EnrollStart":
             case "VerifyStart":
+                // holdStart: the start answers when the test says (finishStart).
+                if (opts.holdStart) {
+                    return new Promise<void>((res, rej) => { starting.push((e?: Any) => {
+                        if (e) return rej(e);
+                        if (!claimed) return rej(err("ClaimDevice"));
+                        operation = method === "EnrollStart" ? "enroll:" + args[0] : "verify";
+                        res();
+                    }); });
+                }
                 if (!claimed) return Promise.reject(err("ClaimDevice"));
                 if (operation) return Promise.reject(err("AlreadyInUse"));
                 operation = method === "EnrollStart" ? "enroll:" + args[0] : "verify";
@@ -106,6 +116,9 @@ function fakeFprintd(opts: Any = {}) {
         // holdList: ListEnrolledFingers answers when let go (finishList).
         holdList() { opts.holdList = true; },
         finishList() { opts.holdList = false; listing.splice(0).forEach((f) => f()); },
+        holdStart() { opts.holdStart = true; },
+        // The held start answers: with e, an error.
+        finishStart(e?: Any) { opts.holdStart = false; starting.splice(0).forEach((f) => f(e)); },
         finishStopping() { opts.holdStop = false; stopping.splice(0).forEach((f) => f()); }
     };
 }
@@ -206,8 +219,13 @@ describe("fprintd backend", () => {
         await r.remove("left-thumb");
         expect(f.prints).toEqual(["right-index-finger"]);
         expect(f.calls).toEqual(["Manager.GetDefaultDevice", "Claim(root)", "DeleteEnrolledFinger(left-thumb)", "Release"]);
-        await expect(r.remove("left-thumb")).rejects.toThrow();
+        // Already gone (fprintd: NoEnrolledPrints): removed, not an error.
+        await r.remove("left-thumb");
         expect(f.claimed).toBe(false);
+        // A print the reader would not delete is an error.
+        const g = fakeFprintd({ prints: ["left-thumb"], deleteFails: ["left-thumb"] });
+        await expect(backends.createFprintdBackend({ bus: g.bus }).remove("left-thumb")).rejects.toThrow();
+        expect(g.claimed).toBe(false);
     });
 });
 
@@ -272,7 +290,8 @@ describe("the service over fprintd", () => {
             await settle();
             return { first, events };
         };
-        return { f, core, passcode, enrol, verify, state: () => JSON.parse(saved || "null"), advance: (ms: number) => { now += ms; } };
+        return { f, core, passcode, enrol, verify, state: () => JSON.parse(saved || "null"),
+                 setState: (o: Any) => { saved = JSON.stringify(o); }, advance: (ms: number) => { now += ms; } };
     }
 
     // Codex on #162 (6fb99fd1): a token named after an inherited property
@@ -367,6 +386,38 @@ describe("the service over fprintd", () => {
         await v.enrol();
         expect((await v.verify()).first).toMatchObject({ returnValue: false, errorCode: "NOT_AVAILABLE" });
         expect(v.f.operation).toBe("");
+    });
+
+    // Codex on #162 (4735156599): a pending removal whose print was already
+    // gone stayed pending for ever (fprintd answers NoEnrolledPrints), and
+    // no finger was read again. A removal overlapping the passcode's
+    // removal, and a service stopped between deleting and saving, leave one.
+    it("a removal overlapping the passcode's removal leaves nothing pending", async () => {
+        const w = world();
+        await w.enrol();
+        const removing = w.core.methods.remove({ id: "f1" }, "settings");
+        await w.core.passcodeEvent("removed");
+        expect(await removing).toMatchObject({ returnValue: true });
+        await settle();
+        expect(w.f.prints).toEqual([]);
+        expect(w.state().pendingRemoval).toEqual([]);
+        // A new passcode and a new finger are read.
+        await w.core.passcodeEvent("matched");
+        await w.enrol();
+        const r = await w.verify();
+        expect(r.first).toMatchObject({ event: "started" });
+    });
+
+    it("a pending removal the reader no longer holds is done, not kept", async () => {
+        const w = world();
+        await w.enrol();
+        // Stopped after fprintd deleted it, before the state was saved.
+        const s = w.state();
+        s.pendingRemoval = ["left-thumb"];
+        w.setState(s);
+        const r = await w.verify();
+        expect(r.first).toMatchObject({ event: "started" });
+        expect(w.state().pendingRemoval).toEqual([]);
     });
 
     // Codex on #163 (05206f95): a passcode change while authorize was still
@@ -544,6 +595,8 @@ describe("cancelled while setting up", () => {
 // fprintd still listed the prints, went on to EnrollStart, and its error
 // path then released the next operation's claim.
 describe("fprintd: a cancelled operation never touches the reader again", () => {
+    // The clean-up waits for the call that is out (one at a time), so a
+    // late answer never lands on the next operation's claim.
     it("an enrolment cancelled during its set-up starts nothing and releases only its own claim", async () => {
         const f = fakeFprintd({ stages: 3 });
         const r = backends.createFprintdBackend({ bus: f.bus, user: "root" });
@@ -552,17 +605,19 @@ describe("fprintd: a cancelled operation never touches the reader again", () => 
         const h = r.enroll((e: Any) => events.push(e));
         await settle();
         expect(f.calls).toEqual(["Manager.GetDefaultDevice", "Claim(root)", "ListEnrolledFingers(root)"]);
-        await h.cancel();
+        let freed = false;
+        const done = h.cancel().then(() => { freed = true; });
+        await settle();
+        expect(freed).toBe(false, "the prints' list is still out");
+        f.finishList();
+        await done;
         expect(f.claimed).toBe(false);
-        // The next operation claims the reader.
+        expect(f.calls.filter((c) => c.startsWith("EnrollStart"))).toEqual([]);
+        // The next operation claims the reader, and keeps it.
         const v = r.verify(() => {});
         await settle();
         expect(f.operation).toBe("verify");
-        f.finishList();
-        await settle();
-        expect(f.calls.filter((c) => c.startsWith("EnrollStart"))).toEqual([]);
         expect(f.claimed).toBe(true, "the read's claim is still the read's");
-        expect(f.operation).toBe("verify");
         expect(events).toEqual([]);
         await v.cancel();
         expect(f.claimed).toBe(false);
@@ -581,6 +636,33 @@ describe("fprintd: a cancelled operation never touches the reader again", () => 
         await settle();
         expect(f.calls.filter((c) => c === "VerifyStart(any)").length).toBe(1);
         expect(f.claimed).toBe(false);
+    });
+
+    // Codex on #162 (4735156592): a cancel while VerifyStart was out, and
+    // VerifyStart failing before the cancel's Stop answered, settled the
+    // cancel at once: the next read then found the claim still held.
+    it("a start that fails during a cancel's Stop settles the cancel only once the claim is released", async () => {
+        const f = fakeFprintd({ prints: ["right-index-finger"] });
+        const r = backends.createFprintdBackend({ bus: f.bus, user: "root" });
+        f.holdStart();
+        const h = r.verify(() => {});
+        await settle();
+        expect(f.calls).toContain("VerifyStart(any)");
+        f.holdStop();
+        let freed = false;
+        const done = h.cancel().then(() => { freed = true; });
+        f.finishStart(Object.assign(new Error("Internal"), { type: "net.reactivated.Fprint.Error.Internal" }));
+        await settle();
+        expect(f.claimed).toBe(true);
+        expect(freed).toBe(false, "the reader is still claimed");
+        f.finishStopping();
+        await done;
+        expect(f.claimed).toBe(false);
+        expect(f.calls.filter((c) => c === "Release").length).toBe(1);
+        const v = r.verify(() => {});
+        await settle();
+        expect(f.operation).toBe("verify");
+        await v.cancel();
     });
 
     it("a removal that could not claim the reader releases nobody's claim", async () => {
