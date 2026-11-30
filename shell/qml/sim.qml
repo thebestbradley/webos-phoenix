@@ -295,6 +295,10 @@ Item {
                 tweaks: root.savedTweaks()
                 killSwitch: root.savedValue("device/killSwitch") === "on" ? "on" : "off"
                 killSwitchApplied: root.savedValue("device/killSwitchApplied")
+                // The language and region as last reported (system/localeInfo),
+                // as LunaSysMgr read localeInfo at boot (LocalePreferences.cpp:236-299):
+                // the shell starts in the device's language.
+                localeInfo: root.savedLocaleInfo()
                 reduceMotion: typeof simSettings !== "undefined" && !!simSettings && simSettings.value("accessibility/reduceMotion") === "1"
             }
         }
@@ -763,6 +767,17 @@ Item {
     function savedValue(key) {
         return typeof simSettings !== "undefined" && simSettings ? String(simSettings.value(key) || "") : "";
     }
+    // localeInfo as last reported (system/localeInfo), or null (en-US).
+    function savedLocaleInfo() {
+        if (typeof simSettings === "undefined" || !simSettings)
+            return null;
+        try {
+            var info = JSON.parse(simSettings.value("system/localeInfo") || "null");
+            return info && typeof info === "object" ? info : null;
+        } catch (e) {
+            return null;
+        }
+    }
 
     // Settings > Advanced as last reported (system/tweaks), or {} (the defaults).
     function savedTweaks() {
@@ -831,6 +846,8 @@ Item {
                 simSettings.setValue("system/tweaks", JSON.stringify(s.tweaks));
             if (s.reduceMotion !== undefined && typeof simSettings !== "undefined")
                 simSettings.setValue("accessibility/reduceMotion", s.reduceMotion ? "1" : "0");
+            if (s.localeInfo && typeof simSettings !== "undefined")
+                simSettings.setValue("system/localeInfo", JSON.stringify(s.localeInfo));
         }
     }
     Connections {

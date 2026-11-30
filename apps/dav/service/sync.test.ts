@@ -12,7 +12,7 @@
 
 import { createRequire } from "node:module";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import * as synckit from "@phoenix/synckit";
 import * as memdb from "@phoenix/synckit/src/test/memdb.js";
 import { loadCommonJs } from "../../shared/connector-kit/src/test-support";
@@ -301,5 +301,157 @@ describe.skipIf(!radicale.available())("servers without sync-collection (ctag an
         expect(vcard.toContact((await server.get("/alice/contacts/ada-1.vcf")).body).contact.note).toBe("Edited offline");
         expect(byGiven(ctx.db, "Bob")).toBeTruthy();
         expect(reports).toEqual([]);
+    });
+});
+
+// A 403 on an upload is read-only only when it says so (RFC 3744 7.1.1
+// DAV:need-privileges, or no precondition at all); a precondition about
+// the resource itself (RFC 4791 5.3.2.1, RFC 6352 6.3.2.1) refuses that
+// one item, and the collection stays writable.
+describe.skipIf(!radicale.available())("a 403 on an upload", () => {
+    const linker = (synckit as Any).linker;
+    const davError = (inner: string) => "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:error xmlns:D=\"DAV:\" " +
+        "xmlns:C=\"urn:ietf:params:xml:ns:caldav\" xmlns:R=\"urn:ietf:params:xml:ns:carddav\">" + inner + "</D:error>";
+    const NEED_PRIVILEGES = davError("<D:need-privileges><D:resource><D:href>/x</D:href><D:privilege><D:write-content/>" +
+        "</D:privilege></D:resource></D:need-privileges>");
+    // PUTs whose body matches `when` are answered 403 with `body`.
+    const refusing = (when: RegExp, body: string) => {
+        const inner = createRequest();
+        const seen: string[] = [];
+        const request = (req: Any) => {
+            if ((req.method === "PUT" || req.method === "DELETE") && when.test(req.body || "")) {
+                seen.push(req.url);
+                return Promise.resolve({ status: 403, headers: { "content-type": "text/xml; charset=utf-8" }, body });
+            }
+            return inner(req);
+        };
+        return { request, seen };
+    };
+    let server: Any;
+    afterEach(() => { if (server) server.stop(); server = null; });
+    // A server of its own with an address book and a calendar, and a
+    // device synced with it.
+    async function fresh(request: Any) {
+        server = await radicale.start();
+        await server.mkAddressbook("contacts", "Contacts");
+        await server.mkCalendar("calendar", "Personal");
+        await server.put("/alice/calendar/trip-1.ics", ICS_TRIP);
+        await server.put("/alice/contacts/ada-1.vcf", VCARD_ADA);
+        const ctx = setup(server, { request });
+        await ctx.svc.onCreate({ accountId: ACCOUNT, config: { serverUrl: server.url } });
+        expect((await ctx.svc.sync({ accountId: ACCOUNT })).stats).toMatchObject({ collections: 2, errors: [] });
+        return ctx;
+    }
+    const calendarOf = (ctx: Any) => live(ctx.db, "com.palm.calendar.dav:1")[0];
+    const collections = (ctx: Any) => live(ctx.db, "org.webosphoenix.dav.collection:1");
+    const newEvent = (ctx: Any, subject: string) => ctx.db.put([{ _kind: "com.palm.calendarevent.dav:1", accountId: ACCOUNT,
+        calendarId: calendarOf(ctx)._id, subject, dtstart: Date.UTC(2026, 10, 2, 14), dtend: Date.UTC(2026, 10, 2, 15), tzId: TZ, allDay: false }]);
+
+    it("CalDAV valid-calendar-data: that event alone is refused, kept on the device, and the calendar stays writable", async () => {
+        const r = refusing(/SUMMARY:Bad/, davError("<C:valid-calendar-data/>"));
+        const ctx = await fresh(r.request);
+        await newEvent(ctx, "Bad new");
+        await newEvent(ctx, "Good new");
+        const trip = events(ctx.db).find((e: Any) => e.subject === "Coastal trip");
+        await ctx.db.merge([{ _id: trip._id, subject: "Bad edit" }]);
+        const res = await ctx.svc.sync({ accountId: ACCOUNT });
+        expect(res.returnValue).toBe(true);
+        expect(r.seen).toHaveLength(2);
+        expect(res.stats).toMatchObject({ refused: 0, uploaded: { created: 1, modified: 0, deleted: 0 } });
+        expect(res.stats.errors).toHaveLength(2);
+        res.stats.errors.forEach((e: string) => expect(e).toMatch(/valid-calendar-data/));
+        // Nothing removed or undone, and the calendar still takes changes.
+        expect(events(ctx.db).map((e: Any) => e.subject).sort()).toEqual(["Bad edit", "Bad new", "Good new"]);
+        expect(calendarOf(ctx).isReadOnly).toBe(false);
+        collections(ctx).forEach((c: Any) => expect(c).toMatchObject({ readOnly: false }));
+        collections(ctx).forEach((c: Any) => expect(c.refusedWrites).toBeFalsy());
+        // Made valid, both go up on the next sync.
+        const bad = events(ctx.db).find((e: Any) => e.subject === "Bad new");
+        await ctx.db.merge([{ _id: bad._id, subject: "Fixed new" }, { _id: trip._id, subject: "Fixed edit" }]);
+        const again = await ctx.svc.sync({ accountId: ACCOUNT });
+        expect(again.stats).toMatchObject({ errors: [], refused: 0, uploaded: { created: 1, modified: 1, deleted: 0 } });
+        const onServer = await Promise.all((await server.list("/alice/calendar/"))
+            .map(async (h: string) => ical.toEvents((await server.get(new URL(h, server.url).pathname)).body, { localTz: TZ }).master.subject));
+        expect(onServer.sort()).toEqual(["Fixed edit", "Fixed new", "Good new"]);
+    });
+
+    for (const [what, body] of [["DAV:need-privileges", NEED_PRIVILEGES], ["a bare 403", ""]]) {
+        it("CalDAV " + what + ": the calendar is read-only, the new event removed", async () => {
+            const r = refusing(/SUMMARY:Mine/, body);
+            const ctx = await fresh(r.request);
+            await newEvent(ctx, "Mine");
+            const res = await ctx.svc.sync({ accountId: ACCOUNT });
+            expect(res.stats.refused).toBe(1);
+            expect(res.stats.errors.join("\n")).toMatch(/is read-only/);
+            expect(events(ctx.db).map((e: Any) => e.subject)).toEqual(["Coastal trip"]);
+            expect(calendarOf(ctx).isReadOnly).toBe(true);
+        });
+    }
+
+    it("CardDAV valid-address-data: that contact alone is refused and kept, and the address book stays writable", async () => {
+        const r = refusing(/FN:Bad /, davError("<R:valid-address-data/>"));
+        const ctx = await fresh(r.request);
+        await ctx.db.put([{ _kind: "com.palm.contact.dav:1", accountId: ACCOUNT, name: { givenName: "Bad", familyName: "Card" } },
+                          { _kind: "com.palm.contact.dav:1", accountId: ACCOUNT, name: { givenName: "Good", familyName: "Card" } }]);
+        const res = await ctx.svc.sync({ accountId: ACCOUNT });
+        expect(r.seen).toHaveLength(1);
+        expect(res.stats).toMatchObject({ refused: 0, contactsRemoved: 0, uploaded: { created: 1 } });
+        expect(res.stats.errors).toHaveLength(1);
+        expect(res.stats.errors[0]).toMatch(/valid-address-data/);
+        expect(contacts(ctx.db).map((c: Any) => c.name.givenName).sort()).toEqual(["Ada", "Bad", "Good"]);
+        collections(ctx).forEach((c: Any) => expect(c.readOnly || c.refusedWrites).toBeFalsy());
+        const bad = byGiven(ctx.db, "Bad");
+        await ctx.db.merge([{ _id: bad._id, name: { givenName: "Fixed", familyName: "Card" } }]);
+        const again = await ctx.svc.sync({ accountId: ACCOUNT });
+        expect(again.stats).toMatchObject({ errors: [], refused: 0, uploaded: { created: 1 } });
+        expect(await server.list("/alice/contacts/")).toHaveLength(3);
+    });
+
+    it("CardDAV need-privileges: the new contact is removed, and its person with it", async () => {
+        const r = refusing(/FN:Mine /, NEED_PRIVILEGES);
+        const ctx = await fresh(r.request);
+        const [{ id }] = await ctx.db.put([{ _kind: "com.palm.contact.dav:1", accountId: ACCOUNT, name: { givenName: "Mine", familyName: "Card" } }]);
+        // Made on the device: the Contacts app lists it as a person at once.
+        await linker.updatePersons(ctx.db, [id], []);
+        expect(persons(ctx.db).filter((p: Any) => p.contactIds.includes(id))).toHaveLength(1);
+        const res = await ctx.svc.sync({ accountId: ACCOUNT });
+        expect(res.stats).toMatchObject({ refused: 1, contactsRemoved: 1 });
+        expect(byGiven(ctx.db, "Mine")).toBeUndefined();
+        expect(persons(ctx.db).filter((p: Any) => p.contactIds.includes(id))).toEqual([]);
+        expect(persons(ctx.db).map((p: Any) => p.sortKey)).toEqual(["palmer\tada"]);
+    });
+});
+
+// A sync that fails while uploading (a fatal error: the connection lost)
+// still makes the persons of what it downloaded first: their etags and the
+// sync-token are saved, so the next sync would not bring them again.
+describe.skipIf(!radicale.available())("a sync that fails after downloading", () => {
+    let server: Any;
+    afterAll(() => server && server.stop());
+
+    it("links the contacts it downloaded before failing", async () => {
+        server = await radicale.start();
+        await server.mkAddressbook("contacts", "Contacts");
+        await server.mkCalendar("calendar", "Personal");
+        await server.put("/alice/contacts/ada-1.vcf", VCARD_ADA);
+        const inner = createRequest();
+        let down = true;
+        const request = (req: Any) => {
+            if (down && req.method === "PUT") {
+                const e: Any = new Error("socket hang up");
+                e.code = "ECONNRESET";
+                return Promise.reject(e);
+            }
+            return inner(req);
+        };
+        const ctx = setup(server, { request });
+        await ctx.svc.onCreate({ accountId: ACCOUNT, config: { serverUrl: server.url } });
+        await ctx.db.put([{ _kind: "com.palm.contact.dav:1", accountId: ACCOUNT, name: { givenName: "Carol", familyName: "Nguyen" } }]);
+        const failed = await ctx.svc.sync({ accountId: ACCOUNT });
+        expect(failed.returnValue).toBe(false);
+        expect(byGiven(ctx.db, "Ada")).toBeTruthy();
+        down = false;
+        expect((await ctx.svc.sync({ accountId: ACCOUNT })).stats).toMatchObject({ errors: [], uploaded: { created: 1 } });
+        expect(persons(ctx.db).map((p: Any) => p.sortKey).sort()).toEqual(["nguyen\tcarol", "palmer\tada"]);
     });
 });
