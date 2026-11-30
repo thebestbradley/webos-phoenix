@@ -4345,7 +4345,8 @@
      "marketplace.management"
     ],
     "listInstalled": [
-     "marketplace.management"
+     "marketplace.management",
+     "phoenix.packages.query"
     ],
     "refresh": [
      "marketplace.management"
@@ -5514,6 +5515,7 @@
     "phoenix.earbuds.management",
     "phoenix.earbuds.query",
     "phoenix.ongoing",
+    "phoenix.packages.query",
     "phoenix.shellhost.app",
     "phoenix.shellhost.shell",
     "phoenix.system.media",

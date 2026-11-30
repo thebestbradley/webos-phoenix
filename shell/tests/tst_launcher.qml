@@ -11,6 +11,7 @@ import QtTest
 import Phoenix.Shell
 import Phoenix.Sim
 import "../qml/Phoenix/Shell/LauncherLayout.js" as LauncherLayout
+import "../qml/Phoenix/Shell/AppKind.js" as AppKind
 
 Item {
     id: root
@@ -570,6 +571,205 @@ Item {
             mouseClick(findChild(shell, function(o) { return o.objectName === "deleteDialogRemove"; }));
             tryVerify(function() { return LauncherLayout.pageOf(shell.launcherLayout, "com.example.newapp") < 0; }, 1000);
             compare(windows.installInfo("com.example.newapp"), null);
+        }
+
+        // ---- The app's kind (AppKind.js; the owner, 30 November 2026) ---------------
+
+        function cellHighlight(id) {
+            var cell = cellOf(id);
+            return cell ? findChild(cell, function(o) { return o.objectName === "launcherFocusRing"; }) : null;
+        }
+        // Three apps of other kinds at the front of the first page: an
+        // Android app (Waydroid's id), a Linux program, a web app.
+        function addKinds() {
+            addEntry({ appId: "waydroid.org.fdroid.fdroid", title: "F-Droid", type: "android" });
+            addEntry({ appId: "org.example.terminal", title: "Terminal", type: "native" });
+            addEntry({ appId: "org.example.site", title: "Site", type: "web" });
+            var l = shell.launcherLayout;
+            l = LauncherLayout.move(l, "waydroid.org.fdroid.fdroid", 0, 0);
+            l = LauncherLayout.move(l, "org.example.terminal", 0, 1);
+            l = LauncherLayout.move(l, "org.example.site", 0, 2);
+            shell.setLauncherLayout(l);
+            tryVerify(function() { return cellOf("org.example.site") && cellOf("org.example.site").index === 2; }, 1000);
+        }
+        function removeKinds() {
+            ["waydroid.org.fdroid.fdroid", "org.example.terminal", "org.example.site"].forEach(removeEntry);
+        }
+
+        // The keyboard's ring, the pointer's hover and a finger's press on an
+        // icon are tinted by the app's kind (AppKind.TINTS); a Phoenix app
+        // keeps Phoenix's tint.
+        function test_highlightTintedByKind() {
+            addKinds();
+            var android = cellHighlight("waydroid.org.fdroid.fdroid");
+            var linux = cellHighlight("org.example.terminal");
+            var web = cellHighlight("org.example.site");
+            verify(android && linux && web);
+            compare(android.kind, "android");
+            compare(linux.kind, "native");
+            compare(web.kind, "web");
+            // The pointer off the icons (an earlier test may have left it on one).
+            mouseMove(shell, Theme.px(4), shell.height - Theme.px(4));
+            tryVerify(function() { return !android.hovered && !linux.hovered && !web.hovered; }, 1000);
+            verify(!android.visible && !linux.visible && !web.visible, "nothing highlighted at rest");
+
+            // The keyboard: the ring in Android's green, its edge drawn.
+            shell.forceActiveFocus();
+            keyClick(Qt.Key_Right);
+            compare(launcher.keyIndex, 0);
+            verify(android.visible && android.focused);
+            verify(Qt.colorEqual(android.border.color, "#3DDC84"), "the ring: " + android.border.color);
+            verify(Qt.colorEqual(android.color, Qt.rgba(0x3D / 255, 0xDC / 255, 0x84 / 255, 0.19)), "the fill: " + android.color);
+            keyClick(Qt.Key_Right);
+            verify(!android.visible);
+            verify(linux.focused && Qt.colorEqual(linux.border.color, "#E8C547"), "a Linux app's ring: " + linux.border.color);
+            launcher.keyIndex = -1;
+            verify(!linux.visible);
+
+            // The pointer: a faint fill in the app's tint, no edge.
+            var p = iconPoint(2);
+            mouseMove(shell, p.x, p.y);
+            tryCompare(web, "hovered", true, 1000);
+            verify(web.visible && !web.focused);
+            verify(Qt.colorEqual(web.color, Qt.rgba(0x2C / 255, 0x8C / 255, 0xE0 / 255, 0.14)), "the hover: " + web.color);
+            compare(web.border.width, 0);
+            verify(!linux.hovered && !android.hovered);
+            var q = iconPoint(1);
+            mouseMove(shell, q.x, q.y);
+            tryCompare(linux, "hovered", true, 1000);
+            verify(!web.hovered, "the hover follows the pointer");
+
+            // A press: stronger, until the hold opens the menu.
+            var a = iconPoint(0);
+            mouseMove(shell, a.x, a.y);
+            mousePress(shell, a.x, a.y);
+            tryCompare(android, "pressed", true, 1000);
+            verify(Qt.colorEqual(android.color, Qt.rgba(0x3D / 255, 0xDC / 255, 0x84 / 255, 0.31)), "the press: " + android.color);
+            tryCompare(iconMenu(), "open", true, 3000);
+            verify(!android.pressed, "the menu takes over from the press");
+            mouseRelease(shell, a.x, a.y);
+            iconMenu().open = false;
+
+            // A Phoenix app: Phoenix's ember.
+            removeKinds();
+            tryVerify(function() { return LauncherLayout.pageOf(shell.launcherLayout, "org.example.site") < 0; }, 1000);
+            var phoenix = cellHighlight("org.webosphoenix.phone");
+            verify(phoenix);
+            compare(phoenix.kind, "phoenix");
+            verify(Qt.colorEqual(phoenix.tint, "#F0702A"));
+            // A folder has no kind: the plain focus blue.
+            compare(AppKind.tint("", Theme.focusRing), Theme.focusRing);
+        }
+
+        // The icon menu's first line names the app's kind, beside a dot in
+        // its tint.
+        function test_iconMenuNamesTheKind() {
+            addKinds();
+            holdForMenu(iconPoint(0));
+            var header = findChild(iconMenu(), function(o) { return o.objectName === "iconMenuKind"; });
+            verify(header && header.visible);
+            compare(header.text, "Android app");
+            var dot = findChild(header, function(o) { return o.objectName === "iconMenuKindDot"; });
+            verify(Qt.colorEqual(dot.color, "#3DDC84"));
+            // Above the rows; the first row still opens with Move.
+            var first = menuRow(menuNames()[0]);
+            verify(first.mapToItem(header, 0, 0).y >= header.height, "the rows come under it");
+            compare(menuNames()[0], "move");
+            iconMenu().open = false;
+            tryCompare(iconMenu(), "visible", false, 1000);
+
+            var p = iconPoint(1);
+            mouseClick(shell, p.x, p.y, Qt.RightButton);
+            tryCompare(iconMenu(), "open", true, 1000);
+            compare(header.text, "Linux app");
+            iconMenu().open = false;
+            p = iconPoint(2);
+            mouseClick(shell, p.x, p.y, Qt.RightButton);
+            tryCompare(iconMenu(), "open", true, 1000);
+            compare(header.text, "Web app");
+            iconMenu().open = false;
+            removeKinds();
+
+            // A Phoenix app, from the dock too.
+            var dockId = shell.launcherLayout.dock[0];
+            verify(dockId.indexOf("org.webosphoenix.") === 0);
+            var r = dock.iconRect(0), dp = dock.mapToItem(shell, r.x + r.width / 2, r.y + r.height / 2);
+            mouseClick(shell, dp.x, dp.y, Qt.RightButton);
+            tryCompare(iconMenu(), "open", true, 1000);
+            compare(iconMenu().from, "dock");
+            compare(header.text, "Phoenix app");
+            iconMenu().open = false;
+        }
+
+        // The shell's own Just Type list (while the Just Type page is not
+        // up): a result row under the pointer or a finger takes the tint.
+        function test_justTypeResultTintedByKind() {
+            shell.startJustType("P");
+            var input = findChild(shell, function(o) { return o.objectName === "justTypeInput"; });
+            input.text = "Phone";
+            var results = findChild(shell, function(o) { return o.objectName === "justTypeResults"; });
+            tryVerify(function() { return results.count > 0; }, 1000);
+            var row = results.itemAt(0);
+            compare(row.model.appId, "org.webosphoenix.phone");
+            var h = findChild(row, function(o) { return o.objectName === "justTypeResultHighlight"; });
+            compare(h.kind, "phoenix");
+            var p = row.mapToItem(shell, row.width / 2, row.height / 2);
+            mouseMove(shell, p.x, p.y);
+            tryCompare(h, "hovered", true, 1000);
+            verify(h.visible && Qt.colorEqual(h.tint, "#F0702A"));
+            mouseMove(shell, p.x, shell.height - Theme.px(2));
+            tryCompare(h, "hovered", false, 1000);
+            shell.gestureBack();
+            tryVerify(function() { return !shell.justTypeOpen; }, 1000);
+        }
+
+        // A third party's classic Enyo app from the App Museum (its id not
+        // Palm's, its appinfo.json type "web"): the Marketplace's record of
+        // where it came from (listInstalled appKind "legacy") makes it a
+        // classic webOS app, in the launcher and its menu, once the shell
+        // has it (SimWindowSource.refreshInstalledKinds).
+        function test_marketplaceClassicAppIsClassic() {
+            addEntry({ appId: "com.example.classicnotes", title: "Classic Notes", type: "web" });
+            shell.setLauncherLayout(LauncherLayout.move(shell.launcherLayout, "com.example.classicnotes", 0, 0));
+            tryVerify(function() { return cellOf("com.example.classicnotes") && cellOf("com.example.classicnotes").index === 0; }, 1000);
+            compare(cellOf("com.example.classicnotes").kind, "web", "no record yet: by its files, a web app");
+            windows.applyInstalledKinds([{ id: "com.example.classicnotes", appKind: "legacy", kind: "classic" },
+                                         { id: "com.example.gone", appKind: "native" }]);
+            tryCompare(cellOf("com.example.classicnotes"), "kind", "legacy", 1000);
+            var h = cellHighlight("com.example.classicnotes");
+            verify(Qt.colorEqual(h.tint, "#B48CE6"));
+            holdForMenu(iconPoint(0));
+            var header = findChild(iconMenu(), function(o) { return o.objectName === "iconMenuKind"; });
+            compare(header.text, "Classic webOS app");
+            iconMenu().open = false;
+            // Removed through the Marketplace: its record goes with it.
+            windows.applyInstalledKinds([]);
+            tryCompare(cellOf("com.example.classicnotes"), "kind", "web", 1000);
+            removeEntry("com.example.classicnotes");
+        }
+
+        // The dock's keyboard ring and its hover take the app's tint too;
+        // the launcher button's ring stays the focus blue.
+        function test_dockHighlightTintedByKind() {
+            shell.gestureUp();   // the launcher closed: card view's dock
+            tryVerify(function() { return !shell.launcherOpen; }, 2000);
+            var ring = findChild(dock, function(o) { return o.objectName === "quickLaunchKeyFocus"; });
+            dock.keySlot = 0;
+            verify(ring.visible);
+            compare(ring.kind, "phoenix");
+            verify(Qt.colorEqual(ring.border.color, "#F0702A"));
+            dock.keySlot = dock.pinned.length;
+            compare(ring.kind, "");
+            verify(Qt.colorEqual(ring.border.color, Theme.focusRing));
+            dock.keySlot = -1;
+            verify(!ring.visible);
+            var hover = findChild(dock, function(o) { return o.objectName === "quickLaunchHighlight"; });
+            var r = dock.iconRect(0), dp = dock.mapToItem(shell, r.x + r.width / 2, r.y + r.height / 2);
+            mouseMove(shell, dp.x, dp.y);
+            tryCompare(hover, "hovered", true, 1000);
+            compare(hover.kind, "phoenix");
+            mouseMove(shell, dp.x, dp.y - shell.height / 2);
+            tryCompare(hover, "hovered", false, 1000);
         }
 
         // ---- The icon menu (docs/M6-PLAN.md F1) ------------------------------------
