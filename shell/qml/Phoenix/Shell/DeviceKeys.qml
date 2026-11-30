@@ -44,12 +44,18 @@
 //               system menu shows what it holds as held (not selectable,
 //               "by the switch"), Settings too (keysAndSwitch.held), the
 //               simulator's services refuse to undo it, and anything that
-//               still does is put back (_hold). Off: off again, as the
-//               ringer's silence ended with the switch up. The job changed while it
-//               is on: the old one undone and the new one done. At start the
-//               position is applied once the preferences are in; what the
-//               switch last did is kept (killSwitchApplied), so that a switch
-//               turned off while the device was off undoes it at boot.
+//               still does is put back (_hold). Off: what it held put back
+//               as it was before the switch (the owner, 30 November 2026):
+//               on records the setting first (killSwitchPrior), so Do Not
+//               Disturb or airplane mode already on stays on, one that was
+//               off goes off, as the ringer's silence ended with the switch
+//               up. The job changed while it is on: the old one put back
+//               and the new one done. At start the position is applied once
+//               the preferences are in; what the switch last did and what
+//               was there before are kept (killSwitchApplied,
+//               killSwitchPrior), so a restart while it is on still puts
+//               back the setting from before it, and a switch turned off
+//               while the device was off puts it back at boot.
 //
 // The keys reach the shell as key events known by their scan code (the
 // evdev code + 8: SystemKeys.scanCodes), the switch through phoenix-devices
@@ -70,7 +76,9 @@ Item {
 
     // The system status: killSwitch ("on", "off", "" not known yet),
     // deviceKeys (the preferences; deviceKeysReady once they are in),
-    // killSwitchApplied (what the switch did last), muted, airplaneMode.
+    // killSwitchApplied (what the switch did last), killSwitchPrior (the
+    // setting it turned on, as it was before: "on", "off", "" none),
+    // muted, airplaneMode.
     property var system: null
     property bool hasPromptKey: false
     property bool hasClicksKey: false
@@ -201,28 +209,62 @@ Item {
             system.airplaneMode = on;
         // "light": lightOff, from applied.
     }
+    // The setting a job turns on (the light is the shell's own: none).
+    function _setting(fn) {
+        if (fn === "dnd")
+            return system.muted === true;
+        if (fn === "airplane")
+            return system.airplaneMode === true;
+        return null;
+    }
+    // On: what the setting was before is recorded first
+    // (killSwitchPrior: "on", "off"; "" for the light, which changes no
+    // setting), kept across a restart with killSwitchApplied, then the
+    // job is done.
+    function _switchOn(fn) {
+        var was = _setting(fn);
+        var prior = was === null ? "" : (was ? "on" : "off");
+        if (system.killSwitchPrior !== prior)
+            system.killSwitchPrior = prior;
+        _effect(fn, true);
+    }
+    // Off: each setting put back as it was before the switch (the owner,
+    // 30 November 2026): one already on stays on. Not known ("": kept by
+    // a shell before the prior was recorded), it is undone, as before.
+    function _switchOff(fn) {
+        if (system.killSwitchPrior !== "on")
+            _effect(fn, false);
+        if (system.killSwitchPrior !== "")
+            system.killSwitchPrior = "";
+    }
     function _apply() {
         if (!ready)
             return;
         var want = killSwitchOn ? killSwitchFunction : "";
         if (!_started) {
             // At start: whatever the switch did before (killSwitchApplied)
-            // and is no longer wanted is undone; what is wanted is done,
-            // even if it seems so already (it is a state).
+            // and is no longer wanted is put back as it was
+            // (killSwitchPrior); what is wanted is done, even if it seems
+            // so already (it is a state). On at the last start too, the
+            // prior recorded then is kept: the setting now is the switch's.
             _started = true;
             var before = typeof system.killSwitchApplied === "string" && functions.indexOf(system.killSwitchApplied) >= 0
                 ? system.killSwitchApplied : "";
+            if (typeof system.killSwitchPrior !== "string" || ["on", "off", ""].indexOf(system.killSwitchPrior) < 0)
+                system.killSwitchPrior = "";
             if (before !== "" && before !== want)
-                _effect(before, false);
+                _switchOff(before);
             applied = want;
-            if (want !== "")
+            if (want !== "" && want === before)
                 _effect(want, true);
+            else if (want !== "")
+                _switchOn(want);
         } else if (want !== applied) {
             if (applied !== "")
-                _effect(applied, false);
+                _switchOff(applied);
             applied = want;
             if (want !== "")
-                _effect(want, true);
+                _switchOn(want);
         }
         if (system.killSwitchApplied !== applied)
             system.killSwitchApplied = applied;

@@ -295,6 +295,7 @@ Item {
                 tweaks: root.savedTweaks()
                 killSwitch: root.savedValue("device/killSwitch") === "on" ? "on" : "off"
                 killSwitchApplied: root.savedValue("device/killSwitchApplied")
+                killSwitchPrior: root.savedValue("device/killSwitchPrior")
                 // The language and region as last reported (system/localeInfo),
                 // as LunaSysMgr read localeInfo at boot (LocalePreferences.cpp:236-299):
                 // the shell starts in the device's language.
@@ -739,9 +740,10 @@ Item {
     }
 
     // The kill switch stays where it was left, as a switch does: its
-    // position and what the shell did with it (killSwitchApplied) are kept
-    // for the next start (device/killSwitch, device/killSwitchApplied), so a
-    // start applies the position (DeviceKeys) as a boot does.
+    // position, what the shell did with it (killSwitchApplied) and the
+    // setting as it was before (killSwitchPrior) are kept for the next start
+    // (device/killSwitch, device/killSwitchApplied, device/killSwitchPrior),
+    // so a start applies the position (DeviceKeys) as a boot does.
     function setKillSwitch(on) {
         status.killSwitch = on ? "on" : "off";
         if (typeof simSettings !== "undefined" && simSettings)
@@ -752,6 +754,10 @@ Item {
         function onKillSwitchAppliedChanged() {
             if (typeof simSettings !== "undefined" && simSettings)
                 simSettings.setValue("device/killSwitchApplied", status.killSwitchApplied);
+        }
+        function onKillSwitchPriorChanged() {
+            if (typeof simSettings !== "undefined" && simSettings)
+                simSettings.setValue("device/killSwitchPrior", status.killSwitchPrior);
         }
     }
     // The Communicator's Prompt Key and Clicks Key, pressed (down) or let go

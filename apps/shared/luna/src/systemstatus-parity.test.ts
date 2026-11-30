@@ -108,3 +108,29 @@ describe("the shell's state, simulator and device alike", () => {
         subs.forEach((s) => s.cancel());
     });
 });
+
+// What DeviceKeys keeps across a restart while the kill switch is on (what
+// it did, and the setting as it was before it, put back when it goes off:
+// the owner, 30 November 2026) is kept by the device's status and the
+// simulator's alike: the device as system preferences (LsmSystemStatus:
+// saved on each change, read at start before the switch is applied), the
+// simulator in its settings (sim.qml: device/<name>).
+describe("the kill switch's state across a restart, simulator and device alike", () => {
+    const read = (p: string) => fs.readFileSync(path.resolve(HERE, "../../../../shell/qml", p), "utf8");
+    const keys = read("Phoenix/Shell/DeviceKeys.qml");
+    const lsm = read("Phoenix/Lsm/LsmSystemStatus.qml");
+    const simStatus = read("Phoenix/Sim/SimSystemStatus.qml");
+    const sim = read("sim.qml");
+    for (const name of ["killSwitchApplied", "killSwitchPrior"]) {
+        it(name, () => {
+            expect(keys, "DeviceKeys keeps it").toMatch(new RegExp(`system\\.${name} = `));
+            expect(simStatus, "the simulator's status has it").toMatch(new RegExp(`property string ${name}:`));
+            expect(sim, "the simulator reads it at start").toContain(`${name}: root.savedValue("device/${name}")`);
+            expect(sim, "the simulator saves it").toContain(`simSettings.setValue("device/${name}", status.${name})`);
+            expect(lsm, "the device's status has it").toMatch(new RegExp(`property string ${name}:`));
+            expect(lsm, "the device saves it").toContain(`on${name[0].toUpperCase()}${name.slice(1)}Changed: _savePref("${name}", ${name})`);
+            expect(lsm, "the device asks for it at start").toMatch(new RegExp(`getPreferences[\\s\\S]*"${name}"|"${name}"[\\s\\S]*getPreferences`));
+            expect(lsm, "the device reads it at start").toContain(`status.${name} = r.${name};`);
+        });
+    }
+});

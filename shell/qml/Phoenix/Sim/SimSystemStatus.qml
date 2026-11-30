@@ -254,11 +254,14 @@ QtObject {
     // The Clicks Communicator's kill switch: "on", "off" (Device > Kill
     // Switch, Ctrl+F12; sim.qml keeps it for the next start, as a switch
     // stays where it was left). What the shell's DeviceKeys did with it
-    // last (killSwitchApplied: "", "dnd", "airplane", "light"), and the
+    // last (killSwitchApplied: "", "dnd", "airplane", "light") and the
+    // setting it turned on as it was before (killSwitchPrior: "on", "off",
+    // "" none; put back when it goes off), and the
     // preferences (deviceKeys; deviceKeysReady once the system UI's page
     // has reported them).
     property string killSwitch: "off"
     property string killSwitchApplied: ""
+    property string killSwitchPrior: ""
     property var deviceKeys: ({})
     property bool deviceKeysReady: false
     property string headset: "none"

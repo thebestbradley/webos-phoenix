@@ -484,17 +484,24 @@ In the simulator, tested; the device side is written and waits for units
   spare key most often does. An app or an action turns the screen on and
   opens over the unlocked device; locked, the lock screen is what shows.
 - **The kill switch:** a position, not a press. While it is on its job is
-  done; off, undone. Its job (`deviceKeys.killSwitch`): **Do Not Disturb**
+  done and held; off, the state from before it is put back (the owner,
+  30 November 2026): turning it on records the setting the job changes
+  first (`killSwitchPrior`), so Do Not Disturb or airplane mode that was
+  already on stays on when the switch goes off, and one that was off goes
+  off again, however often it is flipped. Its job (`deviceKeys.killSwitch`): **Do Not Disturb**
   (the default, the Pre's ringer switch: the sound muted through the same
   `system.muted` the system menu's Mute Sound sets, which the notification
   light's "dark with Do Not Disturb" now follows as well as the ringer
   switch), **airplane mode** (`system.airplaneMode`, the system menu's own
   row) or **the notification light off** (lane 2's
-  `NotificationLight.suppressed`). A new job chosen while it is on: the old
-  one undone, the new one done, at once. At boot the position is applied
-  once the preferences are in; what the switch last did is kept
-  (`killSwitchApplied`), so one turned off while the device was off undoes
-  it at boot. The effects of a job that arrives with the system service's
+  `NotificationLight.suppressed`; no setting changes, so nothing to
+  record). A new job chosen while it is on: the old one put back as it
+  was, the new one recorded and done, at once. At boot the position is
+  applied once the preferences are in; what the switch last did and the
+  setting before it are kept (`killSwitchApplied`, `killSwitchPrior`: the
+  device's system preferences, the simulator's settings), so a restart
+  while it is on still puts back the state from before it, and one turned
+  off while the device was off puts it back at boot. The effects of a job that arrives with the system service's
   report wait until that report is applied, or they would not be saved
   (found in the simulator: muted came back after the switch went off).
   `shell.fingerprintLockdown()` (lane 3) is not one of the jobs: Clicks

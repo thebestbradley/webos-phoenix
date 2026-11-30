@@ -318,6 +318,98 @@ Item {
             compare(d.keys.capabilities.held, "dnd", "Settings hears it is held");
         }
 
+        // The owner, 30 November 2026: turning the switch off restores the
+        // state from before it. Every job (Do Not Disturb, airplane mode,
+        // the light off) x its setting on or off before the switch: on, the
+        // job done and held (an undo refused, as before); off, each setting
+        // back as it was, again on a second flip; and a restart while it is
+        // on (a new device from what the last one kept) puts back the same.
+        function test_offRestoresThePriorState() {
+            // Every row runs; what went wrong is listed at the end.
+            var wrong = [];
+            function check(ok, what) { if (!ok) wrong.push(what); }
+            function setting(st, fx) {
+                return fx === "dnd" ? st.muted : fx === "airplane" ? st.airplaneMode : st.notificationLight.enabled;
+            }
+            function setSetting(st, fx, v) {
+                if (fx === "dnd") st.muted = v;
+                else if (fx === "airplane") st.airplaneMode = v;
+                else st.notificationLight = { enabled: v };
+            }
+            function onNow(d, fx, row) {
+                if (fx === "light") {
+                    check(d.keys.lightOff === true, row + ": the light off");
+                    return;
+                }
+                check(setting(d.status, fx) === true, row + ": on");
+                check(d.keys.held === fx, row + ": held");
+                // Undoing it while it holds stays refused.
+                setSetting(d.status, fx, false);
+                wait(50);
+                check(setting(d.status, fx) === true, row + ": an undo put back");
+            }
+            function offNow(d, fx, before, row) {
+                wait(50);
+                check(setting(d.status, fx) === before, row + ": as it was before the switch");
+                check(d.keys.applied === "" && d.keys.lightOff === false, row + ": nothing applied");
+                check(d.status.killSwitchApplied === "", row + ": nothing kept as applied");
+            }
+            ["dnd", "airplane", "light"].forEach(function (fx) {
+                [false, true].forEach(function (before) {
+                    var row = fx + ", " + (before ? "on" : "off") + " before the switch";
+                    // Flipped on and off, twice: the same each time.
+                    var d = device({ killSwitch: "off", deviceKeys: { killSwitch: fx } });
+                    setSetting(d.status, fx, before);
+                    d.status.deviceKeysReady = true;
+                    wait(0);
+                    for (var i = 1; i <= 2; i++) {
+                        var flip = row + ", flip " + i;
+                        d.status.killSwitch = "on";
+                        onNow(d, fx, flip);
+                        d.status.killSwitch = "off";
+                        offNow(d, fx, before, flip);
+                        setSetting(d.status, fx, before);
+                    }
+                    // A restart while it is on: the next start has what this
+                    // one kept (the position, the job, killSwitchApplied,
+                    // killSwitchPrior and the setting, held on).
+                    d.status.killSwitch = "on";
+                    var kept = { killSwitch: "on", deviceKeys: { killSwitch: fx },
+                                 killSwitchApplied: d.status.killSwitchApplied,
+                                 muted: d.status.muted, airplaneMode: d.status.airplaneMode,
+                                 notificationLight: d.status.notificationLight };
+                    if (d.status.killSwitchPrior !== undefined)
+                        kept.killSwitchPrior = d.status.killSwitchPrior;
+                    var e = device(kept);
+                    e.status.deviceKeysReady = true;
+                    wait(0);
+                    onNow(e, fx, row + ", after a restart");
+                    e.status.killSwitch = "off";
+                    offNow(e, fx, before, row + ", after a restart");
+                    // Turned off while the device was off: put back at start.
+                    kept.killSwitch = "off";
+                    var f = device(kept);
+                    f.status.deviceKeysReady = true;
+                    offNow(f, fx, before, row + ", off while the device was off");
+                });
+            });
+            compare(wrong, [], "the state from before the switch");
+        }
+        // The job changed while the switch is on: the old one put back as it
+        // was before the switch, the new one recorded and done.
+        function test_jobChangedRestoresTheOld() {
+            var d = device({ killSwitch: "off", muted: true, airplaneMode: false });
+            d.status.deviceKeysReady = true;
+            wait(0);
+            d.status.killSwitch = "on";
+            d.status.deviceKeys = { killSwitch: "airplane" };
+            tryCompare(d.status, "airplaneMode", true);
+            compare(d.status.muted, true, "Do Not Disturb was on before the switch: stays on");
+            d.status.killSwitch = "off";
+            compare(d.status.airplaneMode, false);
+            compare(d.status.muted, true);
+        }
+
         // ---- The Prompt Key ---------------------------------------------------------------
 
         function overlay() { return findChild(shell, "assistantOverlay"); }

@@ -242,13 +242,17 @@ QtObject {
     // reports "killswitch" down, "off" up; "" until it answers, or on a
     // device whose device.json has none). The shell's DeviceKeys applies
     // it once the preferences are in (deviceKeysReady): deviceKeys (Settings
-    // > Screen & Lock > Keys and Switch) and killSwitchApplied (what it
-    // did last, kept across a restart).
+    // > Screen & Lock > Keys and Switch), killSwitchApplied (what it did
+    // last) and killSwitchPrior (the setting it turned on, as it was
+    // before: "on", "off", "" none; put back when it goes off), both kept
+    // across a restart as system preferences.
     property string killSwitch: ""
     property var deviceKeys: ({})
     property bool deviceKeysReady: false
     property string killSwitchApplied: ""
     onKillSwitchAppliedChanged: _savePref("killSwitchApplied", killSwitchApplied)
+    property string killSwitchPrior: ""
+    onKillSwitchPriorChanged: _savePref("killSwitchPrior", killSwitchPrior)
     property string headset: "none"
     property int lightLevel: -1
     property int lightRegion: 0
@@ -580,7 +584,7 @@ QtObject {
                                                    "notificationtone", "systemSounds", "x_palm_virtualkeyboard_prefs",
                                                    "timeFormat", "showAlertsWhenLocked", "show3GForEvdo", "accessibility",
                                                    "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight",
-                                                   "deviceKeys", "killSwitchApplied"]);
+                                                   "deviceKeys", "killSwitchApplied", "killSwitchPrior"]);
         _call("luna://com.webos.service.systemservice/getPreferences", { keys: prefKeys }, function(r) {
             if (!r || r.returnValue === false)
                 return;
@@ -616,8 +620,10 @@ QtObject {
                 status.deviceKeys = r.deviceKeys;
             if (typeof r.killSwitchApplied === "string" && !status.deviceKeysReady)
                 status.killSwitchApplied = r.killSwitchApplied;
+            if (typeof r.killSwitchPrior === "string" && !status.deviceKeysReady)
+                status.killSwitchPrior = r.killSwitchPrior;
             // After this reply is applied, so that what DeviceKeys then
-            // does (killSwitchApplied, muted, airplaneMode) is saved.
+            // does (killSwitchApplied, killSwitchPrior, muted, airplaneMode) is saved.
             if (!status.deviceKeysReady)
                 Qt.callLater(function () { status.deviceKeysReady = true; });
         }, true);
