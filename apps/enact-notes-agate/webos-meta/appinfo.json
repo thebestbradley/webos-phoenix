@@ -11,6 +11,9 @@
     "extraLargeIcon": "icon-512x512.png",
     "iconColor": "#2f80ed",
     "uiRevision": 2,
+    "requiredPermissions": [
+        "database.operation"
+    ],
     "keywords": ["Notes", "Markdown", "Enact", "Agate"],
     "phoenix": {
         "//": "Temporary Enact demo (apps/enact-notes-agate/README.md). launcherTab 1 = Downloads; developer: only while Developer Mode is on (docs/APP-RUNTIME.md).",

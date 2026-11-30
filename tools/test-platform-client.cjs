@@ -50,6 +50,10 @@ const path = require("path");
 const zlib = require("zlib");
 
 const REPO = path.resolve(__dirname, "..");
+// The bus permissions (docs/SIM-PARITY.md): it turns Developer Mode on and off from the
+// Marketplace's page, as Settings would, calls that are the test's, not the app's, so the
+// app gets that group for them here.
+const BUS_GRANTS = {busGrants: {"org.webosphoenix.marketplace": ["phoenix.devmode.management"]}};
 // The services require("@phoenix/platform") as a device's node_modules has it.
 process.env.NODE_PATH = [path.join(REPO, "apps/node_modules")].concat((process.env.NODE_PATH || "").split(":").filter(Boolean)).join(":");
 require("module").Module._initPaths();
@@ -450,7 +454,7 @@ async function ui(P, control, servers) {
     const origin = `http://127.0.0.1:${port}`;
     // Installed apps go to a folder of their own (as a device's /media/cryptofs/apps).
     const installedDir = fs.mkdtempSync(path.join(os.tmpdir(), "phoenix-conf-installed-"));
-    const rootfs = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port), "--installed-dir", installedDir], { stdio: "ignore" });
+    const rootfs = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port), "--host-json", JSON.stringify(BUS_GRANTS), "--installed-dir", installedDir], { stdio: "ignore" });
     let browser;
     try {
         await until(async () => { try { return (await fetch(origin + "/apps.json")).ok; } catch (e) { return false; } }, 20000, "serve-rootfs");
@@ -491,6 +495,10 @@ async function ui(P, control, servers) {
 
         await page.goto(settings({ page: "account" }));
         await page.waitForSelector("[data-testid=account-sign-in]", { timeout: 15000 });
+        // Offered once the server's discovery says it has a sign-in page for
+        // this device (getStatus methods): the mock platform has.
+        await page.waitForSelector("[data-testid=account-sign-in-browser]", { timeout: 15000 }).catch(() => null);
+        check(await page.locator("[data-testid=account-sign-in-browser]").count() === 1, "Settings > Phoenix Account: Sign In on This Device, where the server offers it");
         await shot("5-account-signed-out");
         await page.click("[data-testid=account-sign-in]");
         await page.waitForSelector("[data-testid=account-code]", { timeout: 15000 });
@@ -519,6 +527,22 @@ async function ui(P, control, servers) {
         if (made.returnValue) await firstUseUi(browser, origin, control, servers, errors, made.name);
         check(errors.length === 0, "no page errors", errors.join("; "));
         await marketplaceUi(browser, origin, control, servers, errors);
+        // The device removed on the website (the mock's control stands in for
+        // its Disconnect): Settings, opened again, does not say "signed in";
+        // it says the device was signed out, and to sign in again.
+        if (!arg("--api")) {
+            await page.goto(settings({ page: "account" }));
+            await page.waitForSelector("[data-testid=account-email]", { timeout: 15000 });
+            const was = await luna("luna://org.webosphoenix.service.account/getStatus", {});
+            const d = await control("disconnect", { deviceId: was.device && was.device.id });
+            check(d.status === 200, "control: this device disconnected, as on the website");
+            await page.goto(settings({ page: "account" }));
+            await page.waitForSelector("[data-testid=account-signed-out]", { timeout: 20000 }).catch(() => null);
+            const note = await page.locator("[data-testid=account-error]").textContent().catch(() => "");
+            check(await page.locator("[data-testid=account-signed-out]").count() === 1 && /signed out from the website.*Sign in again/.test(note || ""),
+                  "Settings > Phoenix Account, opened after the device was removed on the website: signed out, and says why and what to do", note);
+            await shot("9-account-removed-on-the-website");
+        }
     } finally {
         if (browser) await browser.close();
         rootfs.kill();
