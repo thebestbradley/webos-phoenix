@@ -130,7 +130,12 @@ const AB_FILES: Record<string, string[]> = {
     accounts: ["data/phoenix/account/accounts.json", "data/phoenix/oauth/sealed.bin"],
     apps: ["data/overlay/media/upper/cryptofs/apps/usr/palm/applications/com.example.app/appinfo.json"],
     appData: ["data/overlay/var/upper/db/main/000001.ldb", "data/overlay/var/upper/lib/wam/Default/Cookies"],
-    passcode: ["data/phoenix/systemmanager/lock.json"],
+    // The passcode, and the fingerprints with it: the fingerprint service's
+    // names and ids (/var/lib/phoenix/biometric) and fprintd's prints,
+    // <its state directory>/<user>/<driver>/<device id>/<finger number>
+    // (fprintd's src/file_storage.c; see erase-at-boot.sh).
+    passcode: ["data/phoenix/systemmanager/lock.json", "data/phoenix/biometric/state.json",
+               "data/overlay/var/upper/lib/fprint/root/goodixmoc/0/7"],
     files: ["data/overlay/media/upper/internal/Pictures/kept.png", "data/overlay/media/upper/internal/.hidden"],
     language: ["data/overlay/var/upper/luna/preferences/systemprefs.db"],
     wallpaper: ["data/overlay/var/upper/luna/preferences/systemprefs.db"],
@@ -148,7 +153,8 @@ const PLAIN_FILES: Record<string, string[]> = {
     accounts: ["var/lib/phoenix/account/accounts.json"],
     apps: ["media/cryptofs/apps/usr/palm/applications/com.example.app/appinfo.json"],
     appData: ["var/db/main/000001.ldb", "var/lib/wam/Default/Cookies"],
-    passcode: ["var/lib/phoenix/systemmanager/lock.json"],
+    passcode: ["var/lib/phoenix/systemmanager/lock.json", "var/lib/phoenix/biometric/state.json",
+               "var/lib/fprint/root/goodixmoc/0/7"],
     files: ["media/internal/Pictures/kept.png"],
     language: ["var/luna/preferences/systemprefs.db"],
     wallpaper: ["var/luna/preferences/systemprefs.db"],
@@ -274,9 +280,13 @@ describe("org.webosphoenix.service.reset: what each level clears and keeps", () 
                     // No flag: the boot leaves everything.
                     expect(bootErase(root)).toBe("");
                 }
+                // A store is kept whole or cleared whole: one of its files
+                // left behind ("P") is a failure (fprintd's prints, left by
+                // an erase that took the passcode).
                 const got = STORES.map((store) => {
-                    const held = onBus[store](d.state) && files[store].every((f) => exists(root, f));
-                    return held ? "K" : "C";
+                    const there = files[store].map((f) => exists(root, f));
+                    if (there.some(Boolean) && !there.every(Boolean)) return "P";
+                    return onBus[store](d.state) && there.every(Boolean) ? "K" : "C";
                 });
                 expect(got.join(" ")).toBe(row.split(/\s+/).join(" "));
             });
@@ -522,6 +532,46 @@ describe("org.webosphoenix.service.reset: the erase at boot", () => {
         expect(fs.readdirSync(path.join(root, "data/overlay/var/work"))).toEqual([]);
         expect(fs.readdirSync(path.join(root, "data/phoenix"))).toEqual(["updates"]);
         expect(exists(root, "data/rauc/central.raucs")).toBe(true);
+    });
+});
+
+describe("org.webosphoenix.service.reset: the fingerprints", () => {
+    let root: string;
+    beforeEach(() => { root = fs.mkdtempSync(path.join(os.tmpdir(), "reset-fprint-")); });
+    afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
+
+    // fprintd's prints for two fingers of Phoenix's user (backends.js: root),
+    // and the fingerprint service's names for them.
+    const PRINTS = ["lib/fprint/root/goodixmoc/0/7", "lib/fprint/root/goodixmoc/0/2", "lib/phoenix/biometric/state.json"];
+    const where = (layout: string, f: string) =>
+        layout === "A/B" ? (f.startsWith("lib/phoenix/") ? "data/phoenix/" + f.slice(12) : "data/overlay/var/upper/" + f) : "var/" + f;
+
+    for (const layout of ["A/B", "plain root"]) {
+        for (const method of ["eraseUserData", "fullErase"]) {
+            it(`${method} removes the enrolled fingerprints, fprintd's folder with them (${layout})`, async () => {
+                const d = device();
+                for (const f of PRINTS) plant(root, { p: [where(layout, f)] });
+                await d.run(method);
+                const flag = layout === "A/B" ? "data/phoenix/reset/pending" : "var/lib/phoenix/reset/pending";
+                fs.mkdirSync(path.dirname(path.join(root, flag)), { recursive: true });
+                fs.writeFileSync(path.join(root, flag), d.flags[0] + "\n");
+                bootErase(root);
+                for (const f of PRINTS) expect(exists(root, where(layout, f)), where(layout, f)).toBe(false);
+                if (layout === "plain root") {
+                    // fprintd's state directory itself stays (its unit's
+                    // StateDirectory=, mode 0700), empty.
+                    expect(fs.readdirSync(path.join(root, "var/lib/fprint"))).toEqual([]);
+                }
+            });
+        }
+    }
+
+    it("Reset All Settings keeps them, as iOS keeps Touch ID's", async () => {
+        const d = device();
+        for (const f of PRINTS) plant(root, { p: [where("plain root", f)] });
+        expect(await d.run("resetSettings")).toMatchObject({ returnValue: true, restarting: false });
+        expect(bootErase(root)).toBe("");
+        for (const f of PRINTS) expect(exists(root, where("plain root", f))).toBe(true);
     });
 });
 
