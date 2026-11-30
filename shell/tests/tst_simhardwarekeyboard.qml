@@ -11,6 +11,7 @@
 
 import QtQuick
 import QtTest
+import Phoenix.Native
 import Phoenix.Shell
 import Phoenix.Sim
 
@@ -120,6 +121,79 @@ Item {
         // latches unless sticky keys are on.
         function test_noBuiltInNoLatch() {
             compare(shell.keyboardAccess.latchingModifiers, 0);
+        }
+
+        // Every key of every layout in every modifier state, against the
+        // layout's own table (a German or French keyboard's legends; not
+        // KeyboardAccess's): each US key position typed plain, after a
+        // latched Shift, with Shift locked, with Shift held (the keyboard
+        // sending its shifted US character, as xkb does), and on a
+        // keyboard with an Orange key, after a latched Orange and with it
+        // held (its alternate). AZERTY's comma (the US M key) after a
+        // latched Shift typed "," for "?".
+        readonly property string usKeys: "`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./"
+        readonly property string usShifted: "~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>?"
+        readonly property var layoutTables: {"qwerty": ["`1234567890-=qwertyuiop[]\\asdfghjkl;'zxcvbnm,./", "~!@#$%^&*()_+QWERTYUIOP{}|ASDFGHJKL:\"ZXCVBNM<>?"], "qwertz": ["^1234567890ß´qwertzuiopü+#asdfghjklöäyxcvbnm,.-", "°!\"§$%&/()=?`QWERTZUIOPÜ*'ASDFGHJKLÖÄYXCVBNM;:_"], "azerty": ["²&é\"'(-è_çà)=azertyuiop^$*qsdfghjklmùwxcvbn,;:!", "²1234567890°+AZERTYUIOP¨£µQSDFGHJKLM%WXCVBN?./§"]}
+        function hwKey(key, mods, text) {
+            KeyInjector.sendHardwareKey(shell, true, key, mods, text);
+            KeyInjector.sendHardwareKey(shell, false, key, mods, text);
+        }
+        function typed(f) {
+            field.text = "";
+            f();
+            return field.text;
+        }
+        function modifierMatrix(orange) {
+            var a = shell.keyboardAccess;
+            var failures = [];
+            for (var layout in layoutTables) {
+                status.hardwareKeyboardPrefs = { layout: layout, remap: {} };
+                var plain = layoutTables[layout][0], shifted = layoutTables[layout][1];
+                for (var i = 0; i < usKeys.length; ++i) {
+                    var c = usKeys[i], sc = usShifted[i];
+                    var key = c.toUpperCase().charCodeAt(0), skey = sc.toUpperCase().charCodeAt(0);
+                    var want = { plain: plain[i], latched: shifted[i], locked: shifted[i], held: shifted[i] };
+                    var got = {
+                        plain: typed(function () { hwKey(key, 0, c); }),
+                        latched: typed(function () { hwKey(Qt.Key_Shift, 0, ""); hwKey(key, 0, c); }),
+                        locked: typed(function () {
+                            hwKey(Qt.Key_Shift, 0, ""); hwKey(Qt.Key_Shift, 0, "");
+                            hwKey(key, 0, c);
+                            hwKey(Qt.Key_Shift, 0, "");
+                        }),
+                        held: typed(function () {
+                            KeyInjector.sendHardwareKey(shell, true, Qt.Key_Shift, 0, "");
+                            hwKey(skey, Qt.ShiftModifier, sc);
+                            KeyInjector.sendHardwareKey(shell, false, Qt.Key_Shift, Qt.ShiftModifier, "");
+                        })
+                    };
+                    var alt = orange ? kb.alternates[plain[i].toLowerCase()] : undefined;
+                    if (alt !== undefined) {
+                        want.orangeLatched = want.orangeHeld = alt;
+                        got.orangeLatched = typed(function () { hwKey(Qt.Key_Alt, 0, ""); hwKey(key, 0, c); });
+                        got.orangeHeld = typed(function () {
+                            KeyInjector.sendHardwareKey(shell, true, Qt.Key_Alt, 0, "");
+                            hwKey(key, Qt.AltModifier, c);
+                            KeyInjector.sendHardwareKey(shell, false, Qt.Key_Alt, Qt.AltModifier, "");
+                        });
+                    }
+                    for (var state in want)
+                        if (got[state] !== want[state])
+                            failures.push(layout + " US '" + c + "' " + state + ": " + JSON.stringify(got[state]) + " for " + JSON.stringify(want[state]));
+                    if (a.latchedModifiers || a.lockedModifiers || a.keysDown)
+                        failures.push(layout + " US '" + c + "': left latched " + a.latchedModifiers + ", locked " + a.lockedModifiers + ", keys down " + a.keysDown);
+                }
+            }
+            compare(failures.join("\n"), "");
+        }
+        function test_modifierMatrixClicks() {
+            shell.deviceKeyboard = { builtIn: true, orangeKey: "alt", symKey: "", alternates: kb.alternates };
+            modifierMatrix(true);
+        }
+        function test_modifierMatrixMinimalPhone() {
+            shell.deviceKeyboard = { builtIn: true, orangeKey: "", symKey: "", alternates: {} };
+            kb.orange = false;
+            modifierMatrix(false);
         }
 
         function test_qwerty() { typesItsLabels("qwerty"); }

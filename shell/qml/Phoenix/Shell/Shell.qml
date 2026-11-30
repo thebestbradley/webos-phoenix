@@ -1842,7 +1842,16 @@ FocusScope {
         // (KeyboardShortcuts.js; Settings > Text Assist > Hardware keyboard).
         readonly property var captureChords: [{ key: Qt.Key_P, modifiers: Qt.ControlModifier | Qt.AltModifier },
                                               { key: Qt.Key_P, modifiers: Qt.MetaModifier | Qt.AltModifier }]
-        readonly property var shortcuts: KeyboardShortcuts.scheme(shell.keyboardShortcuts)
+        // Not a chord of the Orange key alone, on a keyboard whose Orange is
+        // a modifier (the Clicks Communicator's 123 key is Alt): Orange
+        // held with a key types that key's Orange character, as the Pre's
+        // did (Orange+N is ",", not Alt+N's notifications).
+        readonly property var shortcuts: {
+            var orange = shell.deviceKeyboard.builtIn ? shell._modifierMask(shell.deviceKeyboard.orangeKey) : 0;
+            return KeyboardShortcuts.scheme(shell.keyboardShortcuts).filter(function (s) {
+                return !orange || s.modifiers !== orange;
+            });
+        }
         // With the gesture area held (the meta key), C, X, V and A are the
         // Edit commands (MetaKeyManager::handleEvent).
         readonly property var metaChords: [{ key: Qt.Key_C, modifiers: 0, action: "copy" },
@@ -4337,6 +4346,7 @@ FocusScope {
         id: shortcutSheet
         z: 99997
         scheme: shell.keyboardShortcuts
+        shortcuts: systemKeys.shortcuts
         anchors.centerIn: parent
     }
 

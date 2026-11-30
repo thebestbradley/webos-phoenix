@@ -45,6 +45,7 @@ void KeyboardAccess::letGoOfHeldKeys()
     m_symAlone = false;
     m_suppressed.clear();
     m_shiftedAs.clear();
+    m_shiftedSent.clear();
     const bool mods = m_physicalMods != Qt::KeyboardModifiers();
     m_physicalMods = {};
     if (mods)
@@ -228,11 +229,7 @@ void KeyboardAccess::send(QWindow *window, QEvent::Type type, int key, Qt::Keybo
 {
     if (!window)
         return;
-    QString t = text;
-    // A latched Shift capitalises the letter as a held one would.
-    if ((mods & Qt::ShiftModifier) && t.size() == 1 && t.at(0).isLetter())
-        t = t.toUpper();
-    QKeyEvent ev(type, key, mods, scanCode, virtualKey, nativeMods, t, autoRepeat);
+    QKeyEvent ev(type, key, mods, scanCode, virtualKey, nativeMods, text, autoRepeat);
     ++m_sending;
     QCoreApplication::sendEvent(window, &ev);
     --m_sending;
@@ -271,6 +268,12 @@ bool KeyboardAccess::deliverPress(QWindow *window, QKeyEvent *key)
                 alternate = true;
             }
         }
+        // A latched Shift the key was not shifted for (eventFilter: with
+        // Orange, Ctrl or Meta in effect) capitalises a letter, as a held
+        // one would.
+        if (!alternate && (extra & Qt::ShiftModifier) && !(key->modifiers() & Qt::ShiftModifier)
+            && !m_shiftedSent.contains(code) && text.size() == 1 && text.at(0).isLetter())
+            text = text.toUpper();
         if (extra || alternate) {
             send(window, QEvent::KeyPress, sendKey, mods, text, false,
                  key->nativeScanCode(), key->nativeVirtualKey(), key->nativeModifiers());
@@ -584,31 +587,38 @@ bool KeyboardAccess::eventFilter(QObject *watched, QEvent *event)
     QString text = key->text();
     bool changed = false;
     // A latched or locked Shift, as a held one: the key's shifted
-    // character, not only a letter's capital (send()), in the layout
-    // (sticky Shift then 1 is "!"; the keyboard sent "1", not knowing of
-    // the latch). Not with Orange, Ctrl or Meta in effect: Orange types the
-    // key's alternate (deliverPress) and a shortcut keeps its key. The
-    // release is sent as the press was.
+    // character in the layout, for every key (sticky Shift then 1 is "!";
+    // AZERTY's comma, the US M key, is "?"): the keyboard sent the key
+    // unshifted, not knowing of the latch, and the layout below would
+    // translate it unshifted. Not with Orange, Ctrl or Meta in effect:
+    // Orange types the key's alternate (deliverPress) and a shortcut keeps
+    // its key. The release is sent as the press was.
     bool shifted = false;
     if (m_shiftedAs.contains(code)) {
         const QPair<int, QString> as = m_shiftedAs.value(code);
-        if (!press && !key->isAutoRepeat())
+        if (!press && !key->isAutoRepeat()) {
             m_shiftedAs.remove(code);
+            m_shiftedSent.remove(as.first);
+        }
         code = as.first;
         text = as.second;
         shifted = changed = true;
-    } else if (press && !key->isAutoRepeat() && !isModifierKey(code) && text.size() == 1 && !text.at(0).isLetter()
+    } else if (press && !key->isAutoRepeat() && !isModifierKey(code) && text.size() == 1
                && ((m_latched | m_locked) & Qt::ShiftModifier) && !(mods & Qt::ShiftModifier)
                && !((mods | m_latched | m_locked) & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
         int k = code;
         QString t = text;
-        if (m_layout == QLatin1String("auto") || !translate(m_layout, code, true, &k, &t)) {
+        // (A key the layout has: its shifted character, even where that is
+        // the US one's unshifted, as AZERTY's digits.)
+        const bool inLayout = m_layout != QLatin1String("auto") && translate(m_layout, code, true, &k, &t);
+        if (!inLayout) {
             const QChar c = usShifted(text.at(0));
             t = QString(c);
-            k = c.unicode();
+            k = c.isLetter() && c.toUpper().unicode() < 0x100 ? c.toUpper().unicode() : c.unicode();
         }
-        if (t != text) {
+        if (inLayout || t != text) {
             m_shiftedAs.insert(code, qMakePair(k, t));
+            m_shiftedSent.insert(k);
             code = k;
             text = t;
             shifted = changed = true;
