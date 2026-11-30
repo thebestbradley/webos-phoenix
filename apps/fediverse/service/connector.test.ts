@@ -16,6 +16,7 @@ import * as fs from "node:fs";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import * as nodeCrypto from "node:crypto";
 import * as nodeHttp from "node:http";
+import * as nodeNet from "node:net";
 import * as nodePath from "node:path";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
@@ -28,6 +29,7 @@ import * as memdb from "@phoenix/synckit/src/test/memdb.js";
 
 const require = createRequire(__filename);
 const { createFakeMastodon } = require("./test/fake-mastodon.cjs");
+const { freeFixedPort } = require("../../../services/oauth/test/fixed-port.cjs");
 const oauthLib = require("../../../services/oauth/oauthservice.js");
 const deviceOAuth = require("../../../services/oauth/device.js");
 const fediverse = loadCommonJs(join(__dirname, "connector.js"));
@@ -69,10 +71,11 @@ describe("conformance: the Fediverse account", () => {
 // The device's way (services/oauth/device.js): the Sign In card, played by
 // a user who presses "Authorize" on the server's page, the redirect
 // answered by the loopback listener on 127.0.0.1 (the fixed port: the
-// Fediverse registers its redirect exactly), the token sealed on disk.
-function onDevice(server: any, sheetSeen: string[], isDenied: () => boolean) {
+// Fediverse registers its redirect exactly; fixed-port.cjs picks it), the
+// token sealed on disk.
+async function onDevice(server: any, sheetSeen: string[], isDenied: () => boolean) {
     const dir = mkdtempSync(join(tmpdir(), "phoenix-fedi-oauth-"));
-    const fixedPort = 41000 + Math.floor(Math.random() * 8000);
+    const fixedPort = await freeFixedPort(nodeNet);
     const answers: number[] = [];
     const dev = deviceOAuth.createDeviceOAuth({
         request: (r: any) => server.request(r), fs, path: nodePath, crypto: nodeCrypto, http: nodeHttp, dir, fixedPort,
@@ -109,7 +112,7 @@ async function world(opts: { device?: boolean } = {}) {
     // The OAuth service, its sheet a user who presses "Authorize" on the server's page.
     const sheetSeen: string[] = [];
     let deny = false;
-    const device = opts.device ? onDevice(server, sheetSeen, () => deny) : null;
+    const device = opts.device ? await onDevice(server, sheetSeen, () => deny) : null;
     const oauth = device ? device.methods : oauthLib.createOAuthService({
         request: (r: any) => server.request(r),
         keystore: { get: async (k: string) => keys[k], put: async (k: string, v: any) => { keys[k] = v; }, del: async (k: string) => { delete keys[k]; } },

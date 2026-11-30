@@ -122,7 +122,7 @@ its backend when hardware arrives.
   gestures.
 
 **Built (29 November 2026, `cloud/clicks-keyboard`).** In the simulator,
-tested; the device side is written and waits for units (GAPS V10).
+tested; the device side is written and waits for units (GAPS V11).
 
 - **The profile:** `--device clicks-communicator`
   (`meta-phoenix/recipes-phoenix/phoenix-device-config/files/`,

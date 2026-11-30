@@ -149,6 +149,11 @@ QtObject {
     property string notificationtone: "/usr/palm/sounds/notification.wav"
     // The clock's format (system preference timeFormat "HH24").
     property bool twentyFourHour: false
+    // The device's language and region: the settings service's localeInfo
+    // ({locales: {UI, FMT}, clock, timezone}) as the runtime's simulated
+    // com.webos.settingsservice keeps it (Settings > Language & Region,
+    // First Use); null until a page reports it (en-US, LocaleFormat.js).
+    property var localeInfo: null
     // Settings > Screen & Lock: "Turn off after" (seconds) and "Lock after"
     // (seconds locked before the passcode is asked for; 0 at once).
     property int screenTimeout: 60
@@ -174,6 +179,13 @@ QtObject {
     // Settings > Accessibility "Reduce motion" (system preference
     // accessibility.reduceMotion): the shell's animations (Theme.reduceMotion).
     property bool reduceMotion: false
+    // ... Text size (accessibility.textSize, a percentage), Bold text and
+    // High contrast: the shell's text and colours (Theme.textSize,
+    // boldText, highContrast), as the runtime's applyAccessibilityToPage
+    // gives them to the web apps.
+    property int textSize: 100
+    property bool boldText: false
+    property bool highContrast: false
     // Settings > Accessibility > Keyboard (the runtime's keyboardAccess):
     // {stickyKeys, slowKeys, bounceKeys (ms, 0 off), customRepeat,
     // repeatDelay, repeatInterval}.
@@ -443,11 +455,11 @@ QtObject {
 
     // Apply a "systemStatus" report from the web runtime: wifiEnabled,
     // wifiConnected, wifiBars, bluetoothOn, airplaneMode, brightness
-    // (0-100), rotationLocked, muted, timeFormat, showAlertsWhenLocked,
+    // (0-100), rotationLocked, muted, timeFormat, localeInfo, showAlertsWhenLocked,
     // screenTimeout, lockTimeout, advancedGestures, appRelaunch, keyboardShortcuts,
     // volume, streams, systemSounds, tapSounds, textAssist, keyboards,
     // keyboard, keyboardSize, ringtone, alerttone,
-    // notificationtone, callForwarding, reduceMotion, keyboardAccess, tweaks, browser, proxy,
+    // notificationtone, callForwarding, reduceMotion, textSize, boldText, highContrast, keyboardAccess, tweaks, browser, proxy,
     // vpnProfiles, exhibitionApps, devMode, devModeUnlocked, dockModeSound, exhibition {enabled,
     // startAfter, nightMode, nightStart, nightEnd}, dockWallpaperUrl,
     // automaticBrightness, displayOnWhenConnected, earbuds.
@@ -483,6 +495,9 @@ QtObject {
             callForwarding = !!s.callForwarding;
         if (s.timeFormat !== undefined)
             twentyFourHour = s.timeFormat === "HH24";
+        if (s.localeInfo && typeof s.localeInfo === "object"
+                && JSON.stringify(s.localeInfo) !== JSON.stringify(localeInfo))
+            localeInfo = s.localeInfo;
         if (s.showAlertsWhenLocked !== undefined)
             showAlertsWhenLocked = !!s.showAlertsWhenLocked;
         if (s.lockScreenPreviews !== undefined)
@@ -531,6 +546,12 @@ QtObject {
             notificationtone = s.notificationtone;
         if (s.reduceMotion !== undefined)
             reduceMotion = !!s.reduceMotion;
+        if (typeof s.textSize === "number" && isFinite(s.textSize))
+            textSize = Math.round(s.textSize);
+        if (s.boldText !== undefined)
+            boldText = !!s.boldText;
+        if (s.highContrast !== undefined)
+            highContrast = !!s.highContrast;
         if (s.keyboardAccess !== undefined)
             keyboardAccess = s.keyboardAccess || ({});
         if (s.tweaks !== undefined && s.tweaks !== null)

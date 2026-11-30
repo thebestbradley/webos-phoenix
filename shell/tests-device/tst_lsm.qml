@@ -140,7 +140,7 @@ Item {
         // An app's text field, from the compositor's input method: the shell
         // hears of it as of a page's field in the simulator (inputFocusChanged),
         // and the key surface's arrows go to its surface with their keycodes,
-        // a Shift held around them (GAPS V10).
+        // a Shift held around them (GAPS V11).
         function test_appTextFieldAndCursorKeys() {
             var notes = wam("org.webosphoenix.notes");
             var n = windows._adopt(notes);

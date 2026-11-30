@@ -1792,7 +1792,9 @@ Verizon Pixels) cannot be unlocked and are out.
   nothing; the `torchd` stub is resolved too), then
   `scripts/packageconfig-check.py`, which checks that every `PACKAGECONFIG`
   option `meta-phoenix` asks for exists in its recipe (OE checks that only in
-  `do_configure`, hours into a build). Nothing
+  `do_configure`, hours into a build), and `scripts/clang-tune-check.py`, which
+  checks that webOS's clang-built recipes get a `-mcpu` clang accepts (a
+  big.LITTLE tune's does not: `meta-phoenix/classes/phoenix-clang-tune.bbclass`). Nothing
   is fetched (`BB_NO_NETWORK`) or built. Each machine adds about 300 MB
   and about 12 minutes on 4 cores. The build directory is
   `${TMPDIR:-/tmp}/webos-phoenix-parse` unless `PHOENIX_PARSE_DIR` says

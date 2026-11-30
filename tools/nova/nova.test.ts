@@ -14,7 +14,7 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const require = createRequire(import.meta.url);
@@ -179,17 +179,73 @@ function checkout(dir: string) {
     w("apps/demo/app.js", "// the app\n");
     w("shell/qml/Phoenix/Shell/Card.qml", "Item {}\n");
     w("shell/assets/images/dot.png", "PNG\n");
-    for (const args of [["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "image"]]) {
-        spawnSync("git", ["-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.org"].concat(args));
-    }
+    // No auto-maintenance: since git 2.47 a commit starts it as a detached
+    // background process (maintenance.autoDetach), which writes to .git
+    // after git has returned. Set in the repository's config too, so a
+    // later commit there stays quiet as well.
+    git(dir, "init", "-q");
+    git(dir, "config", "maintenance.auto", "false");
+    git(dir, "config", "gc.auto", "0");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "image");
 }
+
+function git(dir: string, ...args: string[]) {
+    const r = spawnSync("git", ["-C", dir, "-c", "user.name=test", "-c", "user.email=test@example.org",
+                                "-c", "maintenance.auto=false", "-c", "gc.auto=0"].concat(args), { encoding: "utf8" });
+    if (r.status !== 0) throw new Error("git " + args.join(" ") + ": " + r.stderr);
+    return r.stdout;
+}
+
+// The copy with changes: what nova push -d sim is given as --repo. A clone,
+// not a copy of the image's live .git: --no-local fetches over git's own
+// protocol instead of walking .git/objects, so whatever else writes there
+// (a background process, a lock file) cannot break it.
+function workCopy(image: string, work: string) {
+    const r = spawnSync("git", ["-c", "maintenance.auto=false", "-c", "gc.auto=0", "clone", "-q", "--no-local", image, work], { encoding: "utf8" });
+    if (r.status !== 0) throw new Error("git clone: " + r.stderr);
+}
+
+describe("the test checkout", () => {
+    // git 2.47 and later start auto-maintenance in the background after a
+    // commit (maintenance.autoDetach); it makes and removes
+    // .git/objects/maintenance.lock after git has returned, so copying that
+    // .git could fail with ENOENT (CI's git 2.56, PR #148).
+    it("turns off git's auto-maintenance, so nothing writes to .git once git returns", () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nova-checkout-"));
+        checkout(dir);
+        const get = (key: string) => spawnSync("git", ["-C", dir, "config", "--get", key], { encoding: "utf8" }).stdout.trim();
+        expect([get("maintenance.auto"), get("gc.auto")]).toEqual(["false", "0"]);
+        fs.rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("copies the work tree while something else writes to the image's .git", async () => {
+        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nova-copy-"));
+        const image = path.join(tmp, "image");
+        checkout(image);
+        // A stand-in for git's background maintenance: its lock file comes and goes.
+        const lock = path.join(image, ".git/objects/maintenance.lock");
+        const churn = spawn(process.execPath, ["-e", "const fs = require('fs'); const f = process.argv[1]; for (;;) { try { fs.writeFileSync(f, ''); fs.unlinkSync(f); } catch (e) {} }", lock], { stdio: "ignore" });
+        try {
+            for (let i = 0; i < 200 && !fs.existsSync(lock); i++) await new Promise((r) => setTimeout(r, 5));
+            for (let i = 0; i < 40; i++) {
+                const work = path.join(tmp, "work" + i);
+                workCopy(image, work);
+                expect(fs.readFileSync(path.join(work, "apps/demo/app.js"), "utf8")).toBe("// the app\n");
+            }
+        } finally {
+            churn.kill();
+            fs.rmSync(tmp, { recursive: true, force: true });
+        }
+    });
+});
 
 describe("nova -d sim", () => {
     it("pairs with the simulator's novad and pushes a checkout's changes into its overlay; Revert to Image clears it at its restart", async () => {
         const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "nova-sim-"));
         const image = path.join(tmp, "image"), work = path.join(tmp, "work"), data = path.join(tmp, "data");
         checkout(image);
-        fs.cpSync(image, work, { recursive: true });
+        workCopy(image, work);
         fs.writeFileSync(path.join(work, "shell/qml/Phoenix/Shell/Card.qml"), "Item { id: pushed }\n");
         fs.writeFileSync(path.join(work, "apps/demo/app.js"), "// the app, changed\n");
         fs.mkdirSync(path.join(data, "var/luna/preferences"), { recursive: true });
@@ -198,6 +254,14 @@ describe("nova -d sim", () => {
         try {
             const { code } = s.core.pairStart();
             expect((await run("pair", "-d", "sim", "--code", code)).out).toMatch(/Paired with webOS Phoenix simulator as "sim"/);
+            // As on a device (docs/SIM-PARITY.md, #86): the account's home is
+            // there (phoenix-pty's useradd), so pairing writes its
+            // ~/.ssh/authorized_keys, 0700 and 0600, owned by the home's owner.
+            const home = path.join(data, "home/user"), sshDir = path.join(home, ".ssh"), keysFile = path.join(sshDir, "authorized_keys");
+            expect(fs.readFileSync(keysFile, "utf8")).toMatch(/nova: paired computers[\s\S]*ssh-ed25519 /);
+            const owner = fs.statSync(home), d = fs.statSync(sshDir), f = fs.statSync(keysFile);
+            expect([d.mode & 0o777, f.mode & 0o777]).toEqual([0o700, 0o600]);
+            expect([d.uid, f.uid]).toEqual([owner.uid, owner.uid]);
             const dry = await run("push", "-d", "sim", "--repo", work, "--dry-run");
             expect(dry.out).toMatch(/2 files, 0 removed .*restarts: app:org.example.demo, shell/);
             const p = await run("push", "-d", "sim", "--repo", work, "--note", "From the worktree");

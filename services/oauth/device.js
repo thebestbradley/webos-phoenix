@@ -14,6 +14,8 @@
 //       launchCard(params), closeCard()  the application manager's launch
 //                                   and closeByAppId of the card -> Promise
 //       bar(info | null),           the card's bar for the shell
+//       relay(params),              optional: Phoenix's token relay, through
+//                                   the account service (oauthservice.js)
 //       mayWipe(caller), fixedPort, timeoutMs, log })
 //     -> {methods, card, keystore}
 //   methods: oauthservice.js's, by name, (params, caller) -> Promise<reply>;
@@ -61,6 +63,7 @@ function createDeviceOAuth(o) {
             return loopback.open({ port: loopbackLib.portOf(requested), state: opts && opts.state });
         },
         sheet: function (url, redirectUri, pending) { return card.show(url, redirectUri, pending); },
+        closeSheet: function () { card.cancel(); },
         card: card,
         crypto: {
             randomBytes: function (n) { return new Uint8Array(o.crypto.randomBytes(n)); },
@@ -68,6 +71,7 @@ function createDeviceOAuth(o) {
         },
         redirectUri: "http://" + loopbackLib.HOST + loopbackLib.PATH,
         fixedRedirectUri: "http://" + loopbackLib.HOST + ":" + fixedPort + loopbackLib.PATH,
+        relay: o.relay,
         mayActFor: o.mayActFor,
         mayWipe: o.mayWipe || function () { return false; },
         now: o.now,

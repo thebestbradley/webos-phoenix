@@ -40,7 +40,9 @@
 #
 # After the dry run, scripts/packageconfig-check.py parses the recipes
 # meta-phoenix sets PACKAGECONFIG for and checks that each option exists
-# (OE checks that only in do_configure, hours into a build).
+# (OE checks that only in do_configure, hours into a build), and
+# scripts/clang-tune-check.py that webOS's clang-built recipes get a -mcpu
+# clang accepts (a big.LITTLE tune's does not; also only seen in do_configure).
 #
 # bitbake refuses to run as root (OE's sanity check, with no setting to
 # allow it). As root, run it as an ordinary user, or in a user namespace
@@ -191,12 +193,19 @@ while [ "$1" != -- ]; do
             pkgconf=FAILED; failed=1
             grep -E "PACKAGECONFIG has|^error:" "$log" || true
         fi
+        echo "=== $m: scripts/clang-tune-check.py"
+        if bbrun "$m" python3 "$REPO_DIR/scripts/clang-tune-check.py" >>"$log" 2>&1; then
+            clangtune=ok
+        else
+            clangtune=FAILED; failed=1
+            grep -E "big.LITTLE tune|^error:" "$log" || true
+        fi
     else
-        parse=FAILED; dry=skipped; pkgconf=skipped; failed=1
+        parse=FAILED; dry=skipped; pkgconf=skipped; clangtune=skipped; failed=1
     fi
     grep -E '^(ERROR|WARNING):' "$log" | sort -u || true
     [ "$parse$dry" = okok ] || tail -n 30 "$log"
-    summary="$summary$(printf '%-18s parse %-7s dry run %-7s packageconfig %s' "$m" "$parse" "$dry" "$pkgconf")
+    summary="$summary$(printf '%-18s parse %-7s dry run %-7s packageconfig %-7s clang tune %s' "$m" "$parse" "$dry" "$pkgconf" "$clangtune")
 "
 done
 

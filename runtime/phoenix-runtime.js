@@ -1499,6 +1499,258 @@
 
     runtime.dispatch = dispatch;
 
+    // ---- Bus permissions: the simulator refuses what ls-hubd would ---------------------
+    //
+    // On a device luna-service2 checks every call: the method's api groups
+    // (the provider's *.api.json, its ACG groups) against the groups the
+    // caller holds (an app's requiredPermissions, a service's *.perm.json),
+    // and a service's role file's "outbound" list against the service it
+    // calls. The simulator's services all run in the page and would answer
+    // anything, so a permission bug showed only on an image (#94, #100,
+    // #102, #106). Here each call a page or a service in the page makes is
+    // checked against the same files, from the table
+    // tools/gen-bus-permissions.py writes from tools/devicecheck/luna.py's
+    // model (the static checker's: the two cannot disagree), served at
+    // /usr/share/phoenix/sim/bus-permissions.json. docs/SIM-PARITY.md,
+    // "Bus permissions".
+    //
+    //   - The caller is the app whose card the page is in: a frame in another
+    //     app's card (Accounts' sign-in pages, Enyo's CrossAppUI) calls with
+    //     that app's groups, as WebAppMgr gives a card's frames the card's
+    //     bridge (#116); a service in the page calls as itself (ctx.caller,
+    //     nodeServiceLuna).
+    //   - A method whose api groups the caller holds none of is refused as
+    //     luna-service2 refuses it: the provider's LSCategoryMethodCall
+    //     answers LSMessageHandlerResultPermissionDenied (luna-service2
+    //     src/libluna-service2/base.c:536-557), the transport replies
+    //     "Denied method call \"<method>\" for category \"<category>\""
+    //     (transport.c:1840-1845) and the caller's callmap makes that
+    //     {returnValue: false, errorCode: -1, errorText}
+    //     (callmap.c:540-590, _LSMessageSetFromError).
+    //   - A method the provider's api files do not name is in no group, and
+    //     _LSSecurityCheckGroup (base.c:370-388) passes no caller for it:
+    //     refused the same way.
+    //   - A call outside a service's outbound list never reaches the
+    //     provider: the hub refuses the name (LS_TRANSPORT_QUERY_NAME_
+    //     PERMISSION_DENIED) and the caller gets "Not permitted to send to
+    //     <service>." (callmap.c:940-949).
+    //   - A service with no api files in the table (the simulator's own,
+    //     what a device answers in the page) is not checked.
+    //
+    // host.json's "busPermissions" says how: "enforce" (the default) refuses,
+    // "log" only warns in the console ("[phoenix-runtime] bus: would
+    // refuse"). PHOENIX_BUS_PERMISSIONS=log in the environment of phoenix-sim
+    // or tools/serve-rootfs.py sets it; with PHOENIX_BUS_LOG=FILE
+    // serve-rootfs.py also writes every refusal pages report to FILE, one JSON
+    // line each (host.json "busPermissionsReport": true).
+    var BUS_DEFAULT_MODE = "enforce";
+    var bus = { table: undefined, mode: undefined, report: false, grants: {}, clients: {}, warned: {} };
+    // The two files are fetched as the page starts, without waiting: a
+    // synchronous request made while the page is being left (the calls sent
+    // at pagehide, above) can hang its navigation where requests are
+    // intercepted (Playwright's route; serve-rootfs.py's --host-json note).
+    // One not here yet is read synchronously, except as the page goes: then
+    // the call goes unchecked.
+    var busFiles = {};
+    function busFetch(path) {
+        try {
+            var x = new XMLHttpRequest();
+            x.open("GET", path, true);
+            x.onload = function () { if (x.status >= 200 && x.status < 300) busFiles[path] = x.responseText; else busFiles[path] = null; };
+            x.onerror = function () { busFiles[path] = null; };
+            x.send();
+        } catch (e) { /* read when needed */ }
+    }
+    function busFile(path) {
+        if (path in busFiles) return { text: busFiles[path] };
+        if (unloading) return null;
+        return { text: PalmSystem.getResource(path) };
+    }
+    busFetch("/usr/share/phoenix/host.json");
+    busFetch("/usr/share/phoenix/sim/bus-permissions.json");
+    // Reads host.json's mode: true once read, false when it cannot be yet
+    // (the page going; its calls go unchecked).
+    function busHost() {
+        if (bus.mode !== undefined) return true;
+        var f = busFile("/usr/share/phoenix/host.json");
+        if (!f) return false;
+        var h = {};
+        try { h = JSON.parse(f.text || "{}") || {}; } catch (e) { h = {}; }
+        bus.mode = h.busPermissions === "enforce" || h.busPermissions === "log" || h.busPermissions === "off"
+            ? h.busPermissions : BUS_DEFAULT_MODE;
+        bus.report = !!h.busPermissionsReport;
+        // A test's own calls, made in an app's page to drive a service
+        // (page.evaluate), are not the app's: serve-rootfs.py --host-json
+        // '{"busGrants": {"<app id>": ["group", ...]}}' gives that app those
+        // groups for the test, said in the test beside its calls.
+        bus.grants = h.busGrants && typeof h.busGrants === "object" ? h.busGrants : {};
+        // Read: true the first time too, or a page's first checked call (a
+        // service's, which no bridge call before it read host.json for)
+        // would go unchecked.
+        return true;
+    }
+    function busTable() {
+        if (bus.table === undefined) {
+            var f = busFile("/usr/share/phoenix/sim/bus-permissions.json");
+            if (!f) return null;
+            try { bus.table = JSON.parse(f.text || "null"); } catch (e) { bus.table = null; }
+            if (!bus.table || !bus.table.services) {
+                console.warn("[phoenix-runtime] bus: no /usr/share/phoenix/sim/bus-permissions.json; calls are not checked");
+                bus.table = null;
+            }
+        }
+        return bus.table;
+    }
+    // The app whose card this page is in: a frame's parents, up to the card.
+    function busPageCaller() {
+        var me = PalmSystem.appIdentifier, w = global;
+        try {
+            while (w.parent && w.parent !== w && w.parent.PalmSystem && w.parent.PalmSystem.appIdentifier &&
+                   w.parent.PalmSystem.appIdentifier !== "com.webos.phoenix.unknown") {
+                w = w.parent;
+                me = w.PalmSystem.appIdentifier;
+            }
+        } catch (e) { /* another origin: the frame is its own */ }
+        return me;
+    }
+    // {groups: {group: true}, outbound: [patterns] or null}. A client the
+    // table does not have (an app installed since) has what everyone has and
+    // its appinfo.json's requiredPermissions, as an installed app gets
+    // (webos_app_generate_security_files; tools/install-rootfs.py
+    // security_files).
+    function busClient(t, caller, service) {
+        var key = (service ? "service " : "app ") + caller;
+        if (bus.clients[key]) return bus.clients[key];
+        var e = ((service ? t.clients : t.apps) || {})[caller], groups = {}, outbound = null;
+        (t.everyone || []).forEach(function (g) { groups[g] = true; });
+        if (!service && Array.isArray(bus.grants[caller]))
+            bus.grants[caller].forEach(function (g) { groups[g] = true; });
+        if (e) {
+            e.groups.forEach(function (g) { groups[g] = true; });
+            if (e.outbound) outbound = e.outbound;
+        } else if (!service) {
+            if (unloading) return { groups: groups, outbound: null };
+            var info = null;
+            try { info = JSON.parse(String(PalmSystem.getResource("/usr/palm/applications/" + caller + "/appinfo.json") || "null").replace(/^﻿/, "")); } catch (x) { info = null; }
+            ((info && info.requiredPermissions) || []).forEach(function (g) { groups[g] = true; });
+        }
+        bus.clients[key] = { groups: groups, outbound: outbound };
+        return bus.clients[key];
+    }
+    // fnmatch's patterns (Python's fnmatchcase, as luna.py matches them).
+    var busGlobs = {};
+    function busGlob(pat) {
+        if (!busGlobs[pat]) {
+            var re = "";
+            for (var i = 0; i < pat.length; i++) {
+                var c = pat.charAt(i);
+                if (c === "*") re += "[\\s\\S]*";
+                else if (c === "?") re += "[\\s\\S]";
+                else if (c === "[" && pat.indexOf("]", i + 2) > 0) {
+                    var j = pat.indexOf("]", i + 2);
+                    var set = pat.slice(i + 1, j).replace(/\\/g, "\\\\");
+                    if (set.charAt(0) === "!") set = "^" + set.slice(1);
+                    re += "[" + set + "]";
+                    i = j;
+                } else re += c.replace(/[.+^${}()|\\\/\[\]-]/g, "\\$&");
+            }
+            busGlobs[pat] = new RegExp("^" + re + "$");
+        }
+        return busGlobs[pat];
+    }
+    // The groups that may call a method: every api entry that names it or a
+    // pattern of it (luna.py method_groups). null: none names it.
+    function busMethodGroups(methods, method) {
+        var found = null;
+        Object.keys(methods).forEach(function (pat) {
+            if (pat === method || busGlob(pat).test(method) || busGlob(pat).test("/" + method)) {
+                found = found || [];
+                methods[pat].forEach(function (g) { if (found.indexOf(g) < 0) found.push(g); });
+            }
+        });
+        return found;
+    }
+    // What the hub would answer instead of the provider, or null. caller:
+    // the app (a page's call) or, with service, the service making the call.
+    function busRefusal(url, caller, service, frameApp) {
+        if (!busHost()) return null;
+        if (bus.mode === "off" || !caller) return null;
+        var t = busTable();
+        if (!t) return null;
+        var m = /^(?:palm|luna):\/\/([^\/]+)(\/.*)?$/.exec(url);
+        if (!m) return null;
+        // A service the table does not have (a package installed since, a
+        // test's) brings perm files the simulator does not read, and the
+        // simulator's stand-ins of OSE's services (the installer) work in the
+        // page with calls a device's do not make: not checked.
+        if (service && !(t.clients || {})[caller]) return null;
+        var who = busClient(t, caller, service);
+        // A page's calls go through the runtime's serviceAliases on a device
+        // too (installDevice); a service's (run-js-service) do not.
+        var name = (!service && t.aliases && t.aliases[m[1]]) || m[1];
+        if (who.outbound && name !== caller && !who.outbound.some(function (o) { return busGlob(o).test(name); }))
+            return { kind: "outbound", service: name, method: "", groups: [],
+                     allowed: busAllowed(t, "outbound:" + caller + "->" + name),
+                     reply: fail(-1, "Not permitted to send to " + name + ".") };
+        var svc = t.services[name];
+        if (!svc) return null;
+        var path = (m[2] || "/").replace(/\/+$/, "").replace(/^\/+/, "");
+        var cut = path.lastIndexOf("/");
+        var category = cut < 0 ? "/" : "/" + path.slice(0, cut), method = cut < 0 ? path : path.slice(cut + 1);
+        var groups = busMethodGroups(svc.methods, path);
+        if (groups && groups.some(function (g) { return who.groups[g]; })) return null;
+        var kind = groups ? "missing-permission" : "unknown-method";
+        return { kind: kind, service: name, method: path, groups: groups || [],
+                 allowed: busAllowed(t, kind === "unknown-method" ? kind + ":" + name + "/" + path
+                                                                 : kind + ":" + caller + (frameApp ? "@" + frameApp : "") + "->" + name + "/" + path),
+                 reply: fail(-1, "Denied method call \"" + method + "\" for category \"" + category + "\"") };
+    }
+    // tools/devicecheck/sim-bus-allowlist.json (in the table as "allow"):
+    // refusals the simulator lets through for now, each with why and who
+    // fixes it. Its ids are fnmatch patterns.
+    function busAllowed(t, id) {
+        var allow = t.allow || {};
+        for (var pat in allow)
+            if (pat === id || busGlob(pat).test(id)) return allow[pat];
+        return null;
+    }
+    // serviceLuna(id): the luna a service run in the page has
+    // (nodeServiceLuna, below), for tests of a service's calls.
+    runtime.bus = { refusal: busRefusal, pageCaller: busPageCaller,
+                    mode: function () { busHost(); return bus.mode; },
+                    serviceLuna: function (id) { return nodeServiceLuna(id); } };
+    // A call's check: true when the hub would refuse it and the simulator
+    // does (reply has had the refusal), false when the call goes on.
+    function busCheck(url, caller, service, reply, stack) {
+        // A frame of another app's card: its own app, for the allowlist's
+        // "<caller>@<frame's app>" ids.
+        var own = !service && PalmSystem.appIdentifier !== caller ? PalmSystem.appIdentifier : "";
+        var r = busRefusal(url, caller, service, own);
+        if (!r) return false;
+        var key = caller + " " + url;
+        if (!bus.warned[key]) {
+            bus.warned[key] = true;
+            console.warn("[phoenix-runtime] bus: " + (r.allowed ? "allowed (tools/devicecheck/sim-bus-allowlist.json: " + r.allowed + ") "
+                                                      : bus.mode === "enforce" ? "refused " : "would refuse ") + caller + " -> " + url +
+                         (r.kind === "outbound" ? " (not in its role's outbound list)"
+                          : r.kind === "unknown-method" ? " (in no api group of " + r.service + ")"
+                          : " (needs one of " + r.groups.join(", ") + ")"));
+            if (bus.report) {
+                try {
+                    var x = new XMLHttpRequest();
+                    x.open("POST", "/__phoenix/bus-denied", true);
+                    x.setRequestHeader("Content-Type", "application/json");
+                    x.send(toJson({ caller: caller, url: url, kind: r.kind, service: r.service, method: r.method,
+                                    groups: r.groups, mode: bus.mode, allowed: r.allowed || null, asService: !!service,
+                                    stack: stack || String(new Error().stack || ""), page: String(global.location && global.location.pathname || "") }));
+                } catch (e) { /* the report is a convenience */ }
+            }
+        }
+        if (bus.mode !== "enforce" || r.allowed) return false;
+        reply(JSON.parse(toJson(r.reply)));
+        return true;
+    }
+
     global.PalmServiceBridge = function () {
         var bridge = this;
         var cancelled = false;
@@ -1507,11 +1759,13 @@
         this.call = function (url, json) {
             var params = {};
             try { params = json ? JSON.parse(json) : {}; } catch (e) { params = {}; }
+            // Where the call was made, for a refusal's report (Bus permissions).
+            var stack = busHost() && bus.report ? String(new Error().stack || "") : null;
             // Responses are always asynchronous, as on a device.
             var id = nextUnsent++;
             var run = function () {
                 delete unsent[id];
-                dispatch(url, params, function (response) {
+                var answer = function (response) {
                     if (cancelled || !bridge.onservicecallback)
                         return;
                     // The app's own handler: what it throws is the app's
@@ -1522,7 +1776,10 @@
                     } catch (e) {
                         setTimeout(function () { throw e; }, 0);
                     }
-                }, ctx);
+                };
+                // The hub's check, as the card's app (Bus permissions, above).
+                if (busCheck(url, busPageCaller(), false, answer, stack)) return;
+                dispatch(url, params, answer, ctx);
             };
             if (unloading) {
                 run();
@@ -2235,8 +2492,9 @@
         var v = a && typeof a.textSize === "number" && isFinite(a.textSize) ? Math.round(a.textSize) : 100;
         return Math.max(50, Math.min(200, v));
     }
-    // The accessibility preference on this page's <html>: its text size and
-    // high contrast (phoenix-high-contrast; @phoenix/ui styles.css).
+    // The accessibility preference on this page's <html>: its text size,
+    // high contrast (phoenix-high-contrast) and bold text
+    // (phoenix-bold-text; @phoenix/ui styles.css).
     function applyAccessibilityToPage(a) {
         try {
             var root = global.document && global.document.documentElement;
@@ -2244,6 +2502,7 @@
             var pct = textSizePercent(a || {});
             if (root.style) root.style.fontSize = pct === 100 ? "" : pct + "%";
             if (root.classList) root.classList.toggle("phoenix-high-contrast", !!(a && a.highContrast));
+            if (root.classList) root.classList.toggle("phoenix-bold-text", !!(a && a.boldText));
         } catch (e) { /* no document */ }
     }
 
@@ -4199,7 +4458,8 @@
             "/usr/palm/public/accounts/com.palm.imap/com.palm.imap.json",
             "/usr/palm/public/accounts/com.palm.pop/com.palm.pop.json",
             "/usr/palm/public/accounts/com.webosphoenix.dav/com.webosphoenix.dav.json",
-            "/usr/palm/public/accounts/com.webosphoenix.webcal/com.webosphoenix.webcal.json"
+            "/usr/palm/public/accounts/com.webosphoenix.webcal/com.webosphoenix.webcal.json",
+            "/usr/palm/public/accounts/com.webosphoenix.icloud/com.webosphoenix.icloud.json"
         ];
         // (The simulated Jabber template that was here is the Jabber connector's now: apps/connectors/xmpp.)
         var PACKAGED = "accountTemplateFiles";   // store: {appId: [paths in the app]}
@@ -6945,6 +7205,11 @@
                 rotationLocked: !!p.rotationLock,
                 rotationLockOrientation: ROTATION_LOCK_ORIENTATIONS.indexOf(p.rotationLock) >= 0 ? p.rotationLock : "",
                 timeFormat: p.timeFormat === "HH24" ? "HH24" : "HH12",
+                // The device's language and region for the shell's strings,
+                // dates and times (LocaleFormat.js, ShellTranslator), as
+                // LunaSysMgr subscribed to localeInfo (luna-sysmgr-common
+                // LocalePreferences.cpp:404-407).
+                localeInfo: (s.settings[""] && s.settings[""].localeInfo) || null,
                 muted: !!s.audio.muted,
                 // What the shell's system sounds follow (SystemSounds.qml):
                 // volumes (master, then pringtones / palerts / pfeedback),
@@ -6998,6 +7263,12 @@
                 keyboardShortcuts: p.keyboardShortcuts === "desktop" ? "desktop" : "ipad",
                 // Settings > Accessibility: the shell's animations.
                 reduceMotion: !!(p.accessibility && p.accessibility.reduceMotion),
+                // ... its text size (a percentage, textSizePercent), bold
+                // text and high contrast: the shell's text and colours
+                // (Theme.textSize, boldText, highContrast).
+                textSize: textSizePercent(p.accessibility || {}),
+                boldText: !!(p.accessibility && p.accessibility.boldText),
+                highContrast: !!(p.accessibility && p.accessibility.highContrast),
                 // ... and the hardware keyboard's sticky, slow and bounce
                 // keys and key repeat (the shell's KeyboardAccess).
                 keyboardAccess: keyboardAccess(p.accessibility || {}),
@@ -7505,6 +7776,18 @@
 
         register(["com.webos.settingsservice"], {
             "/getSystemSettings": function (p, reply, ctx) {
+                // Keys asked for, none of them set: OSE's settingsservice
+                // answers {returnValue: false, errorKey: [the keys]} and
+                // subscribes nothing (PrefsDb8Get::sendResultReply: a
+                // subscription only for the keys it found), so a page that
+                // waits for a later set never hears it, as on a device's
+                // first boot (#91: picture.backlight; shell/qml/Phoenix/Lsm/
+                // LsmStatus.js backlightUnset; docs/SIM-PARITY.md).
+                if (Array.isArray(p.keys) && p.keys.length && !Object.keys(settingsFor(load(), p.category, p.keys)).length) {
+                    var missing = { returnValue: false, errorKey: p.keys.slice(), method: "getSystemSettings" };
+                    if (p.category) missing.category = p.category;
+                    return reply(missing);
+                }
                 watch(p, reply, ctx, function () {
                     var r = ok({ method: "getSystemSettings", settings: settingsFor(load(), p.category, p.keys) });
                     if (p.category) r.category = p.category;
@@ -7537,7 +7820,18 @@
         }
 
         register(["com.webos.service.audio"], {
-            "/master/getVolume": function (p, reply, ctx) { watch(p, reply, ctx, volumeStatus); },
+            // Asked with no soundOutput: the active output's. audiod-pro
+            // refuses a soundOutput here (OSEMasterVolumeManager::getVolume,
+            // OSEMasterVolumeManager.cpp:1045-1057, isValidSoundDevice: error
+            // 204), though master/setVolume takes "alsa"; the device's shell
+            // read no volume until it stopped passing one (#91,
+            // shell/qml/Phoenix/Lsm/LsmStatus.js masterVolumeQuery;
+            // docs/SIM-PARITY.md).
+            "/master/getVolume": function (p, reply, ctx) {
+                if (p.soundOutput !== undefined)
+                    return reply(fail(204, "Volume control is not supported"));
+                watch(p, reply, ctx, volumeStatus);
+            },
             "/master/setVolume": function (p, reply) {
                 var s = load();
                 s.audio.volume = Math.max(0, Math.min(100, p.volume | 0));
@@ -8154,9 +8448,18 @@
 
         // ---- Developer Mode (com.webos.service.devmode, OSE's API) ------------------
         //
-        //   getDevMode {}                 -> {status: "enabled" | "disabled"}
-        //   setDevMode {status}           OSE restarts the device for it; the
+        //   getDevMode {subscribe}        -> {status: "enabled" | "disabled", enabled}
+        //   setDevMode {status} | {enabled} -> {status, enabled, restarting}:
+        //                                 OSE restarts the device for it; the
         //                                 simulator applies it at once
+        //
+        // As the device's provider answers (services/devmode/devmode.js
+        // answer() and setDevMode; docs/SIM-PARITY.md): both forms in every
+        // answer, Phoenix's {status} and OSE's {enabled}, which callers read;
+        // either form taken; a set to what it is already changes nothing,
+        // tells no watcher and says {restarting: false}. A change says
+        // {restarting: true}, as the device's does; the simulator does not
+        // restart for it (docs/SIM-PARITY.md, follow-ups).
         //
         // Settings > Developer Mode asks for the device passcode first
         // (matchDevicePasscode); with Developer Mode on, the Marketplace
@@ -8164,20 +8467,25 @@
         // Terminal's sudo and SSH become possible (docs/TERMINAL.md T4).
         // Wiping the device (erase) turns it off.
         function devMode() { return store.get("devMode", false) ? "enabled" : "disabled"; }
+        function devModeAnswer(r) { r.status = devMode(); r.enabled = r.status === "enabled"; return ok(r); }
         var devModeWatchers = [];
         register(["com.webos.service.devmode"], {
             "/getDevMode": function (p, reply, ctx) {
-                reply(ok({ status: devMode(), subscribed: !!p.subscribe }));
+                reply(devModeAnswer({ subscribed: !!p.subscribe }));
                 if (p.subscribe) devModeWatchers.push({ reply: reply, ctx: ctx });
             },
             "/setDevMode": function (p, reply) {
-                if (p.status !== "enabled" && p.status !== "disabled")
-                    return reply(fail(-1, "status: \"enabled\" or \"disabled\""));
-                store.set("devMode", p.status === "enabled");
+                var want;
+                if (p.status === "enabled" || p.status === "disabled") want = p.status === "enabled";
+                else if (typeof p.enabled === "boolean") want = p.enabled;
+                else return reply(fail("BAD_PARAMS", "status: \"enabled\" or \"disabled\""));
+                if (want === (devMode() === "enabled"))
+                    return reply(devModeAnswer({ restarting: false }));
+                store.set("devMode", want);
                 if (runtime.novaDevModeChanged) runtime.novaDevModeChanged();
-                reply(ok({ status: devMode() }));
+                reply(devModeAnswer({ restarting: true }));
                 devModeWatchers = devModeWatchers.filter(function (w) { return !w.ctx.cancelled(); });
-                devModeWatchers.forEach(function (w) { w.reply(ok({ status: devMode() })); });
+                devModeWatchers.forEach(function (w) { w.reply(devModeAnswer({ subscribed: true })); });
                 // The developer apps come and go (launchPointChanges, and
                 // the shell's launcher: systemStatus devMode).
                 if (runtime.developerGateChanged) runtime.developerGateChanged();
@@ -12690,7 +12998,9 @@
     // so the location service asks for the creator's permission. db8 watch
     // triggers (com.palm.db/watch) are not subscribed yet (syncTriggers):
     // those activities wait, as before.
-    // Activities with neither a schedule nor a trigger run when started (below).
+    // Activities with neither a schedule nor a trigger run when started (below);
+    // interval schedules run on their grid, again after each complete
+    // ("Interval schedules", below).
     // One requirement is honoured: requirements {charging: true} holds an
     // activity until the charger is connected (System Updates' "install at
     // next charge"); it fires then, or at once if it already is.
@@ -12742,6 +13052,107 @@
                                           : Date.UTC(f[0], f[1], f[2], f[3], f[4], f[5]);
         }
 
+        // ---- Interval schedules ----
+        // {interval, precise?, relative?, skip?, start?, end?}, as OSE's
+        // activitymanager runs them (webosose/activitymanager 4f8e10a,
+        // src/activitymanager/activity/):
+        //   - the interval "<n>d<n>h<n>m<n>s" (any letter case); without
+        //     precise only 5m, 10m, 15m, 20m, 30m, 1h, 3h, 6h, 12h or whole
+        //     days (schedule/IntervalSchedule.cpp:179-244); start and end
+        //     only with precise, relative only with precise
+        //     (ActivityExtractor.cpp:519-547);
+        //   - the next run is the first point of the interval's grid after
+        //     now: a plain interval's grid starts at the scheduler's "smart
+        //     base", a random time between 23:00 and 05:00 so that devices
+        //     spread out (AbstractScheduleManager.cpp:40), a precise one's at
+        //     its start (1970-01-02 without one, Schedule.cpp:27), a relative
+        //     one's at its last finish (IntervalSchedule.cpp:56-73, 95-98,
+        //     287-290, 312-319); in local time unless start or end is UTC
+        //     (ActivityExtractor.cpp:554-570; here a start or end is UTC
+        //     unless it says local: true, as parseStart reads it);
+        //   - one that slipped, its start (or its last finish) more than an
+        //     interval before the next point, runs at once, unless skip
+        //     (IntervalSchedule.cpp:74-88);
+        //   - when it is completed it is queued again for its next point,
+        //     with or without restart, until its end is less than an
+        //     interval away (Activity.cpp:1229-1238 shouldRestart,
+        //     IntervalSchedule.cpp:119-147).
+        var DAY_ONE = 24 * 3600 * 1000;
+        function intervalMs(str, smart) {
+            var m = /^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/i.exec(String(str || ""));
+            if (!m) throw new Error("Failed to parse scheduling interval");
+            var secs = (+(m[4] || 0)) + (+(m[3] || 0)) * 60 + (+(m[2] || 0)) * 3600 + (+(m[1] || 0)) * 86400;
+            if (!secs) throw new Error("Duration must be non-zero");
+            if (!smart) return secs * 1000;
+            if (secs % 60) throw new Error("Only durations of even minutes may be specified");
+            var mins = secs / 60;
+            if ([5, 10, 15, 20, 30, 60, 180, 360, 720].indexOf(mins) >= 0 || mins % 1440 === 0) return secs * 1000;
+            throw new Error("Interval must be a number of days<n>d, or one of: 12h, 6h, 3h, 1h, 20m, 30m, 15m, 10m or 5m");
+        }
+        // Checks a schedule as the activity manager does: an error's text, or "".
+        function scheduleError(sc) {
+            if (!sc || sc.interval === undefined) return "";
+            if (typeof sc.interval !== "string") return "Interval must be specified as a string";
+            try { intervalMs(sc.interval, !sc.precise); } catch (e) { return e.message; }
+            if (!sc.precise && (sc.start || sc.end)) return "Unless precise time is specified, time intervals may not specify a start or end time";
+            if (!sc.precise && sc.relative) return "An interval schedule can be specified as normal, precise, or precise and relative.";
+            if (sc.start && parseStart(sc) === null) return "Invalid schedule start: " + sc.start;
+            if (sc.end && parseStart({ start: sc.end, local: sc.local }) === null) return "Invalid schedule end: " + sc.end;
+            return "";
+        }
+        // Local time is kept as if it were UTC (the activity manager's
+        // m_local times), so a grid in local time lands on local hours.
+        function frameOffset(sc, t) {
+            var given = String(sc.start || sc.end || "");
+            var local = !given || (!!sc.local && !/Z$/.test(given));
+            return local ? -new Date(t).getTimezoneOffset() * 60000 : 0;
+        }
+        function smartBase(st) {
+            if (typeof st.smartBase !== "number") st.smartBase = (23 * 3600 + Math.floor(Math.random() * 6 * 3600)) * 1000;
+            return st.smartBase;
+        }
+        // When a schedule is next due (ms), or null: a start time's, or an
+        // interval's next point.
+        function scheduleDue(st, a, now) {
+            var sc = a.schedule;
+            if (!sc) return null;
+            if (sc.interval === undefined) return parseStart(sc);
+            if (scheduleError(sc)) return null;     // stored before schedules were checked
+            now = now === undefined ? Date.now() : now;
+            var iv = intervalMs(sc.interval, !sc.precise), off = frameOffset(sc, now), cur = now + off;
+            var start = sc.start ? parseStart(sc) + off : DAY_ONE;
+            var last = typeof a.lastFinished === "number" ? a.lastFinished : null;   // in the frame
+            var fromLast = !!sc.precise && !!sc.relative && last !== null;
+            var base = !sc.precise ? smartBase(st) : fromLast ? last : start;
+            // A start is due at its start; a finish is not: a relative
+            // schedule runs again its interval after it last finished
+            // (IntervalSchedule.cpp:312-319 getBaseStartTime, 56-73), so a
+            // reschedule in the millisecond it finished (cur === base) is
+            // still an interval away. (The original counts whole seconds, so
+            // there a reschedule in the second it finished falls to the
+            // "else m_nextStart = start" branch, IntervalSchedule.cpp:65-72,
+            // and is due at its finish; the next start meant is the finish
+            // plus the interval.)
+            var next = cur > base || (fromLast && cur === base) ? base + (Math.floor((cur - base) / iv) + 1) * iv : base;
+            if (!sc.skip) {
+                if (last === null) {
+                    if (start !== DAY_ONE && next - start > iv) next = cur;
+                } else if (next - last > iv) next = cur;
+            }
+            return next - off;
+        }
+        // Whether a completed interval activity goes on (its end not reached).
+        // `due` is the start that just ran: the original compares m_end with
+        // m_nextStart when the activity finishes (IntervalSchedule.cpp:140-147,
+        // from Activity.cpp:1229-1238), and works out the next start only
+        // after, when it is queued again (Schedule.cpp:85-98). So it goes on
+        // while the next point, an interval after that start, is before its end.
+        function shouldReschedule(sc, due) {
+            if (!sc || sc.interval === undefined || scheduleError(sc) || due === null) return false;
+            if (!sc.end) return true;
+            return parseStart({ start: sc.end, local: sc.local }) - due > intervalMs(sc.interval, !sc.precise);
+        }
+
         function find(st, p) {
             if (p.activityName && st.byName[p.activityName]) return st.byName[p.activityName];
             for (var n in st.byName)
@@ -12763,13 +13174,18 @@
             var st = load();
             var old = st.byName[a.name];
             if (old && !p.replace) { reply(fail(17, "Activity with that name already exists")); return; }
-            var due = a.schedule ? parseStart(a.schedule) : null;
-            if (a.schedule && a.schedule.start && due === null) { reply(fail(22, "Invalid schedule start: " + a.schedule.start)); return; }
+            var bad = scheduleError(a.schedule);
+            if (bad) { reply(fail(22, bad)); return; }
+            if (a.schedule && a.schedule.interval === undefined && a.schedule.start && parseStart(a.schedule) === null) {
+                reply(fail(22, "Invalid schedule start: " + a.schedule.start));
+                return;
+            }
             var entry = {
                 activityId: st.nextId++, name: a.name, description: a.description, type: a.type,
                 schedule: a.schedule || null, callback: a.callback || null, creator: (ctx && ctx.caller) || PalmSystem.appIdentifier,
-                due: p.start === false ? null : due, fired: false
+                due: null, fired: false
             };
+            if (p.start !== false) entry.due = scheduleDue(st, entry);
             if (a.trigger) {
                 entry.trigger = a.trigger;
                 entry.started = p.start !== false;
@@ -12791,7 +13207,17 @@
         function complete(p, reply) {
             var st = load(), a = find(st, p);
             if (!a) { reply(fail(2, "Activity not found")); return; }
-            if (p.restart) {
+            if (a.schedule && a.schedule.interval !== undefined) {
+                // Finished now (informActivityFinished), in the schedule's frame.
+                var fin = Date.now();
+                a.lastFinished = fin + frameOffset(a.schedule, fin);
+            }
+            if (p.schedule) {
+                var bad = scheduleError(p.schedule);
+                if (bad) { reply(fail(22, bad)); return; }
+            }
+            var ran = typeof a.due === "number" ? a.due : scheduleDue(st, a);
+            if (p.restart || (a.callback && shouldReschedule(p.schedule || a.schedule, ran))) {
                 if (p.schedule) a.schedule = p.schedule;
                 if (p.callback) a.callback = p.callback;
                 if (p.trigger) a.trigger = p.trigger;
@@ -12799,7 +13225,7 @@
                     a.started = true;
                     a.gen = (a.gen || 0) + 1;     // a new subscription
                 }
-                a.due = a.schedule ? parseStart(a.schedule) : null;
+                a.due = scheduleDue(st, a);
                 a.fired = false;
             } else {
                 delete st.byName[a.name];
@@ -13714,6 +14140,11 @@
             // A subscription: onReply for each reply until cancel().
             subscribe: function (uri, params, onReply) {
                 var stopped = false;
+                // The hub checks a service's calls as the service's
+                // (Bus permissions); without a caller, the page's own.
+                if (busCheck(uri, caller || busPageCaller(), !!caller, function (r) {
+                    setTimeout(function () { if (!stopped) onReply(r); }, 0);
+                })) return function () { stopped = true; };
                 dispatch(uri, clone(params || {}), function (r) {
                     if (!stopped) setTimeout(function () { if (!stopped) onReply(r); }, 0);
                 }, { cancelled: function () { return stopped; }, onCancel: null, caller: caller });
@@ -13722,6 +14153,10 @@
             call: function (uri, params) {
                 return new Promise(function (resolve) {
                     var done = false;
+                    if (busCheck(uri, caller || busPageCaller(), !!caller, function (r) {
+                        done = true;
+                        setTimeout(function () { resolve(r); }, 0);
+                    })) return;
                     dispatch(uri, clone(params || {}), function (r) {
                         if (done) return;
                         done = true;
@@ -13841,13 +14276,21 @@
         }
         // The sheet over the card in front: the top page of this card (a
         // sign-in page is a frame in the Accounts card).
-        function sheet(url, prefix) {
+        function sheetRuntime() {
             var top = global;
             try { if (global.top && global.top.__phoenixRuntime && global.top.__phoenixRuntime.signInSheet) top = global.top; } catch (e) { top = global; }
-            var rt = top.__phoenixRuntime || runtime;
+            return top.__phoenixRuntime || runtime;
+        }
+        function sheet(url, prefix) {
+            var rt = sheetRuntime();
             if (!rt.signInSheet) return Promise.reject(Object.assign(new Error("No sign-in sheet in this page"), { errorCode: "UNSUPPORTED" }));
             return rt.signInSheet(url, prefix);
         }
+        // What each open sign-in was shown in (its provider address ->
+        // "card" | "sheet"), so cancel {} closes that one: the browser
+        // sheet by default, the card with the flag or for a relay sign-in
+        // (Codex on #117: cancel answered CANCELED and left both open).
+        var shownIn = {};
 
         // ---- The Sign In card's pieces in this page --------------------------------------
 
@@ -13941,11 +14384,29 @@
                         del: function (id) { var all = store.get(KEYS, {}); delete all[id]; store.set(KEYS, all); return Promise.resolve(); },
                         wipe: function () { store.set(KEYS, {}); return Promise.resolve(); }
                     },
+                    // A relay sign-in goes the Sign In card's way (a loopback
+                    // redirect) even when the sheet is the default: the relay
+                    // takes only http://127.0.0.1[:port]/oauth/callback
+                    // (docs/SYNERGY-CONNECTORS.md; Codex on #122).
                     redirect: function (requested, opts) {
-                        return useCard() ? fakeLoopback(requested, opts) : Promise.resolve({ redirectUri: requested });
+                        return useCard() || (opts && opts.relay) ? fakeLoopback(requested, opts) : Promise.resolve({ redirectUri: requested });
                     },
                     sheet: function (url, redirectUri, pending) {
-                        return useCard() ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
+                        var inCard = useCard() || loadModule("loopback.js").isLoopback(redirectUri);
+                        var shown = inCard ? signInCard().show(url, redirectUri, pending) : sheet(url, redirectUri);
+                        shownIn[url] = inCard ? "card" : "sheet";
+                        var gone = function () { delete shownIn[url]; };
+                        shown.then(gone, gone);
+                        return shown;
+                    },
+                    // cancel {}: what this sign-in opened closes. The card
+                    // holds one sign-in at a time (signincard.js), so one still
+                    // open there is the card's current or queued one.
+                    closeSheet: function (url) {
+                        var where = shownIn[url];
+                        delete shownIn[url];
+                        if (where === "card" && card) card.cancel();
+                        else if (where === "sheet") { var rt = sheetRuntime(); if (rt.closeSignInSheet) rt.closeSignInSheet(url); }
                     },
                     // The card's page is another page: what it asks is in the store.
                     card: {
@@ -13961,6 +14422,9 @@
                         randomBytes: function (n) { return global.crypto.getRandomValues(new Uint8Array(n)); },
                         sha256: function (bytes) { return subtle.digest("SHA-256", bytes).then(function (d) { return new Uint8Array(d); }); }
                     },
+                    // Phoenix's token relay, as on a device (services/oauth/service.js):
+                    // the account service adds the account's token.
+                    relay: function (params) { return nodeServiceLuna(SERVICE).call("luna://org.webosphoenix.service.account/tokenRelay", params); },
                     // A connector's sign-in page (its template's customUI app)
                     // signs in for the template's service.
                     mayActFor: function (caller, owner) {
@@ -13978,12 +14442,14 @@
                 // The addresses follow the way chosen (redirectUri {}).
                 Object.defineProperty(env, "redirectUri", { get: function () { return useCard() ? LOOPBACK : sheetRedirectUri(); } });
                 Object.defineProperty(env, "fixedRedirectUri", { get: function () { return useCard() ? FIXED_LOOPBACK : sheetRedirectUri(); } });
+                env.relayRedirectUri = LOOPBACK;
+                env.relayFixedRedirectUri = FIXED_LOOPBACK;
                 methods = loadModule("oauthservice.js").createOAuthService(env);
             }
             return methods;
         }
         var serviceMethods = {};
-        ["authorize", "token", "forget", "client", "redirectUri", "pending", "wipe"].forEach(function (name) {
+        ["authorize", "token", "forget", "client", "redirectUri", "pending", "wipe", "cancel"].forEach(function (name) {
             serviceMethods["/" + name] = function (p, reply, ctx) {
                 var m;
                 try { m = service(); } catch (e) { return reply(fail("UNKNOWN_ERROR", String(e.message || e))); }
@@ -14655,7 +15121,7 @@
                             try { m = hosted[service].load(); } catch (e) { return; }
                             var cap = m.def.capabilities[cp.id];
                             if (!cap || !cap.watch) return;
-                            nodeServiceLuna(PalmSystem.appIdentifier).call("luna://" + service + "/" + cap.watch.method, { messageId: messageId });
+                            nodeServiceLuna(service).call("luna://" + service + "/" + cap.watch.method, { messageId: messageId });
                         };
                         return true;
                     });
@@ -14745,7 +15211,7 @@
         var LOCK_MS = 5 * 60 * 1000;
 
         var loadModule = nodeServiceLoader(SERVICE_DIR, "DAV service");
-        var luna = nodeServiceLuna();
+        var luna = nodeServiceLuna(SERVICE);   // as itself, as on a device (Bus permissions)
         var request = proxiedRequest;
 
         var methods = null, shippedSources = null, preinstalledInfo = null;
@@ -14755,6 +15221,15 @@
                 methods = davservice.createDavService({
                     luna: luna,
                     request: request,
+                    // The account presets' hosts (iCloud's; apps/dav/service/lib/presets.js),
+                    // if the image's /etc/palm/dav/presets.json names others: the
+                    // simulator's store "systemConfig:dav/presets.json" first (the
+                    // tests' stand-ins), as the connectors' settings.
+                    presetHosts: function () {
+                        var kept = store.get("systemConfig:dav/presets.json", null);
+                        if (kept) return kept;
+                        try { return JSON.parse(PalmSystem.getResource("/etc/palm/dav/presets.json") || "null"); } catch (e) { return null; }
+                    },
                     log: function (m) { console.info("[dav] " + m); }
                 });
             }
@@ -14850,10 +15325,13 @@
         }
 
         // Calls one callback per provider, one after another; failures are logged.
+        // The accounts service makes these calls on a device (app-services'
+        // notify-created.js, modify.js), so the hub checks them as its.
+        var accountsLuna = nodeServiceLuna("com.palm.service.accounts");
         function notify(calls) {
             return calls.reduce(function (p, c) {
                 return p.then(function () {
-                    return luna.call(c.address, c.params).then(function (r) {
+                    return accountsLuna.call(c.address, c.params).then(function (r) {
                         if (!r || r.returnValue === false) console.warn("[phoenix-runtime] " + c.address + " failed: " + toJson(r));
                     });
                 });
@@ -15052,8 +15530,8 @@
     //
     // db8's internal/preBackup and internal/postRestore are in its block.
     // The daily activity has an interval schedule, which the simulated
-    // activity manager does not run (no background process); "scheduled"
-    // can be called directly.
+    // activity manager runs at its time ("Interval schedules"); "scheduled"
+    // can also be called directly.
     (function backupService() {
         var SERVICE = "org.webosphoenix.service.backup";
         var SERVICE_DIR = "/usr/palm/services/" + SERVICE + "/";
@@ -15261,7 +15739,7 @@
     (function appInstaller() {
         var PACKAGES_DIR = "/usr/palm/services/org.webosphoenix.service.packages/";
         var loadModule = nodeServiceLoader(PACKAGES_DIR, "Packages service");
-        var luna = nodeServiceLuna();
+        var luna = nodeServiceLuna("com.webos.appInstallService");   // OSE's installer, as itself
         var ipkReader = null;
         var browserGzip = {
             gunzip: function (bytes) { return streamBytes(bytes, new DecompressionStream("gzip")); },
@@ -15861,16 +16339,11 @@
         var methods = null, shippedSources = null, preinstalledInfo = null, platformCatalog = null;
         function service() {
             if (!methods) {
-                // Its installs reach the installer as this service's (ctx.caller),
-                // which then takes a first-party connector (firstParty).
-                var asPage = nodeServiceLuna(), asService = nodeServiceLuna(SERVICE);
+                // Its calls are this service's (ctx.caller), as on a device: the
+                // installer then takes a first-party connector (firstParty), and
+                // the hub checks them against its perm files (Bus permissions).
                 methods = loadModule("packagesservice.js").createPackagesService({
-                    luna: {
-                        call: asPage.call,
-                        subscribe: function (uri, params, onReply) {
-                            return (/^luna:\/\/com\.webos\.appInstallService\//.test(uri) ? asService : asPage).subscribe(uri, params, onReply);
-                        }
-                    },
+                    luna: nodeServiceLuna(SERVICE),
                     request: proxiedRequest,
                     requestBytes: proxiedRequestBytes,
                     crypto: { sha256: digest("SHA-256"), sha512: digest("SHA-512"),
@@ -16194,7 +16667,7 @@
                     },
                     text: function (path) { return PalmSystem.getResource(SAMPLE + "licences/" + path.split("/").pop()) || null; }
                 },
-                luna: nodeServiceLuna(),
+                luna: nodeServiceLuna(SERVICE),
                 log: function (m) { console.info("[hardware] " + m); }
             });
             methods.watch(function (r) { watchers.slice().forEach(function (w) { w(r); }); });
@@ -16978,7 +17451,7 @@
                     var p = store.get("power", { percent: 76, charger: "none" });
                     return Promise.resolve({ percent: p.percent, charging: p.charger !== "none" });
                 },
-                luna: nodeServiceLuna(),
+                luna: nodeServiceLuna("com.palm.update"),
                 requestBytes: requestBytes,
                 // No notices check as the service starts: the sample notices
                 // would be in every fresh simulator's screenshots. The Updates
@@ -17515,6 +17988,12 @@
             return showSheet("signin", { url: url, redirectPrefix: prefix }).then(function (r) {
                 return r && r.action === "redirect" && typeof r.url === "string" && r.url.indexOf(prefix) === 0 ? r.url : null;
             });
+        };
+        // The OAuth service's cancel {}: that sign-in's sheet closes, as its
+        // own Cancel would (null); another sheet open since is left alone.
+        runtime.closeSignInSheet = function (url) {
+            if (open && open.frame.getAttribute("data-phoenix-sheet") === "signin" && open.request && open.request.url === url)
+                closeSheet({ action: "cancel" });
         };
 
         // The app menu's Share (and anything else in the page): the sheet.
@@ -21457,7 +21936,7 @@
     //                      medications, notes, organDonor, contacts: [{personId,
     //                      name, number, relation}], showWhenLocked}
     //   accessibility      Settings > Accessibility: {reduceMotion,
-    //                      highContrast, monoAudio, captions, textSize (a
+    //                      highContrast, boldText, monoAudio, captions, textSize (a
     //                      percentage, 100 the default: every page's root
     //                      font size, applyAccessibilityToPage); the hardware
     //                      keyboard's stickyKeys, slowKeys (ms, 0 off),
@@ -21523,7 +22002,7 @@
 
         defaultPrefs.firstUseComplete = false;
         defaultPrefs.emergencyInfo = {};
-        defaultPrefs.accessibility = { reduceMotion: false, highContrast: false, monoAudio: false, captions: false, textSize: 100 };
+        defaultPrefs.accessibility = { reduceMotion: false, highContrast: false, boldText: false, monoAudio: false, captions: false, textSize: 100 };
 
         var nobody = { cancelled: function () { return false; } };
         function setPreferences(p) { setPrefs(p, function () {}, nobody); }
