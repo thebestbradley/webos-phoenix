@@ -4,6 +4,50 @@ Ideation, not decisions. Written 29 September 2026 from the owner's
 first ideas and the discussion that followed. Nothing here is chosen, and no
 name is used publicly until it has been searched (see [Before choosing](#before-choosing)).
 
+## 30 November 2026: the owner's current proposal (not decided)
+
+The owner, 30 Nov: "the name for the operating system is going to be Ember OS 2.0
+(Phoenix) based on webOS OSE … 3.0 will be Aurora. 1.0 is Legacy." The owner is
+sleeping on it. **Nothing changes on the website or in the repositories yet.**
+
+| Line | Proposed name | What it is today |
+| --- | --- | --- |
+| 1.0 | **Legacy** | Phoenix 1.0, the core: classic, never deprecated, fixed first ([ROADMAP.md](ROADMAP.md#two-lines-1x-and-20)); "Classic" on the website |
+| 2.0 | **Ember OS 2.0 (Phoenix)**, based on webOS OSE | Phoenix 2.0 with the Ember Glass interface, in preview |
+| 3.0 | **Aurora** | Not started |
+
+This is the newest idea; the PreOS table below stays as the earlier round.
+
+**Notes for the decision (local, 30 Nov):**
+
+1. **Ember OS fits.** It matches Ember Glass and the fire theme, and it is
+   already the fallback below. It takes "webOS" out of the product name, as
+   [LEGAL.md](LEGAL.md#name-and-trademarks) suggests, while "based on webOS
+   OSE" stays the descriptive use LEGAL.md allows.
+2. **"Legacy" reads as "deprecated".** 1.0 is the opposite: the core, fixed
+   first and never deprecated. **"Classic"**, which the website already uses
+   for 1.0, says the same without that.
+3. **"Aurora" is taken in our own category.** Aurora OS is Russia's
+   government mobile OS, a Sailfish OS fork by Open Mobile Platform
+   ([Wikipedia](https://en.wikipedia.org/wiki/Aurora_OS_(Russian_Open_mobile_platform))),
+   and Aurora is Universal Blue's KDE desktop Linux
+   ([getaurora.dev](https://preview.getaurora.dev/),
+   [GitHub](https://github.com/ublue-os/aurora)). This repository also has an
+   "Aurora Glass" 2.0 design direction (`docs/design-2.0/directions/aurora-glass`).
+   As a release codename ("Ember OS 3.0 Aurora") it is safer than as an OS name.
+4. **"Ember OS" has only small uses found so far:** hobby kernels (the Rust
+   crate [ember_os](https://lib.rs/crates/ember_os), an exokernel project on
+   [SourceForge](https://sourceforge.net/projects/ember/)) and a hobby OS built
+   with AI help. No product, but the register searches below still apply.
+5. **One OS name, release codenames.** "Ember OS 2.0 (Phoenix)" and
+   "Ember OS 3.0 (Aurora)" keep one name across versions, as Palm kept webOS
+   and Android kept its name under dessert codenames. Open: does 1.0 carry
+   the Ember OS name too ("Ember OS 1.0 Classic") or stay "Phoenix 1.0"?
+6. **Phoenix as the project name.** The domain (webosphoenix.org), the
+   repositories, Phoenix Account and the services are all "Phoenix". If
+   Phoenix becomes the 2.0 codename, decide whether it also stays the project
+   and community name.
+
 ## The idea: an OS name and a UI name
 
 Palm split the two: **webOS** was the operating system, **Luna** and the
