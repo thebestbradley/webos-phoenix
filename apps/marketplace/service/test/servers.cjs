@@ -26,7 +26,7 @@
 
 "use strict";
 
-const { spawn, spawnSync } = require("child_process");
+const { spawnSync } = require("child_process");
 const crypto = require("crypto");
 const fs = require("fs");
 const http = require("http");
@@ -36,6 +36,10 @@ const path = require("path");
 const zlib = require("zlib");
 
 const SERVER = path.resolve(__dirname, "../../../../server/marketplace");
+// PHP's server is started so that it ends with the test, however the test
+// ends, its workers too (tools/lib/owned-processes.cjs: 236 of them were
+// left running on the owner's Mac, 1 December 2026).
+const { spawnOwned } = require("../../../../tools/lib/owned-processes.cjs");
 const ipk = require("../lib/ipk.js").createIpk({
     gzip: { gzip: async (b) => new Uint8Array(zlib.gzipSync(b)), gunzip: async (b) => new Uint8Array(zlib.gunzipSync(b)) }
 });
@@ -118,14 +122,18 @@ async function startCatalog(opts) {
     // whole list) are their initials at once. Copied from their real sites, each took
     // seconds on a slow link, and the 20 a Featured page asks for kept the 4 workers busy
     // past the tests' waits (the test site's icon and the index queued behind them).
-    const proc = spawn("php", ["-S", `127.0.0.1:${port}`, path.join(SERVER, "public/router.php")],
+    const proc = spawnOwned("php", ["-S", `127.0.0.1:${port}`, path.join(SERVER, "public/router.php")],
                        { env: Object.assign({ PHP_CLI_SERVER_WORKERS: "4", MARKETPLACE_FETCH_LOCAL: "only" }, env), stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     proc.stderr.on("data", (d) => { stderr += d; });
     const url = `http://127.0.0.1:${port}`;
     for (let i = 0; ; i++) {
         try { if ((await fetch(url + "/api/health")).ok) break; } catch (e) { /* not up yet */ }
-        if (i > 100 || proc.exitCode !== null) throw new Error("php -S did not start: " + stderr);
+        if (i > 100 || proc.exitCode !== null) {
+            await proc.stop();
+            fs.rmSync(data, { recursive: true, force: true });
+            throw new Error("php -S did not start: " + stderr);
+        }
         await new Promise((r) => setTimeout(r, 100));
     }
     const admin = fs.readFileSync(path.join(data, "admin.token"), "utf8").trim();
@@ -139,8 +147,10 @@ async function startCatalog(opts) {
         url, catalogUrl: url + "/v1/", data, admin, api, php, key: key[0], fingerprint: key[1],
         indexFile: path.join(data, "public/v1/index.json"),
         async stop() {
-            proc.kill();
-            await new Promise((r) => (proc.exitCode !== null ? r() : proc.on("exit", r)));
+            // The server and the workers it forked (PHP_CLI_SERVER_WORKERS:
+            // PHP ends them with it only on Linux and FreeBSD; on a Mac a
+            // SIGTERM to the server alone left them serving, parent 1).
+            await proc.stop();
             fs.rmSync(data, { recursive: true, force: true });
         }
     };

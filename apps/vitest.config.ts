@@ -32,11 +32,14 @@ export default defineConfig({
     test: {
         environment: "jsdom",
         setupFiles: ["./vitest.setup.ts"],
+        // A run that leaves a test server running fails (vitest.leftovers.ts).
+        globalSetup: ["./vitest.leftovers.ts"],
         include: ["shared/*/src/**/*.test.{ts,tsx}", "settings/src/**/*.test.{ts,tsx}",
                   "{phone,messaging,camera,photos,music,files,sharesheet,tasks,voicememos,flashlight,scanner,weather,maps,passwords,authenticator,terminal,videos,podcasts,pdfview,docview,help,firstuse,screenshot,notificationlab,agenda,printmanager,voicedial,clipboard,assistant,dropshare,marketplace}/src/**/*.test.{ts,tsx}",
                   "{files,voicememos,dav,fediverse,telegram,settings,marketplace,assistant}/service/**/*.test.ts", "connectors/*/service/**/*.test.ts",
                   "../services/updates/**/*.test.ts", "../services/hardware/**/*.test.ts", "../services/account/**/*.test.ts",
                   "../services/systemmanager/**/*.test.ts", "../services/clipboard/**/*.test.ts", "../services/biometric/**/*.test.ts",
-                  "../services/{shellhost,appmanager,accessories,dropshare,oauth,index,nova,devmode,reset}/**/*.test.ts", "../tools/nova/**/*.test.ts"],
+                  "../services/{shellhost,appmanager,accessories,dropshare,oauth,index,nova,devmode,reset}/**/*.test.ts", "../tools/nova/**/*.test.ts",
+                  "vitest-fixtures/**/*.test.ts"],
     },
 });

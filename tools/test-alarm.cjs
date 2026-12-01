@@ -112,7 +112,7 @@ async function main() {
         check(played[0] > 6 && played[0] < 7, `Flurry.mp3 plays (${played[0]} s)`);
         check(played[1] > 1 && played[1] < 1.5, `emailreceived.mp3 plays (${played[1]} s)`);
         const due = await page.evaluate(([key, flurry]) => new Promise((resolve) => {
-            const at = new Date(Date.now() + 60000);
+            const at = new Date(Date.now() + 120000); // a whole minute ahead, rounded down: never due already at a minute boundary
             at.setSeconds(0, 0);
             const call = (url, params) => new Promise((r) => __phoenixRuntime.dispatch(url, params, r, { cancelled: () => false }));
             const when = enyo.application.utilities.getActivityDateString(at);
