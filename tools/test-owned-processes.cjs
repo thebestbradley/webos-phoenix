@@ -287,10 +287,10 @@ if (process.argv[2] === "--fixture") {
     const finish = () => {
         if (finished) return;
         finished = true;
-        // Whatever a failing case left, this run's: never anyone else's.
+        // Whatever a failing case left, of any kind, its runs': never anyone else's.
         try {
             const { findLeftovers } = require(LIB);
-            runs.forEach((run) => findLeftovers(run).forEach((p) => { try { process.kill(p.pid, "SIGKILL"); } catch (e) { /* gone */ } }));
+            runs.forEach((run) => findLeftovers(run, [/./]).forEach((p) => { try { process.kill(p.pid, "SIGKILL"); } catch (e) { /* gone */ } }));
         } catch (e) { /* the library missing */ }
         console.log(failures ? `\n${failures} failed` : "\nall passed");
         process.exit(failures ? 1 : 0);
