@@ -196,17 +196,28 @@ function listProcesses(names) {
         }
         return all;
     }
-    const r = spawnSync("ps", [process.platform === "linux" ? "axeww" : "-axwwE", "-o", "pid=,ppid=,stat=,command="],
-                        { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
-    for (const line of String(r.stdout || "").split("\n")) {
-        const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
-        if (!m || /^Z/.test(m[3])) continue;
+    // Two listings: the environment's (-E, e) only for the variables asked
+    // for, read and dropped; the commands from one without it. A
+    // command is never kept with its environment, which holds whatever
+    // secrets a process was started with (Codex on #174: a leftover's
+    // SECRET_TOKEN printed in the report).
+    const ps = (args) => String(spawnSync("ps", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }).stdout || "").split("\n");
+    const linux = process.platform === "linux";
+    const varsOf = new Map();
+    for (const line of ps([linux ? "axeww" : "-axwwE", "-o", "pid=,command="])) {
+        const m = /^\s*(\d+)\s(.*)$/.exec(line);
+        if (!m) continue;
         const vars = {};
         for (const n of wanted) {
-            const v = new RegExp("(?:^|\\s)" + n + "=(\\S*)").exec(m[4]);
+            const v = new RegExp("(?:^|\\s)" + n + "=(\\S*)").exec(m[2]);
             if (v) vars[n] = v[1];
         }
-        add(Number(m[1]), Number(m[2]), m[4], vars);
+        varsOf.set(Number(m[1]), vars);
+    }
+    for (const line of ps([linux ? "axww" : "-axww", "-o", "pid=,ppid=,stat=,command="])) {
+        const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+        if (!m || /^Z/.test(m[3])) continue;
+        add(Number(m[1]), Number(m[2]), m[4], varsOf.get(Number(m[1])) || {});
     }
     return all;
 }

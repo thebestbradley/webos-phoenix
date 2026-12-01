@@ -237,7 +237,25 @@ async function main() {
         const r2 = spawnSync(process.execPath, [LIB, "reap", run, "test-leak"], { encoding: "utf8",
             env: Object.assign({}, process.env, { PHOENIX_TEST_RUN: run, PHOENIX_PROCESSES_BY_PS: "1" }) });
         check(r2.status === 1 && r2.stderr.includes("pid " + pid2) && !alive(pid2),
-              "owned-processes.cjs reap, finding them by ps (a Mac's way): the same (" + r2.status + ": " + r2.stderr.trim().split("\n").join(" | ") + ")");
+              "owned-processes.cjs reap, finding them by ps (a Mac's way): the same (" + r2.status + ")");
+        // A server with a secret in its environment: found by its run's tag
+        // (by /proc and by ps, which adds the environment to each command),
+        // and named without its environment (Codex on #174).
+        for (const byPs of ["0", "1"]) {
+            const secret = "SECRET_TOKEN=leak-check-" + byPs + "-" + process.pid;
+            const f3 = startFixture("leak", run, { SECRET_TOKEN: secret.slice("SECRET_TOKEN=".length) });
+            await f3.exited;
+            const pid3 = Number((/LEAKED (\d+)/.exec(f3.out()) || [])[1]);
+            const r3 = spawnSync(process.execPath, [LIB, "reap", run, "test-leak"], { encoding: "utf8",
+                env: Object.assign({}, process.env, { PHOENIX_TEST_RUN: run, PHOENIX_PROCESSES_BY_PS: byPs }) });
+            const said = r3.stdout + r3.stderr;
+            // The line names the command as it was run, nothing after it.
+            const line = said.split("\n").find((l) => l.includes("pid " + pid3 + " ")) || "";
+            check(r3.status === 1 && /^  pid \d+ \(parent \d+\): \S*php\S* -S 127\.0\.0\.1:\d+ -t \S+$/.test(line) && !said.includes(secret) && !said.includes("leak-check-") && !/PHOENIX_TEST_RUN=|PATH=/.test(said) && !alive(pid3),
+                  "a leftover named without its environment, found " + (byPs === "1" ? "by ps" : "by /proc") + " (status " + r3.status + "; its line " +
+                  (line ? (line.includes(secret) ? "has the secret" : /\s-t \S+\s/.test(line) ? "has more after the command" : "is the command alone") : "missing") + ")");
+            if (alive(pid3)) try { process.kill(pid3, "SIGKILL"); } catch (e) { /* gone */ }
+        }
         const clean = spawnSync(process.execPath, [LIB, "reap", run], { encoding: "utf8" });
         check(clean.status === 0, "owned-processes.cjs reap: a run that left nothing passes (" + clean.status + ")");
     }
