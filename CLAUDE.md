@@ -95,6 +95,11 @@ Run what covers the change before committing; CI runs all of it.
 - Quick checks: `./phoenix test --quick` (`tools/ci-checks.sh`, CI's first job): everything
   checked without a build (generated docs and art, lockfiles, the tool, PHP and `./phoenix`
   tests, typecheck, vitest) in about 5 minutes; `--list` names them, an ID runs one.
+- Servers and fakes a test starts: through `spawnOwned` (`tools/lib/owned-processes.cjs`;
+  from PHP or sh, `tools/lib/run-owned.sh`), never a bare `spawn`: they end with the test
+  however it ends, a Mac's PHP workers too. A run of the web tests, the quick checks or
+  vitest that leaves a PHP server or fake Waydroid running fails, naming them
+  (`tools/test-owned-processes.cjs`).
 - Every web test, as CI shards them: `./phoenix test --web [--shard I/N] [NAME...]`
   (`tools/run-web-tests.cjs`). A new `tools/test-*.cjs` goes in `tools/web-tests.txt`, the
   list CI runs; a new quick check goes in `tools/ci-checks.sh`.

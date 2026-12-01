@@ -19,7 +19,9 @@
 // Needs PHP 8 and the apps built.
 
 "use strict";
-const { spawn, execSync, execFileSync } = require("child_process");
+const { execSync, execFileSync } = require("child_process");
+// The servers end with this test however it ends (tools/lib/owned-processes.cjs).
+const { spawnOwned } = require("./lib/owned-processes.cjs");
 const fs = require("fs");
 const net = require("net");
 const os = require("os");
@@ -83,10 +85,10 @@ async function main() {
     const publish = (...a) => execFileSync("php", [path.join(REPO, "server/updates/bin/updates.php"), ...a],
                                            { env: Object.assign({}, process.env, { UPDATES_FEED: feed }) }).toString();
     const feedPort = await freePort();
-    const feedServer = spawn("php", ["-S", "127.0.0.1:" + feedPort, "-t", feed], { stdio: "ignore" });
+    const feedServer = spawnOwned("php", ["-S", "127.0.0.1:" + feedPort, "-t", feed], { stdio: "ignore" });
     const port = await freePort();
     const origin = `http://127.0.0.1:${port}`;
-    const rootfs = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port)], { stdio: "ignore" });
+    const rootfs = spawnOwned("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port)], { stdio: "ignore" });
     const settingsUrl = (params) => `${origin}/usr/palm/applications/org.webosphoenix.settings/index.html?launchParams=` +
         encodeURIComponent(JSON.stringify(Object.assign({ page: "updates" }, params || {})));
     let browser;

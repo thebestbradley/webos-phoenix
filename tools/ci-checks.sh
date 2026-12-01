@@ -16,6 +16,11 @@
 #   tools/ci-checks.sh --fail-fast     stop at the first failure
 #   tools/ci-checks.sh --list          the checks, without running them
 #
+# A check that leaves a test server running (PHP's built-in server,
+# Waydroid's fake) fails, and the servers are named and killed: the run is
+# tagged (PHOENIX_TEST_RUN, tools/lib/owned-processes.cjs), so only what it
+# started is looked at, never anyone else's.
+#
 # Every check runs even when one before it failed, and the summary gives
 # each one's result and time: one run finds every slip, rather than one per
 # push and wait. The cheap checks come first, so their output is there
@@ -38,7 +43,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --list) MODE=list ;;
         --fail-fast) FAIL_FAST=1 ;;
-        -h|--help) sed -n '5,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '5,33p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "ci-checks: unknown option $1 (tools/ci-checks.sh --help)" >&2; exit 2 ;;
         *) ONLY="$ONLY $1" ;;
     esac
@@ -46,6 +51,9 @@ while [ $# -gt 0 ]; do
 done
 
 START=$(date +%s)
+# This run's tag, in every check's environment and so in all they start.
+PHOENIX_TEST_RUN=$(node tools/lib/owned-processes.cjs start 2>/dev/null) && export PHOENIX_TEST_RUN
+RUN_TAG=${PHOENIX_TEST_RUN##*:}
 KNOWN=""        # every check's id
 RAN=0
 FAILED=""       # the ids of the checks that failed
@@ -86,6 +94,10 @@ check() {
     else
         ( "$@" )
         status=$?
+        # What it left running: a failure (named, and killed).
+        if [ -n "$RUN_TAG" ] && ! node tools/lib/owned-processes.cjs reap "$RUN_TAG" "the check $id"; then
+            [ $status != 0 ] || status=1
+        fi
     fi
     secs=$(($(date +%s) - t0))
     if [ $status = 0 ]; then
@@ -159,6 +171,7 @@ checks() {
     check mac-build "The Mac's image build on either layer stack (scripts/mac-build.sh, container-build.sh)" --needs rsync python3 tools/test-mac-build.py
     check php-marketplace "Marketplace catalog service (PHP)" --needs php php server/marketplace/tests/run.php
     check php-updates "Update feed publisher (server/updates, PHP)" --needs php php server/updates/tests/run.php
+    check owned-processes "Test servers end with their test, however it ends; a run that leaves one fails" --needs php node tools/test-owned-processes.cjs
     check phoenix-script "The one command (./phoenix), in its dry runs on a pretend Linux and Mac" sh tools/test-phoenix-script.sh
     check run-if-changed "The web apps' build runs only when apps/ changed (shell/cmake/run-if-changed.sh)" sh tools/test-run-if-changed.sh
     check services-syntax "The device services' JavaScript parses (node --check)" services_syntax
