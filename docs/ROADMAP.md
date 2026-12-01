@@ -677,6 +677,23 @@ supported alongside it.
       gesture, and teaching ([GESTURE-BAR.md](GESTURE-BAR.md) GB4-GB5)
 - [ ] Community features for 2.0 from [COMMUNITY-FEATURES.md](COMMUNITY-FEATURES.md)
       (automation profiles, second screen, performance panel, card gestures)
+- [ ] **Agentic** apps (the owner, 30 November 2026), on tablets and
+      desktops first:
+      - **Agentic: CLI**: Anthropic's Claude Code command-line agent in
+        a card, in a sandbox of its own: the home network blocked by
+        default, Projects shared, add-ons asked for, full system access
+        only in Developer Mode, and the Phoenix layer (OS knowledge and the
+        MCP hub's device tools). Phoenix pins and tests each version
+        before the feed offers it ([design-2.0/CLAUDE-CODE.md](design-2.0/CLAUDE-CODE.md)).
+        It may suit phones from day one; that is to be checked.
+      - **Agentic: Desktop**: Anthropic's official Claude Desktop for
+        Linux (beta, Debian and Ubuntu, x64 and arm64) in the same
+        sandbox, settings and Phoenix layer. The device installs it from
+        Anthropic's own repository at first run, so Phoenix does not
+        ship it. A feasibility test comes first; phones wait until its
+        window is shown to work at phone sizes.
+      - An **AI / Agentic** section in the Marketplace that groups and
+        features these, the claude.ai web app and the AI apps to come.
 - [ ] One device, every screen (below)
 
 ### One device, every screen
@@ -691,6 +708,30 @@ wirelessly (TV mode, a streaming device for any TV).
 - [ ] C3 on a device: display output, EDID, HDCP, two outputs
 - [ ] C4 Miracast and Google Cast sending
 - [ ] C5 Widevine L1 and certification by the streaming services
+
+## 2.1 (planned): more agents
+
+Decided as a direction, not scheduled yet (the owner, 30 November 2026).
+2.0 ships Agentic: CLI, Agentic: Desktop and the Marketplace's AI /
+Agentic section first; 2.1 widens them to other makers' agents.
+
+- [ ] More agents in the Agentic family, each from its maker's own
+      release, installed by the device and not shipped by Phoenix: OpenAI's
+      Codex CLI and Google's Gemini CLI, and their desktop apps where they
+      have Linux builds.
+- [ ] One of two shapes, to decide: a **settings layer** in one Agentic
+      app that lets the person pick the agent (Claude, OpenAI, Gemini), or
+      **one app per agent**, each a clone of Agentic: CLI or Desktop with
+      its own card and its terminal coloured in its maker's brand colour.
+      Brand colours and names need each maker's terms checked
+      ([LEGAL.md](LEGAL.md)).
+- [ ] Every agent keeps the same sandbox, choices and Developer Mode rule
+      as Agentic: CLI, and the same Phoenix layer through the MCP hub.
+- [ ] Phones: Agentic: CLI if 2.0's check shows it works there, and the
+      desktop apps once their windows are shown to work at phone sizes.
+- [ ] More of the Marketplace's AI / Agentic section: featured agents,
+      reviews, and what each agent may reach, shown before it is
+      installed.
 
 ## 3.0 (planned)
 
