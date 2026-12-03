@@ -1067,7 +1067,11 @@ FocusScope {
                 cards.minimize();
             if (launcher.open)
                 shell._showDock();
-            else if (cards.maximizeProgress > 0 && !cards.minimizing)
+            else if (cards.maximizeProgress > 0 && !cards.minimizing && cards.count > 0)
+                // Back over the card in front. Never over no card at all: a
+                // view left maximized over nothing (a card the device took
+                // away) lost the dock for good (the dock's launcher button,
+                // then a swipe up; 25 November 2026).
                 shell.dockShown = false;
         }
     }

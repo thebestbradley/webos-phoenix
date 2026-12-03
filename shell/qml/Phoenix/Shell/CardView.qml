@@ -115,6 +115,8 @@ Item {
     Connections {
         target: view.source ? view.source.cards : null
         function onRowsInserted() { view.revision++; }
+        // While the stacks still hold what goes (_sourceRemoving).
+        function onRowsAboutToBeRemoved(parent, first, last) { view._sourceRemoving(first, last); }
         function onRowsRemoved() { view._forgetClosed(); view.revision++; }
         function onRowsMoved() { view.revision++; }
         function onDataChanged() { view.revision++; }
@@ -302,8 +304,16 @@ Item {
         }
         cancelRise();
         restoreUid = "";
-        if (count === 0)
+        if (count === 0) {
+            // Nothing to minimize, yet still maximized (a card taken away
+            // without the view seeing it): the empty card view, so that a
+            // swipe up always gets there.
+            if (maximizeProgress !== 0) {
+                maximizeAnim.stop();
+                maximizeProgress = 0;
+            }
             return;
+        }
         maximizeAnim.stop();
         maximizeAnim.to = 0;
         maximizeAnim.duration = Theme.cardMinimizeDuration;
@@ -913,6 +923,42 @@ Item {
         if (r === "" || maximizeProgress !== 0 || maximizeAnim.running || groupIndexOf(r) !== currentGroup)
             return;
         maximize(r);
+    }
+
+    // The source takes a card away itself. On a device an app that closes
+    // its own window (window.close(); First Use once it is done) has
+    // WebAppMgr destroy the surface, and LsmWindowSource takes its card out
+    // of the model on the unmap (removeSurface), with no request to close
+    // it first as the simulator's cardCloseRequested is. When that card was
+    // the one in front the view stayed maximized over nothing: no Just Type
+    // bar, typing ignored, and closing the launcher put the dock away for
+    // good (found on the 2.0 preview image after First Use, 25 November
+    // 2026; 1.0 has the same code). The original went back to card view
+    // (MaximizeState::windowRemoved -> removeCardFromGroupMaximized:
+    // signalMinimizeActiveWindow, CardWindowManager.cpp:994-1047), as
+    // close() does here for a window that closes itself (_closeInFront:
+    // the rest from where they are, the card that launched it maximized
+    // again), less the fly-off: the window is gone. Called while the stacks
+    // still hold the card; the model is mid-removal, so only this view's
+    // own state changes here.
+    function _sourceRemoving(first, last) {
+        if (!source || maximizeProgress === 0 || minimizing)
+            return;
+        for (var i = first; i <= last; ++i) {
+            var uid = source.cards.get(i).uid;
+            // Closed here already, or not the card in front (a rising
+            // card is _forgetClosed's, a modal card dismissModal's).
+            if (uid !== currentUid || closing[uid] || uid === modalUid || uid === waitingUid || uid === risingUid)
+                continue;
+            var g = groupIndexOf(uid);
+            if (g < 0)
+                continue;
+            var group = groups[g];
+            var place = layout.cards[uid] || { cx: width / 2, cy: cardOriginY, scale: activeScale, rot: 0, z: 0, focused: false };
+            cardClosing(uid, true);
+            _closeInFront(uid, place, g, group, group.uids.indexOf(uid), group.uids.length > 1, g === groupCount - 1);
+            cardClosed(uid);
+        }
     }
 
     // A card closed from elsewhere (the app, the source) while flying off

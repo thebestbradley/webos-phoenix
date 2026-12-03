@@ -48,6 +48,10 @@ Item {
             root.onProgress = null;
             while (windows.cards.count > 0)
                 windows.close(windows.cards.get(0).uid);
+            // A card in front taken away goes back to card view, its 300 ms
+            // layout animation with it (_sourceRemoving): let it end before
+            // the next test's cards move.
+            tryCompare(cv, "layoutAnimationDuration", 0, 1000);
             cv.reorderUid = "";
             cv.jumpTo(0);
             shell.unlock();
@@ -532,6 +536,50 @@ Item {
             wait(Theme.cardSlideDuration + 100);
             verify(!shell.maximized, "stays in card view");
             compare(cv.restoreUid, "");
+        }
+
+        // On a device the card's window goes before anything asks to close
+        // it (WebAppMgr destroys the surface of an app that closed itself;
+        // LsmWindowSource.removeSurface takes the card out of the model):
+        // the view goes back to card view all the same, and the card that
+        // launched it maximizes again (25 November 2026: the 2.0 preview
+        // image stayed maximized over nothing after First Use).
+        function test_cardTheSourceTakesAwayGoesBackToCardView() {
+            var s = makeStacks();
+            cv.maximize(s.c2);
+            tryVerify(function () { return shell.maximized; }, 2000);
+            // The source's own removal (windows.close takes the row out, as
+            // LsmWindowSource.removeSurface does), no cardCloseRequested.
+            windows.close(s.c2, true);
+            compare(windows.cardIndex(s.c2), -1);
+            compare(cv.maximizeProgress, 0, "back to card view");
+            verify(!shell.maximized);
+            compare(cv.currentUid, s.c1, "the card behind it is in front of its stack");
+            compare(cv.cardItem(s.c1).layoutAnimationDuration, Theme.cardFanDuration, "its stack eases into the fan");
+            wait(Theme.cardSlideDuration + 100);
+            verify(!shell.maximized, "stays in card view");
+            verify(shell.searchPill.shown, "Just Type's bar is back");
+
+            // A card the one in front launched: the launcher maximizes again.
+            var a = windows.launch("org.webosphoenix.memos", "");
+            wait(0);
+            cv.maximize(a);
+            tryVerify(function () { return shell.maximized && cv.currentUid === a; }, 2000);
+            windows._hostMessage("org.webosphoenix.memos", a, "launch", { id: "org.webosphoenix.photos" });
+            var ph = windows.runningUid("org.webosphoenix.photos");
+            tryVerify(function () { return shell.maximized && cv.currentUid === ph; }, 3000, "Photos maximized");
+            compare(cv.restoreUid, a);
+            windows.close(ph, true);
+            tryVerify(function () { return shell.maximized && cv.currentUid === a; }, 3000, "the launcher maximized again");
+
+            // Not the card in front: card view stays as it is.
+            cv.minimize();
+            tryVerify(function () { return cv.maximizeProgress === 0; }, 2000);
+            cv.maximize(s.email);
+            tryVerify(function () { return shell.maximized && cv.currentUid === s.email; }, 2000);
+            windows.close(s.c1, true);
+            verify(shell.maximized, "another card going leaves the one in front");
+            compare(cv.currentUid, s.email);
         }
 
         // A card the app in front launched joins its stack (C8); when the app

@@ -111,6 +111,35 @@ Item {
             verify(shell.launcherOpen);
         }
 
+        // On a device the app's window goes with no close request: WebAppMgr
+        // destroys the surface and LsmWindowSource.removeSurface takes the
+        // card out of the model (the 2.0 preview image, 25 November 2026:
+        // card view stayed maximized over nothing, with no Just Type bar,
+        // and typing did nothing there or in the launcher).
+        function test_endsWhenTheDeviceTakesItsCardAway() {
+            shell.startFirstUse();
+            var uid = windows.cards.get(0).uid;
+            tryVerify(function() { return shell.maximized; }, 2000);
+            windows.close(uid, true);
+            compare(windows.cards.count, 0);
+            tryVerify(function() { return !shell.firstUse; }, 1000);
+            compare(ended.count, 1);
+            verify(!shell.maximized, "card view, not a maximized nothing");
+            verify(shell.dockShown);
+            verify(shell.searchPill.shown);
+            keyClick(Qt.Key_M);
+            verify(shell.justTypeOpen, "typing in card view starts Just Type");
+            shell.gestureBack();
+            tryVerify(function() { return !shell.justTypeOpen; }, 1000);
+            shell.gestureUp();
+            verify(shell.launcherOpen);
+            keyClick(Qt.Key_M);
+            verify(shell.justTypeOpen, "typing in the launcher too");
+            verify(!shell.launcherOpen);
+            shell.gestureBack();
+            tryVerify(function() { return !shell.justTypeOpen; }, 1000);
+        }
+
         function test_noFirstUseAppNoFirstUse() {
             shell.firstUseAppId = "org.example.none";
             verify(!shell.startFirstUse());
