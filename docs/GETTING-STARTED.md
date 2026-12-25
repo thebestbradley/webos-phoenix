@@ -220,7 +220,7 @@ the menu bar has and whether the simulator is the active app.
 Keys: **Esc** is Back and **Home** the Home button. The function keys are
 the device's buttons and events (F3 Power, F4 an incoming call, F5 a text,
 F12 a Touchstone, and so on; each menu item shows its key, and Help >
-Keyboard Shortcuts and the README have the full list). **On a Mac, F1 to F12
+Keyboard Shortcuts and [SIMULATOR.md](SIMULATOR.md#touch-gestures-and-keys) have the full list). **On a Mac, F1 to F12
 need fn**, because macOS keeps them for itself (the menus and the shortcuts
 window say "fn F4"). You can change that in System Settings > Keyboard >
 "Use F1, F2, etc. keys as standard function keys".
@@ -387,7 +387,7 @@ script put in `.venv` before the DAV and backup tests:
 | Shell behaviour tests (QML) | `QT_QPA_PLATFORM=offscreen qmltestrunner -import shell/qml -import build/qml -input shell/tests` |
 | One QML test file | the same with `-input shell/tests/tst_launcher.qml` |
 | Web apps: typecheck and unit tests | `cd apps && npm run typecheck && npx vitest run` |
-| Web apps in headless Chromium | `NODE_PATH="$(npm root -g)" node tools/test-apps.cjs` (and the other `tools/test-*.cjs`, listed in the README) |
+| Web apps in headless Chromium | `NODE_PATH="$(npm root -g)" node tools/test-apps.cjs` (and the other `tools/test-*.cjs`, listed in [SIMULATOR.md](SIMULATOR.md#tests)) |
 | HiDPI art | `python3 tools/hidpi-art.py --check` |
 | `./phoenix` itself (dry runs on a pretend Mac and Linux) | `sh tools/test-phoenix-script.sh` |
 | Image recipes (parse only) | `scripts/parse-check.sh` (Linux only, about 25 minutes, see [HARDWARE.md](HARDWARE.md#build)) |
@@ -417,7 +417,7 @@ webOS OSE with the `meta-phoenix` layer.
      ([BUILDING-MAC.md](BUILDING-MAC.md)). It runs the x86-64 build under Rosetta
      with Apple's `container` tool.
    - On an x86-64 Ubuntu machine or server: `scripts/setup-build.sh`, then
-     `bitbake webos-phoenix-image` (see the README's "Build a webOS OSE image").
+     `bitbake webos-phoenix-image` (see the [README's "Build a webOS OSE image"](../README.md#build-a-webos-ose-image-experimental)).
 3. **Run it:** `qemux86-64` in QEMU; `raspberrypi4-64` written to an SD card
    (`*.wic`); `phoenix-vm-arm64` in QEMU or UTM as any first target device
    (`scripts/vm.sh fairphone-fp6`; [BUILDING-MAC.md](BUILDING-MAC.md#run-it-in-a-vm)),

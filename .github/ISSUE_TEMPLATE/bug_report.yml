@@ -1,0 +1,63 @@
+name: Bug report
+description: Something in Phoenix doesn't work, or doesn't behave like the original webOS.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Security problems go privately instead: see SECURITY.md.
+        Please check the open issues first, in case it is already known.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        1. Started the simulator with `./phoenix run phone`
+        2. Opened Settings > Wi-Fi
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: original
+    attributes:
+      label: How the original webOS behaved (if it is about matching it)
+      description: What a Pre, Veer or TouchPad did here. A link to a video, a screenshot, or the original source (file and line) helps a lot.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      options:
+        - Desktop simulator (phoenix-sim)
+        - A web app in a browser (tools/serve-rootfs.py)
+        - An OS image on a device or VM
+        - Building or installing (./phoenix, CMake, npm)
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: command
+    attributes:
+      label: Command you ran
+      placeholder: ./phoenix run tablet --launch org.webosphoenix.settings
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: The output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Your system
+      description: The OS and its version (and the device, for an image).
+      placeholder: macOS 15 on Apple silicon / Ubuntu 24.04
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output and screenshots
+      description: The terminal output around the problem, and a screenshot (the simulator's `--screenshot out.png`, or F9 for a screen capture).
+      render: text
