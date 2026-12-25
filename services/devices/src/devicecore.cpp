@@ -8,6 +8,7 @@
 #include <linux/input-event-codes.h>
 
 #include <algorithm>
+#include <cctype>
 #include <climits>
 #include <cmath>
 
@@ -247,6 +248,71 @@ int backlightRaw(int percent, int maxRaw)
     if (percent == 0)
         return 0;
     return std::max(1, (percent * maxRaw + 50) / 100);
+}
+
+int keypadBrightness(const DisplayReport &display, int maximumBrightness, int batteryPercent, bool charging,
+                     int lightRegion)
+{
+    if (display.state != "on" || display.dockMode)
+        return 0;
+    int b = maximumBrightness;
+    if (!charging) {
+        if (batteryPercent < 30)
+            b -= 5;
+        if (batteryPercent < 20)
+            b -= 5;
+        if (batteryPercent < 10)
+            b -= 10;
+    }
+    if (lightRegion == 4)
+        b = 0;
+    return std::max(0, std::min(100, b));
+}
+
+int LightEntry::cycleMs() const
+{
+    int t = 0;
+    for (const auto &st : steps)
+        t += st.second;
+    return t;
+}
+
+static bool isHexColor(const std::string &c)
+{
+    if (c.size() != 7 || c[0] != '#')
+        return false;
+    for (size_t i = 1; i < 7; ++i)
+        if (!std::isxdigit(static_cast<unsigned char>(c[i])))
+            return false;
+    return true;
+}
+
+LightProgram lightProgram(const Json &p)
+{
+    LightProgram out;
+    out.brightness = std::max(0.0, std::min(1.0, p["brightness"].num(0)));
+    for (const Json &e : p["entries"].items()) {
+        if (!e.isObject() || out.entries.size() >= 16)
+            continue;
+        LightEntry le;
+        const std::string c = e["color"].str();
+        if (isHexColor(c)) {
+            le.color = c;
+            std::transform(le.color.begin(), le.color.end(), le.color.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        }
+        for (const Json &st : e["steps"].items()) {
+            if (!st.isArray() || st.items().size() != 2 || le.steps.size() >= 32)
+                continue;
+            const double level = std::max(0.0, std::min(1.0, st.items()[0].num(0)));
+            const int ms = std::max(50, std::min(60000, static_cast<int>(st.items()[1].num(0))));
+            le.steps.emplace_back(level, ms);
+        }
+        out.entries.push_back(le);
+    }
+    if (out.brightness <= 0)
+        out.entries.clear();
+    return out;
 }
 
 } // namespace devices

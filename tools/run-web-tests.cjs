@@ -31,6 +31,12 @@
 // Actions a failure is also an annotation (the command and the lines of
 // its output that say what failed), and the summary goes to the job's
 // summary page.
+//
+// A test that leaves a test server running (PHP's built-in server,
+// Waydroid's fake: tools/lib/owned-processes.cjs) fails, and they are
+// named and killed: each run is tagged (PHOENIX_TEST_RUN), so only what
+// this run started is looked at, never anyone else's. (The owner's Mac,
+// 1 December 2026: 236 PHP servers and 25 fake sessions left by test runs.)
 
 "use strict";
 const fs = require("fs");
@@ -38,7 +44,9 @@ const path = require("path");
 const { spawn, spawnSync } = require("child_process");
 
 const REPO = path.resolve(__dirname, "..");
-const LIST = path.join(REPO, "tools", "web-tests.txt");
+// PHOENIX_WEB_TESTS_LIST: another list (tools/test-owned-processes.cjs's).
+const LIST = process.env.PHOENIX_WEB_TESTS_LIST || path.join(REPO, "tools", "web-tests.txt");
+const owned = require("./lib/owned-processes.cjs");
 
 function usage(message) {
     if (message) console.error("run-web-tests: " + message);
@@ -160,6 +168,8 @@ if (shard) {
 // ---- Running -------------------------------------------------------------------------
 
 const GITHUB = process.env.GITHUB_ACTIONS === "true";
+// This run's tag, in every test's environment and so in all they start.
+const RUN = dryRun ? "" : owned.startRun();
 const env = { ...process.env };
 if (!env.NODE_PATH && !dryRun) {
     const npm = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["root", "-g"], { encoding: "utf8" });
@@ -231,6 +241,14 @@ async function main() {
         }
         console.log(`\n=== [${k + 1}/${selected.length}] ${t.command}`);
         const r = await run(t);
+        // What it left running: a failure, killed.
+        const left = await owned.reapLeftovers(RUN);
+        if (left.length) {
+            const said = owned.describeLeftovers(left, t.command);
+            for (const l of said) console.log(l);
+            r.lines.push(...said);
+            r.ok = false;
+        }
         results.push({ test: t, ...r });
         console.log(`--- ${r.ok ? "ok    " : "FAILED"} ${r.seconds.toFixed(1)} s (weight ${t.weight})  ${t.command}`);
         if (!r.ok && GITHUB) annotate(t, r.lines);

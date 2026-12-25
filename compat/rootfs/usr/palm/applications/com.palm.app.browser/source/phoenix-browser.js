@@ -9,6 +9,7 @@
 //                     private profile (phoenix-sim's simBrowser): cookies,
 //                     cache and storage go when its last private card
 //                     closes. A new card opened from it is private too.
+//                     Its downloads are not in the stored download list.
 //   Find on Page      the app menu item Isis had commented out, and its
 //                     FindBar's prev and next (empty in the release), with
 //                     the count of matches ("2 of 7").
@@ -24,12 +25,16 @@
 //                     the original's own dialog (ShareLinkDialog.js: Email,
 //                     Messaging, Facebook); the app menu's Share shares
 //                     the page shown.
+//   New cards       a page a page opened (a link with a target,
+//                     window.open) opens private from a private card.
+//   Padlock           only over a page the page view says is secure, not
+//                     over every https address.
 // Default Web Search Engine: the original's list, then Phoenix's other
 // engines (DuckDuckGo, Bing, Startpage and a custom one from Settings >
 // Just Type: com.palm.universalsearch's OptionalSearchList in the
 // runtime). The browser and Just Type share the default, as on webOS.
 
-/*global enyo, $L, Preferences, BrowserApp, Browser, FindBar, ActionBar */
+/*global enyo, $L, Preferences, BrowserApp, Browser, FindBar, ActionBar, AddressInput */
 (function () {
 	"use strict";
 
@@ -149,6 +154,26 @@
 	A.updateHistory = function () {
 		if (this.phoenixPrivate) return;
 		updateHistory.apply(this, arguments);
+	};
+
+	// A private card's downloads are not in the stored download list
+	// (download {phoenixPrivate}: the runtime's download manager keeps them
+	// in the card's page only). The original's (BrowserApp.js:407-411,
+	// 423-427), with the flag.
+	A.downloadResource = function (inUrl, inMime) {
+		this.downloads.unshift({url: inUrl, mimetype: inMime});
+		var p = {target: inUrl, mime: inMime};
+		if (this.phoenixPrivate) p.phoenixPrivate = true;
+		this.$.downloadService.call(p);
+		this.showDownloads();
+		this.$.toaster.open();
+	};
+	A.retryDownload = function (inSender, inIndex) {
+		var u = this.downloads[inIndex].url;
+		this.downloads[inIndex] = {url: u};
+		var p = {target: u};
+		if (this.phoenixPrivate) p.phoenixPrivate = true;
+		this.$.downloadService.call(p);
 	};
 
 	// New cards from a private card are private.
@@ -284,6 +309,29 @@
 	Browser.prototype.shareLink = function (inUrl, inTitle) {
 		if (!rt || !rt.share || !inUrl) return shareLink.apply(this, arguments);
 		rt.share({ title: inTitle && inTitle !== inUrl ? inTitle : "", url: inUrl });
+	};
+	// A page a page opened (a link with a target, window.open): its card
+	// (Browser.js:331, with the page's identifier), private from a private
+	// card as Open New Card is.
+	B.openNewCardWithIdentifier = function (inSender, inIdentifier) {
+		var p = {webviewId: inIdentifier};
+		if (this.phoenixPrivate) p.phoenixPrivate = true;
+		enyo.windows.openWindow("index.html", null, p);
+	};
+	// The padlock: only over a page the page view says is secure (https,
+	// with a certificate Chromium trusts). The original showed it for any
+	// https address (AddressInput.js:84): also while the page was not
+	// there yet, after Don't Trust, and over a page whose certificate the
+	// user let through (Trust Once, Trust Always). Without phoenix-sim's
+	// page view (webViewSecure undefined) the address decides, as before.
+	var AI = AddressInput.prototype;
+	var changeButtons = AI.changeButtons;
+	AI.changeButtons = function () {
+		changeButtons.apply(this, arguments);
+		var secure = rt && rt.webViewSecure ? rt.webViewSecure(this.url) : undefined;
+		if (this._leftButton === "secureLock" && secure !== undefined && secure !== true) {
+			this.showLeftButton("");
+		}
 	};
 	var appCreate = enyo.BrowserApp.prototype.create;
 	enyo.BrowserApp.prototype.create = function () {

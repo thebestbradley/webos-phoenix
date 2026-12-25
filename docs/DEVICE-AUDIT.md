@@ -35,8 +35,8 @@ Status:
 
 | Status | Items |
 | --- | --- |
-| ✅ done (OSE's own, or nothing to do) | 23 |
-| 🟡 written, not run | 54 |
+| ✅ done (OSE's own, or nothing to do) | 22 |
+| 🟡 written, not run | 55 |
 | ⬜ to do | 21 |
 | 🚫 hardware or decision | 7 |
 | **Total** | **105** |
@@ -73,6 +73,7 @@ Files: `services/shellhost/shellhost.js`, `service.js`, `sysbus/`,
 | `notification` | dashboards from the runtime's notification calls | `SimWindowSource` | through shellhost to `LsmWindowSource.notify` (OSE's notificationmgr for the shell's own) | 🟡 | same |
 | `ongoing` | Phoenix's ongoing items (downloads, transfers) | `org.webosphoenix.ongoing` in the page | `org.webosphoenix.ongoing` served by `services/shellhost`, the caller's id from the bus; the shell's `setOngoing` | 🟡 | `services/shellhost`; commit e30a5aa |
 | `sound` | `PalmSystem.playSoundNotification` | `SimWindowSource.playSound` | runtime override → shellhost → `soundRequested` → `playSound` (audiod's PCM twins) | 🟡 | runtime; `LsmWindowSource.qml` |
+| `newContent` | `PalmSystem.addNewContentIndicator` / `removeNewContentIndicator`: the notification light's requests (Enyo's dashboards, `openPopup(..., throb)`) | `SimWindowSource` → `NotificationLight.indicator` | runtime override → shellhost → `LsmWindowSource.newContentIndicator`; the light's program to `com.palm.display/phoenix/light` (phoenix-devices) | 🟡 | runtime `installDeviceShell`; `LsmWindowSource.qml`; `tst_notificationlight`; `devices-test` |
 | `activeCallBanner` | the phone's call banner | `SimWindowSource` | through shellhost (`activeCallBanner` property) | 🟡 | same |
 | `sceneTransition` | Mojo's `PalmSystem.prepareSceneTransition` / `runSceneTransition` | the shell snapshots the card | runtime posts, the shell answers `sceneTransitionPrepared`; the page runs `makeSceneTransition(250)` | 🟡 | runtime `makeSceneTransition`; `LsmWindowSource.sceneTransitionPrepared` |
 | `takeScreenshot` | Screenshot app, power+home | `SimWindowSource` grabs the window | `screenshotRequested` → `PhoenixViewsRoot` grabs LSM's view; `saveScreenshot` writes it with the file manager's service and posts a notification | 🟡 | `PhoenixViewsRoot.qml`; `LsmWindowSource.saveScreenshot`; `tst_lsm` screenCapturesAreFiled |
@@ -97,7 +98,7 @@ Files: `services/shellhost/shellhost.js`, `service.js`, `sysbus/`,
 | `webView`, `browserData` | the browser's page views; Clear Cookies/Cache | `phoenix-sim`'s page views (`simBrowser`) | none: WAM has no `<webview>` (Q38) | ⬜ | runtime `com.palm.browserServer` |
 | `popupalert` | `window.open` dashboards and popup alerts | `SimWindowSource` child windows | none: WAM makes no child windows (Q37) | ⬜ | `SimWindowSource.qml` |
 | `restartUi` | Restart the UI from the power menu | `SimWindowSource` reloads | `org.webosphoenix.system/restartUi` answers "not available" (Q39); its group `phoenix.system.restart` is oem only, held by luna-systemui (`compat/app-permissions.json`), not by the media apps | ⬜ | `services/shellhost` |
-| `erase`, `enterMSM` | Settings' erase; USB mass storage | `SimStorage.qml` | no `com.palm.storage` on OSE (storaged is LuneOS's) | ⬜ | runtime `com.palm.storage`; Q61 |
+| `erase`, `enterMSM` | the erase; USB mass storage | `SimStorage.qml` | the erase: `services/reset` (Settings, the Full Erase chord, a policy's wipe); USB mass storage: no `com.palm.storage` on OSE (storaged is LuneOS's) | ⬜ | runtime `com.palm.storage`; Q61 |
 | `inputFocus` | the keyboard follows the focused field | `Shell` keyboard | V5 (Maliit), owned by the keyboard work | 🚫 | HARDWARE.md, keyboard section |
 | `touchToShare` | Touch to Share | `SimWindowSource` | needs an NFC/BT pairing radio | 🚫 | GAPS |
 | `simulator`, `lunaReply` | the simulator's own controls and replies | `SimWindowSource` | nothing on a device | ✅ | — |
@@ -143,7 +144,8 @@ Files: `services/shellhost/shellhost.js`, `service.js`, `sysbus/`,
 | com.palm.pmvoicecommand | voice dial | Phoenix Voice Dial | the app | ✅ | apps/voicedial |
 | com.palm.stservice | Touch to Share | runtime | needs the radio | 🚫 | runtime |
 | com.palm.telephony, com.palm.wan, org.webosports.service.messaging | phone, data, SMS | runtime | needs a modem (oFono) | 🚫 (3) | runtime |
-| org.webosphoenix.service.reset, org.webosphoenix.simulator | the simulator's reset and controls | runtime | not on a device | ✅ | runtime |
+| org.webosphoenix.service.reset | Settings > Device Info > Reset: iOS's resets, webOS's erases | runtime | `services/reset` (sysbus files; the erases at the next boot, meta-phoenix `phoenix-reset`); written, not run | 🟡 | `services/reset` |
+| org.webosphoenix.simulator | the simulator's controls | runtime | not on a device | ✅ | runtime |
 
 The activity manager's replies (decided by Bradley, 27 November 2026: "Allow
 replies"). OSE's and LuneOS's role for it

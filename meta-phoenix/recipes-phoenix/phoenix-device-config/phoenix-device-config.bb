@@ -19,7 +19,7 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/Apache-2.0;md5=89aea4e17d99a7ca
 SRC_URI = "file://device.json file://compositor.env"
 # The VM: the profiles' table, their device.json files, the script that
 # installs them and the one that picks one at boot.
-PHOENIX_VM_PROFILE_CONFIGS = "fairphone-fp6 ayn-odin2portal pinephonepro pinetab2 rpi-touch-display-2"
+PHOENIX_VM_PROFILE_CONFIGS = "clicks-communicator minimal-phone-2 fairphone-fp6 ayn-odin2portal pinephonepro pinetab2 rpi-touch-display-2"
 SRC_URI:append:phoenix-vm-arm64 = " file://device-profiles.json file://device-profiles.py \
     file://phoenix-device-select file://phoenix-device-select.service \
     ${@' '.join('file://%s/device.json' % c for c in d.getVar('PHOENIX_VM_PROFILE_CONFIGS').split())}"

@@ -11,7 +11,8 @@
     "devices.display.shell": [
         "com.palm.display/phoenix/report",
         "com.palm.display/phoenix/requests",
-        "com.palm.display/phoenix/orientation"
+        "com.palm.display/phoenix/orientation",
+        "com.palm.display/phoenix/light"
     ],
     "devices.keys": [
         "com.palm.keys/audio/status",

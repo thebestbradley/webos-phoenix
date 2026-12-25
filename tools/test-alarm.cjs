@@ -112,7 +112,7 @@ async function main() {
         check(played[0] > 6 && played[0] < 7, `Flurry.mp3 plays (${played[0]} s)`);
         check(played[1] > 1 && played[1] < 1.5, `emailreceived.mp3 plays (${played[1]} s)`);
         const due = await page.evaluate(([key, flurry]) => new Promise((resolve) => {
-            const at = new Date(Date.now() + 60000);
+            const at = new Date(Date.now() + 120000); // a whole minute ahead, rounded down: never due already at a minute boundary
             at.setSeconds(0, 0);
             const call = (url, params) => new Promise((r) => __phoenixRuntime.dispatch(url, params, r, { cancelled: () => false }));
             const when = enyo.application.utilities.getActivityDateString(at);
@@ -183,6 +183,23 @@ async function main() {
             const closedAgain = ring.waitForEvent("close", { timeout: 10000 }).then(() => true, () => false);
             await ring.getByText("Dismiss", { exact: true }).click();
             check(await closedAgain, "Dismiss closes it");
+        }
+        // Preferences (the app menu's, main.js:285): its header's icon is
+        // drawn. The original named the Calendar's picture a level up
+        // (prefs.js:27, copied from the Calendar, whose window is
+        // app/calendar.html: PreferencesView.js:150), which from the
+        // Clock's main.html is outside the app, and a 404.
+        const main = opened.find((p) => /main\.html/.test(p.url()));
+        if (main) {
+            const missing = [];
+            main.on("response", (r) => { if (r.status() >= 400) missing.push(`${r.status()} ${r.url()}`); });
+            await main.evaluate(() => Object.values(enyo.$).find((c) => c && typeof c.onclick_prefs === "function").onclick_prefs());
+            const icon = await main.waitForFunction(() => {
+                const i = document.querySelector(".prefsIcon");
+                return i && i.complete && i.getBoundingClientRect().width > 0 ? { src: i.getAttribute("src"), w: i.naturalWidth, h: i.naturalHeight } : null;
+            }, null, { timeout: 10000 }).then((h) => h.jsonValue(), () => null);
+            check(!!icon && icon.w === 48 && icon.h === 48, `Preferences' header icon is drawn (${JSON.stringify(icon)})`);
+            check(!missing.length, "nothing it asks for is missing" + (missing.length ? ": " + missing.join(", ") : ""));
         }
         check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join("; ") : ""));
         await browser.close();

@@ -31,6 +31,14 @@ void UserActivity::setAsleep(bool asleep)
     emit asleepChanged();
 }
 
+void UserActivity::setPassScanCodes(const QVariantList &codes)
+{
+    if (codes == m_passScanCodes)
+        return;
+    m_passScanCodes = codes;
+    emit passScanCodesChanged();
+}
+
 void UserActivity::setPassKeys(const QVariantList &keys)
 {
     if (keys == m_passKeys)
@@ -119,8 +127,11 @@ bool UserActivity::eventFilter(QObject *watched, QEvent *event)
     case QEvent::KeyPress:
     case QEvent::KeyRelease:
     case QEvent::ShortcutOverride:
-        if (m_asleep)
-            return !m_passKeys.contains(static_cast<QKeyEvent *>(event)->key());
+        if (m_asleep) {
+            const auto *key = static_cast<QKeyEvent *>(event);
+            return !m_passKeys.contains(key->key())
+                   && !(key->nativeScanCode() != 0 && m_passScanCodes.contains(int(key->nativeScanCode())));
+        }
         if (event->type() != QEvent::KeyPress)
             return false;
         break;

@@ -5,3 +5,6 @@ MockApp 1.0 MockApp.qml
 SimStorage 1.0 SimStorage.qml
 SimLocation 1.0 SimLocation.qml
 SimWindowMenu 1.0 SimWindowMenu.qml
+SimHardwareKeyboard 1.0 SimHardwareKeyboard.qml
+SimNotificationLight 1.0 SimNotificationLight.qml
+SimKillSwitch 1.0 SimKillSwitch.qml

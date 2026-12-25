@@ -22,7 +22,9 @@
 // Needs PHP 8 (with sodium) and the apps built.
 
 "use strict";
-const { spawn, execSync, execFileSync } = require("child_process");
+const { execSync, execFileSync } = require("child_process");
+// The servers end with this test however it ends (tools/lib/owned-processes.cjs).
+const { spawnOwned } = require("./lib/owned-processes.cjs");
 const fs = require("fs");
 const net = require("net");
 const os = require("os");
@@ -86,7 +88,7 @@ async function main() {
 
     const data = fs.mkdtempSync(path.join(os.tmpdir(), "phoenix-drivers-"));
     const reportPort = await freePort();
-    const reports = spawn("php", ["-S", "127.0.0.1:" + reportPort, path.join(REPO, "server/drivers/public/router.php")],
+    const reports = spawnOwned("php", ["-S", "127.0.0.1:" + reportPort, path.join(REPO, "server/drivers/public/router.php")],
                           { stdio: "ignore", env: Object.assign({}, process.env, { DRIVERS_DATA: data }) });
     // Another driver catalog (someone else's, its own key): made with server/drivers.
     const other = fs.mkdtempSync(path.join(os.tmpdir(), "phoenix-other-drivers-"));
@@ -104,11 +106,11 @@ file_put_contents('${other}/driver.json', json_encode(['id' => 'module-gadget', 
     php([path.join(REPO, "server/drivers/bin/drivers.php"), "publish"], otherEnv);
     const otherFingerprint = php([path.join(REPO, "server/drivers/bin/drivers.php"), "pubkey", "--key", path.join(other, "data")]).trim().split("\n")[1];
     const otherPort = await freePort();
-    const otherServer = spawn("php", ["-S", "127.0.0.1:" + otherPort, path.join(REPO, "server/drivers/public/router.php")],
+    const otherServer = spawnOwned("php", ["-S", "127.0.0.1:" + otherPort, path.join(REPO, "server/drivers/public/router.php")],
                               { stdio: "ignore", env: Object.assign({}, process.env, otherEnv) });
     const port = await freePort();
     const origin = `http://127.0.0.1:${port}`;
-    const rootfs = spawn("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port)], { stdio: "ignore" });
+    const rootfs = spawnOwned("python3", [path.join(__dirname, "serve-rootfs.py"), "--port", String(port)], { stdio: "ignore" });
     const appUrl = (id, params) => `${origin}/usr/palm/applications/${id}/index.html?launchParams=` + encodeURIComponent(JSON.stringify(params || {}));
     let browser;
     try {

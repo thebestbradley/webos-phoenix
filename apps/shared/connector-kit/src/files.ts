@@ -64,6 +64,8 @@ export interface DriveEntry {
     etag?: string;
     /** The provider's own id (Google Drive, Box, OneDrive). */
     id?: string;
+    /** A shortcut (Google Drive): the provider's id of what it points to. */
+    linkTo?: string;
 }
 
 export interface DriveQuota { used: number; total?: number }
@@ -113,6 +115,8 @@ export interface LocalFiles {
     write(path: string, bytes: Uint8Array, append: boolean): Promise<void>;
     rename(from: string, to: string): Promise<void>;
     remove(path: string): Promise<void>;
+    /** Removes a folder and all in it (gone already: nothing). */
+    removeTree?(path: string): Promise<void>;
 }
 
 // ---- Errors -----------------------------------------------------------------------

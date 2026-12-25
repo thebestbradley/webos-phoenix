@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useRef, useState } from "react";
-import { contacts, personDisplayName, matchNumber, postNotification, primaryCall, removeNotificationGroup, telephony, type Call, type CallStatus,
+import { contactLightColor, contacts, personDisplayName, matchNumber, postNotification, primaryCall, removeNotificationGroup, telephony, type Call, type CallStatus,
          type Person, type VoicemailStatus } from "@phoenix/luna";
 import { formatNumber, formatTime } from "@phoenix/ui";
 import { callLog, recordFor, type PhoneCall } from "./calllog";
@@ -19,9 +19,10 @@ export const PHONE_APP_ID = "org.webosphoenix.phone";
 export const MISSED_CALLS_GROUP = "missed-calls";
 
 /** A missed call's notification, on the missed calls' stack. */
-export function notifyMissedCall(name: string, at: number): void {
+export function notifyMissedCall(name: string, at: number, lightColor = ""): void {
     postNotification({ appId: PHONE_APP_ID, title: name, body: `Missed call, ${formatTime(at)}`,
-                       params: { action: "missedcalls" }, group: MISSED_CALLS_GROUP });
+                       params: { action: "missedcalls" }, group: MISSED_CALLS_GROUP, lightKind: "missedCall",
+                       ...(lightColor ? { lightColor } : {}) });
 }
 
 /** The missed calls' stack gone: the call log has been seen. */
@@ -121,7 +122,11 @@ export function useCallBookkeeping(calls: readonly Call[], people: readonly Pers
             if (c.state === "disconnected") {
                 const rec = recordFor(c, peopleRef.current);
                 callLog.add(rec).catch(() => { /* logged next time */ });
-                if (rec.type === "missed") notifyMissedCall(name, rec.timestamp || Date.now());
+                // In the caller's own light colour, if Contacts gives them one.
+                if (rec.type === "missed") {
+                    const at = rec.timestamp || Date.now();
+                    void contactLightColor(rec.from?.personId).then((color) => notifyMissedCall(name, at, color));
+                }
             }
         }
     }, [calls]);

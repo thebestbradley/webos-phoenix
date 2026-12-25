@@ -20,7 +20,7 @@
 // goes to db8 or Just Type.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { apps, deviceLock, fileManager, MEDIA_ROOT, joinPath, type FileEntry, type LockMode } from "@phoenix/luna";
+import { apps, deviceLockCheck, fileManager, MEDIA_ROOT, joinPath, type FileEntry, type LockMode } from "@phoenix/luna";
 import { useLaunchParams } from "@phoenix/luna/react";
 import {
     BackProvider, Button, cx, Dialog, Divider, ErrorText, Glyph, IconToolButton, ListSelector, Note, PageHeader, PopupMenu, Row, Spinner,
@@ -74,16 +74,28 @@ function HeaderButton({ label, onClick, children, testId }: { label: string; onC
 
 // ---- No device passcode ---------------------------------------------------------------------
 
-function NeedsPasscode() {
+/**
+ * Where a device passcode is set: Settings' Screen & Lock, whose pane opens
+ * at Unlock With ({page: "screen"}: apps/settings/src/pages/Screen.tsx; its
+ * launch point in apps/settings/public/appinfo.json). Authenticator checks
+ * the device passcode (matchDevicePasscode) but never sets it (the lead's
+ * decision, 30 November 2026): the app holds systemmanager.passcode.check,
+ * not systemmanager.passcode, so the bus refuses it the call that sets one.
+ */
+export const SCREEN_LOCK_APP = "org.webosphoenix.settings";
+export const SCREEN_LOCK_PARAMS = { page: "screen" } as const;
+
+export function NeedsPasscode() {
     return (
         <div className="au-app">
             <div className="au-scroll"><div className="au-page">
                 <PageHeader icon="icon.png" title="Authenticator" />
                 <div className="au-center" data-testid="needs-passcode">
                     <span className="au-big-icon"><ShieldIcon size={48} /></span>
-                    <p>Authenticator keeps your codes encrypted with your device passcode.</p>
-                    <p>Set a PIN or password in Screen &amp; Lock first.</p>
-                    <Button variant="affirmative" onClick={() => void apps.launch("org.webosphoenix.settings", { page: "screen" })} data-testid="open-screen-lock">
+                    <p>Authenticator keeps your codes encrypted with your device passcode, so it needs one first.</p>
+                    <p data-testid="needs-passcode-why">Only Settings can set or change how your device unlocks, so Authenticator cannot set a passcode for you.
+                        Set a PIN or password in Screen &amp; Lock, then come back here.</p>
+                    <Button variant="affirmative" onClick={() => void apps.launch(SCREEN_LOCK_APP, SCREEN_LOCK_PARAMS)} data-testid="open-screen-lock">
                         Open Screen &amp; Lock
                     </Button>
                 </div>
@@ -131,7 +143,7 @@ function LockScreen({ vault, mode, notice, pendingLabel, onUnlocked }: {
                 onUnlocked(s);
                 return;
             }
-            if (!noDeviceCode && !(await deviceLock.matches(passcode))) { fail("Wrong passcode."); return; }
+            if (!noDeviceCode && !(await deviceLockCheck.matches(passcode))) { fail("Wrong passcode."); return; }
             if (first) { onUnlocked(await vault.create(passcode)); return; }
             try {
                 onUnlocked(await vault.unlock(passcode));
@@ -677,7 +689,7 @@ function Authenticator() {
     }, [params]);
 
     // Is there a device passcode? Check again when the card comes back (from Screen & Lock).
-    const checkMode = useCallback(() => { deviceLock.mode().then(setMode, () => setMode("none")); }, []);
+    const checkMode = useCallback(() => { deviceLockCheck.mode().then(setMode, () => setMode("none")); }, []);
     useEffect(() => {
         checkMode();
         const on = () => { if (document.visibilityState === "visible") checkMode(); };

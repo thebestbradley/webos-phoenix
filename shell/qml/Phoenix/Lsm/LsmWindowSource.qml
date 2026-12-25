@@ -84,9 +84,26 @@ Item {
             source._appMetadata = byId;
             rebuildApps.restart();
         });
+        refreshInstalledKinds();
     }
     function developerRequirement(value) {
         return value === "unlock" ? "unlock" : (value ? "devmode" : "");
+    }
+    // Where the Marketplace installed each app from: its own record
+    // (org.webosphoenix.service.packages listInstalled appKind; the shell
+    // may ask, its perm file's phoenix.packages.query), asked with the
+    // app list and again when one of its installs ends (setOngoing's
+    // clear, sent once the record is saved). SimWindowSource does the same.
+    property var _installedKinds: ({})
+    function refreshInstalledKinds() {
+        lunaCall("luna://org.webosphoenix.service.packages/listInstalled", {}, function(reply) {
+            if (!reply || reply.returnValue === false || !Array.isArray(reply.apps))
+                return;
+            var byId = {};
+            reply.apps.forEach(function(a) { if (a && a.id) byId[String(a.id)] = String(a.appKind || ""); });
+            source._installedKinds = byId;
+            rebuildApps.restart();
+        });
     }
     Timer {
         id: refreshMetadata
@@ -123,7 +140,15 @@ Item {
                     color: "#666666", glyph: lp.title.charAt(0),
                     tab: phoenix.hidden || info.visible === false ? -1 : 0,
                     quickLaunch: i < 4 ? i + 1 : 0,
-                    developer: source.developerRequirement(phoenix.developer)
+                    developer: source.developerRequirement(phoenix.developer),
+                    // appinfo.json "type" (SAM's listApps), which of Palm's
+                    // frameworks its start page loads (its folderPath and
+                    // main; shell/native/appframework.h) and where the
+                    // Marketplace installed it from (refreshInstalledKinds):
+                    // the app's kind (AppKind.js).
+                    type: String(info.type || ""),
+                    framework: info.folderPath ? AppFramework.of(String(info.folderPath), String(info.main || "")) : "",
+                    appKind: source._installedKinds[lp.id] || ""
                 });
             }
         }
@@ -244,15 +269,23 @@ Item {
     function removeSurface(item) {
         if (_justTypeHost && _justTypeHost.surface === item) {
             _justTypeHost.surface = null;
+            _updateField();
             return;
         }
         var uid = uidOf(item);
         if (uid === "")
             return;
+        if (uid === _fieldUid) {
+            _fieldUid = "";
+            inputFocusChanged(uid, false, {});
+        }
         _surfaces = _surfaces.filter(function(s) { return s.uid !== uid; });
         var i = cardIndex(uid);
+        var goneApp = i >= 0 ? cards.get(i).appId : "";
         if (i >= 0)
             cards.remove(i);
+        if (goneApp !== "" && runningUid(goneApp) === "")
+            _releaseIndicators(goneApp);
         delete _backSeen[uid];
         var host = _hosts[uid];
         delete _hosts[uid];
@@ -277,8 +310,92 @@ Item {
 
     // ---- Window source interface ------------------------------------------------------
 
+    // The app's surface, for the key surface's scrolling (Shell.keySurface):
+    // a wheel event on it goes to its Wayland client as a pointer axis
+    // event (QWaylandQuickItem::wheelEvent). Not run on a device yet.
+    function scrollTarget(uid) {
+        for (var i = 0; i < _surfaces.length; ++i)
+            if (_surfaces[i].uid === uid)
+                return _surfaces[i].item;
+        if (uid === "justtype" && _justTypeHost && _justTypeHost.surface)
+            return _justTypeHost.surface;
+        return null;
+    }
+
     function windowFor(uid) {
         return _hosts[uid] || _shellAlerts[uid] || null;
+    }
+
+    // ---- An app's text field (the key surface's cursor: Shell.keySurface) -----------
+    // luna-surfacemanager's input method for this display, as its own
+    // KeyboardView takes it (compositor.inputMethod.methods[displayId],
+    // base/qml/WebOSCompositorBase/views/KeyboardView.qml:33-38;
+    // PhoenixViewsRoot sets it). An app's text model activated on its
+    // focused surface (wl_text_model.activate: a page's editable element
+    // focused in WebAppMgr's Chromium, a Qt app's field) makes it active and
+    // that surface its targetSurfaceItem (WaylandTextModel::
+    // textModelActivate and setInputMethod, modules/weboscompositor/input/
+    // waylandtextmodel.cpp:140-212; WaylandInputMethod::contextActivated /
+    // contextDeactivated, waylandinputmethod.cpp:114-134); the field
+    // deactivating it, or the surface losing the focus
+    // (handleActiveFocusChanged, waylandtextmodel.cpp:321), ends it. Told to
+    // the shell as SimWindowSource tells it a page's field
+    // (inputFocusChanged), which field and of what type the input method
+    // (maliit-server) alone knows, so the state is empty.
+    // STATUS: written against luna-surfacemanager's source and tested over a
+    // fake input method (tst_lsm); not yet run on a device.
+    property var inputMethod: null
+    readonly property Item _fieldSurface: inputMethod && inputMethod.active ? inputMethod.targetSurfaceItem : null
+    property string _fieldUid: ""
+    signal inputFocusChanged(string uid, bool focused, var state)
+    on_FieldSurfaceChanged: _updateField()
+    function _surfaceUid(item) {
+        if (!item)
+            return "";
+        if (_justTypeHost && _justTypeHost.surface === item)
+            return "justtype";
+        return uidOf(item);
+    }
+    function _updateField() {
+        var uid = _surfaceUid(_fieldSurface);
+        if (uid === _fieldUid)
+            return;
+        var old = _fieldUid;
+        _fieldUid = uid;
+        if (old !== "")
+            inputFocusChanged(old, false, {});
+        if (uid !== "")
+            inputFocusChanged(uid, true, {});
+    }
+
+    // A key for the field of a window's page (the key surface's cursor
+    // steps; Shell.keySurface): to its surface with its XKB keycode (the
+    // evdev code + 8, linux/input-event-codes.h), as back() sends Back; a
+    // Shift held as a key of its own around it, since the client reads its
+    // modifiers from the keys it is sent (KeyInjector.sendKeyWithModifier).
+    // Returns whether the surface took it.
+    // STATUS: tested over fake surfaces (tst_lsm); not yet run on a device.
+    readonly property int shiftScanCode: 42 + 8             // KEY_LEFTSHIFT
+    function _scanCode(key) {
+        switch (key) {
+        case Qt.Key_Up: return 103 + 8;                     // KEY_UP
+        case Qt.Key_Left: return 105 + 8;                   // KEY_LEFT
+        case Qt.Key_Right: return 106 + 8;                  // KEY_RIGHT
+        case Qt.Key_Down: return 108 + 8;                   // KEY_DOWN
+        }
+        return 0;
+    }
+    // held: the modifiers held down on the keyboard (Shell.
+    // _physicalModifiers), whose presses reached the app already: a Shift of
+    // ours there would let go of the user's.
+    function sendInputKey(uid, key, modifiers, held) {
+        var item = scrollTarget(uid);
+        var code = _scanCode(key);
+        if (!item || code === 0)
+            return false;
+        if ((modifiers & Qt.ShiftModifier) && !((held || 0) & Qt.ShiftModifier))
+            return KeyInjector.sendKeyWithModifier(item, key, code, Qt.Key_Shift, shiftScanCode);
+        return KeyInjector.sendKey(item, key, code);
     }
 
     // The shell's own popup alert: its item and height (legacy pixels), in
@@ -372,25 +489,51 @@ Item {
     }
 
     // A subscription ({subscribe: true}): callback hears every reply.
+    // Returns {cancel()}: the callback is dropped and the call cancelled on
+    // the bus (WebOSServices' Service.cancel(token), LSCallCancel), so the
+    // service hears its subscriber went (Codex on #163: every fingerprint
+    // read kept its subscription and callback for the shell's life). null
+    // when the call could not be made.
+    function lunaSubscriptionCount() { return Object.keys(lunaBus.subscriptions).length; }
     function lunaSubscribe(uri, params, callback) {
         var m = /^(?:palm|luna):\/\/([^\/]+)(\/.*)$/.exec(uri);
         var token = m ? lunaBus.call("luna://" + m[1], m[2], JSON.stringify(params || {})) : 0;
         if (token > 0) {
             lunaBus.pending[token] = callback;
             lunaBus.subscriptions[token] = true;
-        } else {
-            callback(null);
+            return {
+                cancel: function () {
+                    if (!lunaBus.subscriptions[token])
+                        return;
+                    delete lunaBus.subscriptions[token];
+                    delete lunaBus.pending[token];
+                    if (typeof lunaBus.cancel === "function")
+                        lunaBus.cancel(token);
+                }
+            };
         }
+        callback(null);
+        return null;
     }
 
-    // The back gesture. A page that can take it gets the webOS Back key,
-    // delivered to the card's surface, which forwards it to the app by its
-    // native scan code (WebOSSurfaceItem::processKeyEvent). webOS reads
-    // evdev 412 as Back; on the wire that is XKB keycode 412 + 8. Web apps
-    // get it as keyCode 461; one that does not take it says so through its
-    // phoenixBack window property (phoenix-runtime.js), and the card then
-    // returns to its caller or minimizes (cardReturnRequested /
-    // backUnhandled). A page that cannot take it (WebAppMgr's
+    // The back gesture. A page that can take it gets Escape, as LuneOS's
+    // CardView sent it (CardView.qml:297-301), delivered to the card's
+    // surface, which forwards it to the app by its native scan code
+    // (WebOSSurfaceItem::processKeyEvent): evdev 1, XKB keycode 1 + 8. The
+    // page's runtime takes that Escape as Back (phoenix-runtime.js,
+    // isBackKey: the shell takes the keyboard's own Esc for this gesture, so
+    // no other trusted Escape reaches the page) and gives it to the page as
+    // Back's Escape before its own handlers; one that does not take it says
+    // so through its phoenixBack window property, and the card then returns
+    // to its caller or minimizes (cardReturnRequested / backUnhandled).
+    // N22 (2.0's Revision 18, 2026-11-26, a PinePhone Pro VM): the webOS
+    // Back key sent before (evdev 412, XKB 420) has no symbol in the image's
+    // keymap (QtWayland's default, us/evdev), and WebAppMgr's Chromium gave
+    // the page nothing for it with a menu or the page focused (BrowserBack,
+    // keyCode 166, only in a text field): menus never closed on Back and Back
+    // at an app's top level did nothing. Sent as Escape, the same image
+    // closed the Browser's menus and Find, and minimized the card at the top
+    // level. A page that cannot take it (WebAppMgr's
     // _WEBOS_ACCESS_POLICY_KEYS_BACK "false": its history is at its start
     // and its app does not handle Back, "LSM should handle it",
     // web_app_wayland.cc:725-733) is not sent the key: the card returns to
@@ -398,8 +541,18 @@ Item {
     // did with a Back WebAppMgr handed back (SystemUiController::
     // slotKeyEventRejected, SystemUiController.cpp:941-954). Returns false
     // when the shell should minimize the card now.
-    // STATUS: written against WebAppMgr's source; not yet run on a device.
-    readonly property int backScanCode: 412 + 8
+    readonly property int backScanCode: 1 + 8
+    // The key goes to the surface that has the seat's keyboard
+    // (WebOSSurfaceItem::processKeyEvent: QWaylandSeat::sendFullKeyEvent),
+    // and that need not be the card's own: another surface may have taken
+    // it (in 2.0, a Browser page's renderer, after a press in the page; N22,
+    // Revision 15). Back is the card's app's, so its surface takes the
+    // keyboard first.
+    function _sendBack(item, key, scanCode) {
+        if (typeof item.takeFocus === "function")
+            item.takeFocus();
+        KeyInjector.sendKey(item, key, scanCode);
+    }
     function back(uid) {
         for (var i = 0; i < _surfaces.length; ++i) {
             if (_surfaces[i].uid !== uid)
@@ -414,7 +567,7 @@ Item {
             }
             if (action === "minimize")
                 return false;
-            KeyInjector.sendKey(item, WebOS.Key_webOS_Back, backScanCode);
+            _sendBack(item, Qt.Key_Escape, backScanCode);
             return true;
         }
         return false;
@@ -430,7 +583,10 @@ Item {
     // STATUS: written against services/lock's tests; not yet run on a device.
     function pushSystemStatus(changes) {
         var report = {};
-        ["deviceLocked", "dockMode", "orientation", "ime", "formFactor"].forEach(function(k) {
+        // (gestureArea: Settings > Screen & Lock offers Advanced gestures by
+        // it, as the simulator's runtime answers; services/systemmanager
+        // keeps every one of these, systemstatus-parity.test.ts.)
+        ["deviceLocked", "dockMode", "orientation", "ime", "formFactor", "gestureArea", "keysAndSwitch"].forEach(function(k) {
             if (changes && changes[k] !== undefined)
                 report[k] = changes[k];
         });
@@ -576,6 +732,33 @@ Item {
             lunaCall("luna://com.palm.display/phoenix/report", report, function() {});
     }
 
+    // The notification light (NotificationLight.qml's program): to the LED
+    // phoenix-devices drives (com.palm.display/phoenix/light; device.json's
+    // notificationLight.led). Its reply says what the light is.
+    signal newContentIndicator(string appId, string id, bool on)
+    // appId -> the indicator ids its pages hold.
+    property var _indicators: ({})
+    // The app's last window gone: its indicators go with it (the original
+    // kept a request per window and cleared what was left once no
+    // dashboard remained, DashboardWindowManager.cpp:948-952).
+    function _releaseIndicators(appId) {
+        var held = _indicators[appId];
+        if (!held)
+            return;
+        var ind = Object.assign({}, _indicators);
+        delete ind[appId];
+        _indicators = ind;
+        for (var i = 0; i < held.length; ++i)
+            newContentIndicator(appId, held[i], false);
+    }
+    property var notificationLightInfo: ({ available: false })
+    function notificationLight(program) {
+        lunaCall("luna://com.palm.display/phoenix/light", program || { entries: [] }, function(r) {
+            if (r && r.returnValue !== false)
+                source.notificationLightInfo = r;
+        });
+    }
+
     // The shell's own vibrations (a banner's "vibrate"): the motor.
     function vibrate(request) {
         if (request.name)
@@ -661,6 +844,11 @@ Item {
     // "signInCard" message: services/oauth/signincard.js); never from a page,
     // so the provider's page in the card cannot draw the bar.
     readonly property string oauthServiceId: "org.webosphoenix.service.oauth"
+    // Reset Home Screen Layout (Settings > Device Info > Reset), from
+    // org.webosphoenix.service.reset only: the shell builds the launcher's
+    // layout afresh (Shell.restoreLauncherLayout, "null").
+    readonly property string resetServiceId: "org.webosphoenix.service.reset"
+    signal launcherLayoutRestored(string json)
     property var signInCard: null
 
     // A message for every page of appId (its runtime's shellEvent).
@@ -739,11 +927,28 @@ Item {
             }
             notify(target, payload.title || "", payload.body || "", payload.params,
                    { tag: payload.tag ? String(payload.tag) : "", actions: payload.actions || null,
-                     group: payload.group ? String(payload.group) : "" });
+                     group: payload.group ? String(payload.group) : "",
+                     // The notification light (Phoenix): the sender's contact's
+                     // colour (Contacts' Light colour) and its kind.
+                     lightColor: payload.lightColor ? String(payload.lightColor) : "",
+                     lightKind: payload.lightKind ? String(payload.lightKind) : "" });
             if (payload.soundClass || payload.soundFile) {
                 var ns = _soundArgs(payload);
                 soundRequested(target, ns[0], ns[1], ns[2]);
             }
+        } else if (type === "newContent") {
+            // PalmSystem.addNewContentIndicator / removeNewContentIndicator
+            // (the light's requests, NotificationLight.qml), kept per app so
+            // they go with its windows (removeSurface): a page's messages
+            // name its app, not its window.
+            var nid = String(payload.id || "");
+            var held = (_indicators[appId] || []).filter(function (x) { return x !== nid; });
+            if (payload.op !== "remove")
+                held.push(nid);
+            var ind = Object.assign({}, _indicators);
+            ind[appId] = held;
+            _indicators = ind;
+            newContentIndicator(appId, nid, payload.op !== "remove");
         } else if (type === "ongoing") {
             setOngoing(appId, payload);
         } else if (type === "activeCallBanner") {
@@ -799,6 +1004,8 @@ Item {
                     host: String(payload.host || ""), secure: payload.secure === true };
         } else if (type === "justTypeDismiss" && appId === justTypeAppId) {
             justTypeDismissed();
+        } else if (type === "resetLauncherLayout" && appId === resetServiceId) {
+            launcherLayoutRestored("null");
         }
         // Others are the simulator's (its installer, its storaged, its
         // preferences mirror) or reach the shell another way on a device
@@ -948,7 +1155,9 @@ Item {
                                      params: params && typeof params === "object" ? JSON.stringify(params) : (typeof params === "string" ? params : ""),
                                      windowKey: "", clickableWhenLocked: false, ongoing: false, progress: -1,
                                      tag: extra && extra.tag ? extra.tag : "", actions: acts ? JSON.stringify(acts) : "",
-                                     time: Date.now(), dashboardTitle: "", dashboardBody: "" },
+                                     time: Date.now(), dashboardTitle: "", dashboardBody: "",
+                                     lightColor: extra && extra.lightColor ? extra.lightColor : "",
+                                     lightKind: extra && extra.lightKind ? extra.lightKind : "" },
                     extra && extra.group ? String(extra.group) : "");
     }
 
@@ -977,6 +1186,9 @@ Item {
         if (p.clear) {
             if (at >= 0)
                 notifications.remove(at);
+            // A Marketplace install ended (packagesservice.js install).
+            if (String(p.id || "").indexOf("org.webosphoenix.service.packages/") === 0)
+                refreshInstalledKinds();
             return;
         }
         var target = p.appId && appInfo(p.appId) ? p.appId : appId;

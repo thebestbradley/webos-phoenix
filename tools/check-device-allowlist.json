@@ -6,6 +6,10 @@
   "(<checker>:<kind>:<key>, as the checkers print them); fnmatch wildcards are allowed but name each gap",
   "where you can, so a new one still fails."
  ],
+ "image:require:com.webosphoenix.biometric:dbus-next": {
+  "owner": "platform (the fingerprint service's D-Bus client for fprintd)",
+  "row": "X8"
+ },
  "image:missing-path:/etc/phoenix/transcriber.json": {
   "owner": "optional configuration (defaults apply)",
   "row": "F9"
@@ -675,10 +679,6 @@
   "row": "C3"
  },
  "luna:unknown-service:org.webosphoenix.service.mediafiles": {
-  "owner": "device audit (docs/DEVICE-AUDIT.md)",
-  "row": "C3"
- },
- "luna:unknown-service:org.webosphoenix.service.reset": {
   "owner": "device audit (docs/DEVICE-AUDIT.md)",
   "row": "C3"
  },

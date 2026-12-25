@@ -1,4 +1,5 @@
 {
     "org.webosphoenix.service.packages": ["applicationinstall.management", "activity.operation", "application.operation", "notification.operation",
-                                          "phoenix.ongoing", "systemmanager.query", "phoenix.devmode.query"]
+                                          "phoenix.ongoing", "systemmanager.query", "phoenix.devmode.query"],
+    "com.webos.surfacemanager": ["phoenix.packages.query"]
 }

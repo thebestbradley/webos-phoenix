@@ -20,6 +20,11 @@
 //     grace the user chooses; at once by default) and after an idle time
 //     (@phoenix/secrets AutoLock)
 //   - copied values are cleared from the clipboard after a while
+//   - showing or copying a password (or another protected field) asks the
+//     user first, by finger or the device passcode, on the system's sheet
+//     (com.webosphoenix.biometric authenticate; docs/CLICKS-COMMUNICATOR.md,
+//     3): once per entry opened. The app hears only yes or no. A device
+//     with no passcode has nothing to ask with: it shows them as before
 //   - nothing is logged
 //
 // Launch params: {target: "/media/internal/.../x.kdbx"} opens that file
@@ -29,7 +34,8 @@
 // saves it.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { apps } from "@phoenix/luna";
+import { apps, approved } from "@phoenix/luna";
+import { approvalReason, fieldAction } from "./approval";
 import { useLaunchParams } from "@phoenix/luna/react";
 import {
     BackProvider, Button, cx, Dialog, Divider, ErrorText, Glyph, ListSelector, Note, PageHeader, PopupMenu, Row, Slider, Spinner, TextField,
@@ -226,11 +232,21 @@ function NewDatabaseDialog({ onClose, onCreated }: { onClose: () => void; onCrea
 
 // ---- Unlocked: one entry ---------------------------------------------------------------------
 
-function FieldRow({ label, value, secret, onCopy, testId, multiline }: {
+function FieldRow({ label, value, secret, onCopy, testId, multiline, approve }: {
     label: string; value: string; secret?: boolean; onCopy?: () => void; testId: string; multiline?: boolean;
+    /** A secret's show and copy: the user's approval first (EntryDetail's). */
+    approve?: (what: string) => Promise<boolean>;
 }) {
     const [shown, setShown] = useState(false);
     if (!value) return null;
+    const ask = async (what: string) => !secret || !approve || await approve(what);
+    const toggle = async () => {
+        if (shown) setShown(false);
+        else if (await ask(fieldAction("Show", label))) setShown(true);
+    };
+    const copyIt = async () => {
+        if (onCopy && await ask(fieldAction("Copy", label))) onCopy();
+    };
     return (
         <div className="pw-field" data-testid={testId}>
             <div className="pw-field-label">{label}</div>
@@ -240,12 +256,12 @@ function FieldRow({ label, value, secret, onCopy, testId, multiline }: {
                 </div>
                 {secret && (
                     <button type="button" className="pw-icon-button" aria-label={shown ? "Hide" : "Show"} aria-pressed={shown}
-                            data-testid={`${testId}-show`} onClick={() => setShown(!shown)}>
+                            data-testid={`${testId}-show`} onClick={() => void toggle()}>
                         <EyeIcon size={20} off={shown} />
                     </button>
                 )}
                 {onCopy && (
-                    <button type="button" className="pw-icon-button" aria-label={`Copy ${label}`} data-testid={`${testId}-copy`} onClick={onCopy}>
+                    <button type="button" className="pw-icon-button" aria-label={`Copy ${label}`} data-testid={`${testId}-copy`} onClick={() => void copyIt()}>
                         <Glyph name="copy" size={20} />
                     </button>
                 )}
@@ -278,12 +294,50 @@ function TotpRow({ entry, onCopy }: { entry: Entry; onCopy: (code: string) => vo
     );
 }
 
+/**
+ * The user's approval for one entry's secrets (the system's sheet: a finger
+ * or the device passcode), asked once while the view is open. A no shows
+ * "Not approved." and the next try asks again.
+ */
+function useApproval(entry: Entry) {
+    const ok = useRef(false);
+    const [denied, setDenied] = useState("");
+    // The view's life: once it goes (the vault locked: the screen, idle,
+    // minimized, by hand; the entry closed), a pending approval is
+    // withdrawn from the sheet and its answer acts on nothing (Codex on
+    // #162: a Copy approved after the lock copied the password).
+    const life = useRef<AbortController | null>(null);
+    useEffect(() => {
+        life.current = new AbortController();
+        return () => life.current?.abort();
+    }, []);
+    const approve = async (what: string) => {
+        if (ok.current) return true;
+        const signal = life.current?.signal;
+        if (!signal || signal.aborted) return false;
+        setDenied("");
+        let yes = false;
+        try {
+            yes = await approved(approvalReason(what, entryTitle(entry)), signal);
+        } catch {
+            yes = false;
+        }
+        if (signal.aborted) return false;
+        ok.current = yes;
+        if (!yes) setDenied("Not approved.");
+        return yes;
+    };
+    return { approve, denied, approvedNow: () => ok.current };
+}
+
 function EntryDetail({ db, entry, onCopy, onEdit, onDelete, onClose }: {
     db: Kdbx; entry: Entry; onCopy: (value: string, what: string) => void; onEdit: () => void; onDelete: () => void; onClose: () => void;
 }) {
     useBack(() => { onClose(); return true; });
     const url = text(entry, "URL");
     const openUrl = /^https?:\/\//i.test(url) ? url : "";
+    // The user's approval for this entry's secrets, asked once while it is open.
+    const { approve, denied } = useApproval(entry);
     return (
         <div className="pw-detail" data-testid="entry-detail">
             <div className="pw-detail-title">
@@ -293,15 +347,17 @@ function EntryDetail({ db, entry, onCopy, onEdit, onDelete, onClose }: {
             <div className="pw-path">{groupPath(entry.parentGroup).join(" › ")}</div>
             <div className="pw-fields">
                 <FieldRow label="User name" value={text(entry, "UserName")} testId="field-username" onCopy={() => onCopy(text(entry, "UserName"), "User name")} />
-                <FieldRow label="Password" value={text(entry, "Password")} secret testId="field-password" onCopy={() => onCopy(text(entry, "Password"), "Password")} />
+                <FieldRow label="Password" value={text(entry, "Password")} secret testId="field-password" approve={approve}
+                          onCopy={() => onCopy(text(entry, "Password"), "Password")} />
                 <TotpRow entry={entry} onCopy={(c) => onCopy(c, "One-time code")} />
                 <FieldRow label="Website" value={url} testId="field-url" onCopy={() => onCopy(url, "Website")} />
                 {customFields(entry).map((f) => (
                     <FieldRow key={f.name} label={f.name} value={text(entry, f.name)} secret={f.protected} testId={`field-custom-${f.name}`}
-                              onCopy={() => onCopy(text(entry, f.name), f.name)} />
+                              approve={approve} onCopy={() => onCopy(text(entry, f.name), f.name)} />
                 ))}
                 <FieldRow label="Notes" value={text(entry, "Notes")} multiline testId="field-notes" />
             </div>
+            {denied && <ErrorText testId="entry-denied">{denied}</ErrorText>}
             {entry.times.lastModTime && <div className="pw-modified">Changed {entry.times.lastModTime.toLocaleString()}</div>}
             <div className="pw-actions">
                 {openUrl && <button type="button" className="pw-action" onClick={() => void apps.launch("com.palm.app.browser", { target: openUrl })}>Open Website</button>}
@@ -345,6 +401,18 @@ function EntryEditor({ entry, isNew, initial, onSave, onCancel, onGenerate }: {
         notes: text(entry, "Notes"), otp: initialOtp, ...initial,
     }));
     const [show, setShow] = useState(isNew);
+    // Show in the editor reveals the stored password as the detail's Show
+    // does, so for an existing entry it asks the same, whatever was typed in
+    // the field: once per editor opened (Codex on #162: an exemption for a
+    // password the user had replaced let Undo bring the stored one back and
+    // show it). Editing itself does not ask: the field stays masked and a
+    // password field cannot be copied from, and a title or a URL must stay
+    // editable without the sheet. A new entry has no stored password.
+    const { approve, denied, approvedNow } = useApproval(entry);
+    const toggleShow = async () => {
+        if (show) setShow(false);
+        else if (isNew || await approve("Show the password")) setShow(true);
+    };
     const [error, setError] = useState("");
     const [busy, setBusy] = useState(false);
     useBack(() => { if (!busy) onCancel(); return true; });
@@ -372,17 +440,24 @@ function EntryEditor({ entry, isNew, initial, onSave, onCancel, onGenerate }: {
             <TextField label="User name" value={f.username} onChange={set("username")} testId="edit-username" />
             <div className="pw-password-edit">
                 <div className="pw-grow">
-                    <TextField label="Password" type={show ? "text" : "password"} value={f.password} onChange={set("password")} testId="edit-password" />
+                    <TextField label="Password" type={show ? "text" : "password"} value={f.password} testId="edit-password"
+                               onChange={set("password")} />
                 </div>
-                <button type="button" className="pw-icon-button" aria-label={show ? "Hide" : "Show"} onClick={() => setShow(!show)} data-testid="edit-show">
+                <button type="button" className="pw-icon-button" aria-label={show ? "Hide" : "Show"} onClick={() => void toggleShow()} data-testid="edit-show">
                     <EyeIcon size={20} off={show} />
                 </button>
                 <button type="button" className="pw-icon-button" aria-label="Generate a password" data-testid="edit-generate"
-                        onClick={() => onGenerate((pw) => { setF((x) => ({ ...x, password: pw })); setShow(true); })}>
+                        onClick={() => onGenerate((pw) => {
+                            setF((x) => ({ ...x, password: pw }));
+                            // Shown at once only where Show would not ask: in
+                            // plain text, Undo could bring the stored one back.
+                            if (isNew || approvedNow()) setShow(true);
+                        })}>
                     <DiceIcon size={20} />
                 </button>
             </div>
             <StrengthMeter bits={estimateBits(f.password)} />
+            {denied && <ErrorText testId="edit-denied">{denied}</ErrorText>}
             <TextField label="Website" value={f.url} onChange={set("url")} placeholder="https://" testId="edit-url" />
             <TextField label="One-time code" value={f.otp} onChange={set("otp")} placeholder="Setup key or otpauth:// link" testId="edit-otp" />
             <MultiLine label="Notes" value={f.notes} onChange={set("notes")} testId="edit-notes" />

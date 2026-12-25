@@ -9,7 +9,7 @@ import { resolve } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { LunaError } from "./bridge";
 import { audio, bluetooth, connection, deviceLock, settings, system, wifi, WIFI_ERROR_INVALID_KEY } from "./services";
-import type { BluetoothDevice, ConnectionStatus, SystemSettings, WifiStatus } from "./types";
+import type { BluetoothDevice, ConnectionStatus, SystemPreferences, SystemSettings, WifiStatus } from "./types";
 
 const hostMessages: { type: string; payload: Record<string, unknown> }[] = [];
 
@@ -58,6 +58,30 @@ describe("simulated OSE services", () => {
         expect(st.offlineMode).toBe("enabled");
         await connection.setAirplaneMode(false);
         expect(lastStatus()).toMatchObject({ airplaneMode: false, wifiEnabled: true, bluetoothOn: true });
+    });
+
+    // The Communicator's kill switch holds airplane mode or the mute on
+    // while it is set (the shell's keysAndSwitch.held): a call that would
+    // undo it is refused; one that does not is not.
+    it("refuses to undo what the kill switch holds", async () => {
+        const rt = (window as unknown as { __phoenixRuntime: { applyHostStatus(st: object): void } }).__phoenixRuntime;
+        rt.applyHostStatus({ keysAndSwitch: { killSwitch: true, held: "airplane" } });
+        await connection.setAirplaneMode(true);
+        const e = await connection.setAirplaneMode(false).catch((x) => x);
+        expect(e).toBeInstanceOf(LunaError);
+        expect(e.errorCode).toBe("HELD_BY_SWITCH");
+        const e2 = await system.setPreferences({ airplaneMode: false } as unknown as SystemPreferences).catch((x) => x);
+        expect(e2).toBeInstanceOf(LunaError);
+        const st = await next<ConnectionStatus>((cb) => connection.watchStatus(cb), () => true);
+        expect(st.offlineMode).toBe("enabled");
+        await audio.setMuted(false);
+        rt.applyHostStatus({ keysAndSwitch: { killSwitch: true, held: "dnd" } });
+        await audio.setMuted(true);
+        const e3 = await audio.setMuted(false).catch((x) => x);
+        expect(e3.errorCode).toBe("HELD_BY_SWITCH");
+        await connection.setAirplaneMode(false);
+        rt.applyHostStatus({ keysAndSwitch: { killSwitch: true, held: "" } });
+        await audio.setMuted(false);
     });
 
     it("discovers and pairs Bluetooth devices", async () => {

@@ -100,3 +100,23 @@ export const contacts = {
         return db.watch<Person>({ from: PERSON_KIND, where: [{ prop: "favorite", op: "=", val: true }], orderBy: "sortKey" }, cb, onError);
     },
 };
+
+/** The kind where a contact's own extras are kept beside the person (Contacts' compat phoenix-tones.js). */
+export const CONTACT_TONE_KIND = "org.webosphoenix.contacttone:1";
+
+/**
+ * A contact's notification light colour ("#rrggbb", set in Contacts' Light
+ * colour; the shell's NotificationLight.qml shows it before the app's), or
+ * "" when none is set or it cannot be read.
+ */
+export async function contactLightColor(personId: string | undefined): Promise<string> {
+    if (!personId) return "";
+    try {
+        const r = await db.find<DbObject & { personId?: string; lightColor?: string }>(
+            { from: CONTACT_TONE_KIND, where: [{ prop: "personId", op: "=", val: personId }] });
+        const c = r[0]?.lightColor ?? "";
+        return /^#[0-9a-fA-F]{6}$/.test(c) ? c : "";
+    } catch {
+        return "";
+    }
+}

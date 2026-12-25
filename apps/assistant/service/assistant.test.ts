@@ -41,7 +41,7 @@ const LOGINS = [
 ];
 const APPS = [{ id: "org.webosphoenix.maps", title: "Maps" }, { id: "org.webosphoenix.music", title: "Music" }];
 
-function setup(opts: { llm?: object; voice?: () => unknown; deadlineMs?: number } = {}) {
+function setup(opts: { llm?: object; voice?: () => unknown; deadlineMs?: number; refuse?: (uri: string, params: any) => object | null } = {}) {
     const data = new Map<string, unknown>();
     const calls: { uri: string; params: any }[] = [];
     const spoken: string[] = [];
@@ -52,6 +52,8 @@ function setup(opts: { llm?: object; voice?: () => unknown; deadlineMs?: number 
     const luna = {
         call(uri: string, params: any): Promise<any> {
             calls.push({ uri, params });
+            const refused = opts.refuse && opts.refuse(uri, params);
+            if (refused) return Promise.resolve(refused);
             if (uri.endsWith("/listLaunchPoints")) return Promise.resolve({ returnValue: true, launchPoints: APPS });
             if (uri === "luna://com.palm.db/find")
                 return Promise.resolve({ returnValue: true, results: params.query.from === "com.palm.person:1" ? PEOPLE
@@ -114,6 +116,17 @@ function launched(x: { called(part: string): { params: any }[] }) {
 }
 
 describe("the command layer", () => {
+    // The Communicator's kill switch holds airplane mode or the mute on
+    // (the services refuse: HELD_BY_SWITCH): said so, not a failure's words.
+    it("says what the kill switch holds", async () => {
+        const held = { returnValue: false, errorCode: "HELD_BY_SWITCH", errorText: "On because of the kill switch" };
+        const t = setup({ refuse: (uri, p) => (uri.endsWith("connectionmanager/setstate") && p.offlineMode === "disabled")
+            || (uri.endsWith("master/muteVolume") && p.mute === false) ? held : null });
+        const r = await ask(t, "Turn off airplane mode");
+        expect(last(r).text).toBe("Airplane mode stays on while the kill switch is on.");
+        const u = await ask(t, "Unmute");
+        expect(last(u).text).toBe("The sound stays muted while the kill switch is on.");
+    });
     it("runs a command at once, offline, and says what it did", async () => {
         const t = setup();
         const r = await ask(t, "Turn on the flashlight");

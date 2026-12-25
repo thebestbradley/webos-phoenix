@@ -14,7 +14,7 @@
 //                        hold takes the app out onto the page, carried
 //   a tap outside, Back  closes it
 //
-// members: [{appId, title, color, glyph, icon, largeIcon}].
+// members: [{appId, title, color, glyph, icon, largeIcon, kind}] (Launcher._cellData).
 
 import QtQuick
 
@@ -200,7 +200,21 @@ Item {
                     x: (index % overlay.columns) * overlay.cellWidth
                     y: Math.floor(index / overlay.columns) * overlay.cellHeight
                     opacity: overlay.heldId === modelData.appId && memberMouse.dragged ? 0 : 1
+                    // Under the pointer or a finger: the launcher's
+                    // highlight, tinted by the app's kind.
+                    AppKindHighlight {
+                        objectName: "launcherGroupHighlight"
+                        kind: modelData.kind || ""
+                        hovered: memberMouse.hoverIndex === index
+                        pressed: memberMouse.pressed && memberMouse.containsPress && memberMouse.pressed_ === index
+                                 && overlay.heldId === ""
+                        anchors.horizontalCenter: memberIcon.horizontalCenter
+                        y: memberIcon.y - Theme.px(6)
+                        width: Math.min(parent.width - Theme.px(4), Theme.launcherIconSize + Theme.px(36))
+                        height: memberIcon.height + Theme.px(10)
+                    }
                     AppIcon {
+                        id: memberIcon
                         anchors.horizontalCenter: parent.horizontalCenter
                         title: modelData.title
                         color: modelData.color
@@ -219,6 +233,13 @@ Item {
                 pressAndHoldInterval: Theme.iconMenuHoldInterval
                 preventStealing: overlay.heldId !== ""
                 property int pressed_: -1
+                // The app under a mouse or trackpad pointer, -1 for none.
+                readonly property int hoverIndex: memberHover.hovered && !pressed
+                    ? indexAt(memberHover.point.position.x, memberHover.point.position.y) : -1
+                HoverHandler {
+                    id: memberHover
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                }
                 property point heldAt
                 property bool dragged: false
                 function indexAt(mx, my) {

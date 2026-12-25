@@ -74,6 +74,14 @@ void SystemKeys::setPassChords(const QVariantList &chords)
     emit passChordsChanged();
 }
 
+void SystemKeys::setScanCodes(const QVariantList &codes)
+{
+    if (codes == m_scanCodes)
+        return;
+    m_scanCodes = codes;
+    emit scanCodesChanged();
+}
+
 bool SystemKeys::eventFilter(QObject *watched, QEvent *event)
 {
     const QEvent::Type type = event->type();
@@ -87,6 +95,16 @@ bool SystemKeys::eventFilter(QObject *watched, QEvent *event)
         return false;
     auto *key = static_cast<QKeyEvent *>(event);
     const Qt::KeyboardModifiers mods = key->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    // A key known by its scan code (0: a key from no keyboard, as the
+    // simulator's and the tests' synthetic ones).
+    if (key->nativeScanCode() != 0 && m_scanCodes.contains(int(key->nativeScanCode()))) {
+        if (type == QEvent::KeyPress)
+            emit scanPressed(int(key->nativeScanCode()), key->isAutoRepeat());
+        else if (type == QEvent::KeyRelease)
+            emit scanReleased(int(key->nativeScanCode()), key->isAutoRepeat());
+        event->accept();
+        return true;
+    }
     if (!key->isAutoRepeat() && type != QEvent::ShortcutOverride) {
         if (m_watchKeys.contains(key->key())) {
             if (type == QEvent::KeyPress && !m_held) {

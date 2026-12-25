@@ -1,0 +1,2 @@
+module Phoenix.Sim.Web
+singleton PageViewFactory 1.0 PageViewFactory.qml

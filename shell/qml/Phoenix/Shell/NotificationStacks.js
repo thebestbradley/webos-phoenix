@@ -29,7 +29,9 @@
 
 // The layer a notification makes. params and actions: strings (JSON or "");
 // time: when it came (ms), for what reads the list (NotificationFeed.qml).
-function layer(id, title, body, params, tag, actions, time) {
+// lightColor, lightKind: what the notification light shows for it
+// (NotificationLight.qml: a contact's colour, a kind its sender names).
+function layer(id, title, body, params, tag, actions, time, lightColor, lightKind) {
     return {
         id: String(id || ""),
         title: String(title || ""),
@@ -37,7 +39,9 @@ function layer(id, title, body, params, tag, actions, time) {
         params: typeof params === "string" ? params : "",
         tag: String(tag || ""),
         actions: typeof actions === "string" ? actions : "",
-        time: Number(time) || 0
+        time: Number(time) || 0,
+        lightColor: String(lightColor || ""),
+        lightKind: String(lightKind || "")
     };
 }
 
@@ -54,7 +58,8 @@ function layersOf(row) {
         }
     }
     return [layer(row ? row.id : "", row ? row.title : "", row ? row.body : "",
-                  row ? row.params : "", row ? row.tag : "", row ? row.actions : "", row ? row.time : 0)];
+                  row ? row.params : "", row ? row.tag : "", row ? row.actions : "", row ? row.time : 0,
+                  row ? row.lightColor : "", row ? row.lightKind : "")];
 }
 
 // The row's fields for these layers: the top layer's, the count, the JSON.
@@ -67,6 +72,8 @@ function topFields(layers) {
         tag: top.tag,
         actions: top.actions,
         time: Number(top.time) || 0,
+        lightColor: String(top.lightColor || ""),
+        lightKind: String(top.lightKind || ""),
         layerCount: layers.length,
         layers: JSON.stringify(layers)
     };
@@ -91,7 +98,7 @@ function find(model, appId, group) {
 // its top layer (Dashboard.push, :77-83; the row stays where it is, as a
 // dashboard window did); otherwise a new row. Returns the row's index.
 function push(model, row, group) {
-    var l = layer(row.id, row.title, row.body, row.params, row.tag, row.actions, row.time);
+    var l = layer(row.id, row.title, row.body, row.params, row.tag, row.actions, row.time, row.lightColor, row.lightKind);
     var at = find(model, row.appId, group || "");
     if (at >= 0) {
         model.set(at, topFields(layersOf(model.get(at)).concat([l])));

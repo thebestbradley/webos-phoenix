@@ -333,6 +333,18 @@ bar has (CI runs it on Linux and macOS). Its icons need Qt's SVG plugin
 (`libqt6svg6` on Ubuntu; Homebrew's `qt` has it); without it its buttons
 show their names.
 
+**Device > Capture Keyboard** (⌃⌥ on a Mac, Ctrl+Alt elsewhere, pressed
+together and let go alone, turns it on and off) gives the device the keys
+the computer keeps for itself, as a virtual machine's window does: on a Mac
+⌘Tab, ⌘Space, ⌘H, ⌘Q and Mission Control's keys (so the shell's ⌘Tab card
+switching can be tried), under X11 the window manager's Alt+Tab and
+workspace keys. The simulator's own keys keep working, the window's title
+says "Keyboard Captured", and it lets go when another app comes to the
+front. On a Mac it needs Accessibility access for the app you started the
+simulator from (Terminal, iTerm, …; System Settings > Privacy & Security >
+Accessibility): the simulator asks the first time and says which app.
+⌘⌥Esc stays macOS's. Wayland lets no program take the keyboard.
+
 **The Marketplace's catalog.** The Marketplace reads the Phoenix catalog
 from `http://127.0.0.1:8088/`, a PHP service in `server/marketplace` that
 runs on this computer for now. Start it with **Services > Marketplace
@@ -382,7 +394,9 @@ battery, **Shift+F6** the battery stops reporting (or reports again), **F7** plu
 **Shift+F12** onto another Touchstone,
 **F9** (or **Home**+**F3**, **Print Screen**, **Ctrl+Alt+P**) a screen capture,
 **F10** / **F11** the volume keys (down / up),
-**Ctrl+Shift+R** the ringer switch (silent mutes), **Ctrl+Shift+H** a headset
+**Ctrl+Shift+R** the ringer switch (silent mutes); with `--device clicks-communicator`,
+**Ctrl+F1** / **Ctrl+F3** press / hold the Prompt Key, **Ctrl+F9** the Clicks Key and
+**Ctrl+F12** its kill switch (docs/CLICKS-COMMUNICATOR.md, 4); **Ctrl+Shift+H** a headset
 in or out, **Ctrl+Shift+B** its button (twice within a second: a double
 click), **Ctrl+Shift+M** the play/pause media key, **Ctrl+Shift+L** the
 light on the light sensor (dark, dim, indoor, outdoor: with automatic
@@ -518,6 +532,7 @@ QT_QPA_PLATFORM=offscreen qmltestrunner -import shell/qml -import build/qml -imp
 | `node tools/test-sftp.cjs [--tablet]` | The SFTP drive: its package packed with its SSH client's npm packages and installed; signed in to the demo server with a password and to a real OpenSSH `sshd` it starts (with a key made on the sign-in page, the server's key trusted), Files browsing, opening a picture, uploads (20 MB in chunks), a changed server key refused loudly, offline, the account removed with its key. The OpenSSH part is skipped without `sshd` (apt install openssh-server) |
 | `node tools/test-signin-card.cjs` | OAuth sign-ins as a device does them: the OAuth service's device code (loopback listener, sealed key store) and the Sign In card's page in Chromium against a fake provider and the fake Mastodon server: Allow, Deny, the card closed, the redirect, tokens sealed, refresh and revocation |
 | `xvfb-run -a node tools/test-signin-card-sim.cjs [--tablet]` | The Sign In card in phoenix-sim (the runtime's OAuth service switched to it), from Settings' Phoenix Account sign-in through the account service against the mock platform: its page under the shell's bar, Allow, CANCELED when the card closes, the sheet's redirect without the card; screenshots |
+| `xvfb-run -a node tools/test-typing-sim.cjs [--tablet] [--layouts us,de,fr]` | Every character typed: the virtual keyboard into web pages (`shell/tests-web`, Qt WebEngine), and a hardware keyboard (US, German, French through Xvfb's keymap, Shift and AltGr) into Just Type, an Enyo 1.0 app, the Browser's address bar, a React app and the lock screen |
 | `node tools/test-icloud-sync.cjs [--tablet]` | The iCloud account (a preset of CardDAV & CalDAV) against a stand-in of iCloud's servers (their redirects to the account's partition hosts, an app-specific password only; Radicale behind it): Accounts, the sign-in page refusing the Apple Account's own password, contacts and an event both ways, a group card and a Reminders list left alone |
 | `node tools/test-connectors.cjs` | The provider accounts (Synergy) against stand-ins of their APIs, with no registration in the build: Todoist (installed from Connections, the API token, its projects in Tasks both ways, Add to Todoist from the share sheet) and Bluesky (an app password, people followed in Contacts, direct messages both ways in Messaging, a notification, posting from the share sheet); `--tablet` |
 | `node tools/test-fediverse.cjs` | The Fediverse account against a fake Mastodon server and the real Marketplace catalog (PHP): Connections, the server's own page in the sign-in sheet, the people followed as contacts, direct mentions in Messaging and as notifications, a link and a photo shared, a FEEDS connector installed only in Developer Mode; `--tablet` |
@@ -550,6 +565,7 @@ QT_QPA_PLATFORM=offscreen qmltestrunner -import shell/qml -import build/qml -imp
 | `node tools/test-runtime-unload.cjs` | The original apps' unload listeners in a Chromium that no longer runs unload (158 and later): no permissions policy violation, each runs on pagehide as the page goes or its frame is taken out (capture, once, signal, removed, back/forward cache), and Enyo 1.0's window manager hands the app's root to another window when the main one closes |
 | `node tools/test-sim-parity.cjs` | The simulator is not kinder than a device (docs/SIM-PARITY.md): Developer Mode answers in both forms and takes OSE's `{enabled}`, `master/getVolume {soundOutput}` is refused with audiod-pro's 204, and settingsservice answers `errorKey` with no subscription for keys never set |
 | `node tools/test-security.cjs` | Security policy, erase, USB drive mode, debugging |
+| `node tools/test-reset.cjs` | Settings > Device Info > Reset: iOS's resets (all settings, network, keyboard dictionary, home screen, location & privacy) and webOS's erases through the page, the PIN asked, an erase asked twice, another app refused by the bus |
 | `node tools/test-browser.cjs` | The browser: pages, downloads, printing (Save as PDF), find on page, private browsing, the content blocker, user agent and search engine preferences |
 | `node tools/test-links.cjs` | Links between apps: web, `mailto:`, `tel:`, `sms:` and web app links tapped in app pages open the right app with the link |
 | `node tools/test-launch-contracts.cjs` | Buttons that open another app (docs/LAUNCH-CONTRACTS.md): Contacts' message, call, e-mail and address, Just Type's contact actions, Calendar's location, numbers in a message, an audio file in Music; `node tools/check-launch-contracts.cjs` checks every launch's params statically |

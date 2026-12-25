@@ -4,30 +4,30 @@
 // Device Info: model, software version (with its release notes), the web engine and the
 // Chrome version sites are told, the phone (number, carrier, network, IMEI, SIM),
 // battery, storage, memory, open source licenses, help,
-// setup (First Use) again, and the legacy reset options: Reset All
-// Settings, Erase Apps & Data (keeps the files on the USB drive), Full Erase.
+// setup (First Use) again, and Reset (Reset.tsx: iOS's resets and webOS's
+// erases, Erase Apps & Data keeping the USB drive's files and Full Erase;
+// {page: "deviceinfo", section: "reset"} opens it).
 // Services: com.webos.service.systemservice deviceInfo/query, osInfo/query;
 // com.palm.telephony platformQuery, subscriberIdQuery, simStatusQuery,
 // networkStatusQuery (webos-telephonyd; the section is left out without a
 // modem, as on the TouchPad); com.palm.power batteryStatusQuery (legacy; OSE
-// has no battery service on its reference boards); com.webos.settingsservice
-// resetSystemSettings; org.webosphoenix.service.reset eraseUserData,
-// fullErase (Phoenix, not yet on device). The web engine: osInfo's phoenix_web_engine_*
+// has no battery service on its reference boards); org.webosphoenix.service.reset
+// (Reset.tsx). The web engine: osInfo's phoenix_web_engine_*
 // keys (Phoenix's, from phoenix-sim; a device's OSE osInfo has none yet, so the row is
 // left out there).
 
 import { useEffect, useState } from "react";
-import { apps, call, LunaError, settings, system, telephony, type DeviceInfo, type NetworkStatus, type OsInfo,
+import { apps, call, system, telephony, type DeviceInfo, type NetworkStatus, type OsInfo,
          type PlatformInfo, type SimState, type SubscriberInfo } from "@phoenix/luna";
-import { AppMenu, Button, Dialog, ErrorText, formatNumber, Group, Page, PageHeader, Row, Spinner } from "@phoenix/ui";
+import { useLaunchParams } from "@phoenix/luna/react";
+import { AppMenu, formatNumber, Group, Page, PageHeader, Row, Spinner } from "@phoenix/ui";
 import { useBack } from "../nav";
 import notice from "../../../../NOTICE?raw";
 import license from "../../../../LICENSE?raw";
 import { LICENSES } from "../licenses";
 import { FirmwareLicenses } from "./Hardware";
 import { SystemReleaseNotes } from "./ReleaseNotes";
-
-type Reset = "settings" | "erase" | "full";
+import { ResetPage } from "./Reset";
 
 interface Phone {
     platform: PlatformInfo;
@@ -88,12 +88,11 @@ export function DeviceInfoPage() {
     const phone = usePhone();
     const [licenses, setLicenses] = useState(false);
     const [notes, setNotes] = useState(false);
-    const [reset, setReset] = useState<Reset | null>(null);
-    const [resetting, setResetting] = useState(false);
-    const [done, setDone] = useState<string | null>(null);
-    const [error, setError] = useState<string | null>(null);
+    const section = useLaunchParams<{ section?: string }>().section;
+    const [reset, setReset] = useState(section === "reset");
     useBack(() => { setLicenses(false); return true; }, licenses);
     useBack(() => { setNotes(false); return true; }, notes);
+    useBack(() => { setReset(false); return true; }, reset);
 
     useEffect(() => {
         system.deviceInfo().then(setDev).catch(() => setDev({}));
@@ -102,33 +101,12 @@ export function DeviceInfoPage() {
 
     if (licenses) return <Licenses />;
     if (notes) return <SystemReleaseNotes name={os?.webos_name ?? "webOS Phoenix"} />;
+    if (reset) return <ResetPage />;
 
     const size = parseSize(dev?.storage_size), free = parseSize(dev?.storage_free);
     // The Chrome version this page's own user agent names, as every site is told it.
     const reportedChrome = /\bChrome\/(\d+)/.exec(navigator.userAgent)?.[1];
     const used = size !== null && free !== null ? Math.max(0, Math.min(1, (size - free) / size)) : null;
-
-    async function doReset(kind: Reset) {
-        setResetting(true);
-        setError(null);
-        try {
-            if (kind === "settings") {
-                await settings.reset();
-                setDone("All settings are back to their defaults.");
-            } else if (kind === "erase") {
-                await call("luna://org.webosphoenix.service.reset/eraseUserData", {});
-                setDone("Apps and data were erased; the files on the USB drive are kept. Setup runs at the next start.");
-            } else {
-                await call("luna://org.webosphoenix.service.reset/fullErase", {});
-                setDone("Everything was erased, the USB drive too. Setup runs at the next start.");
-            }
-        } catch (e) {
-            setError(e instanceof LunaError ? e.errorText : String(e));
-        } finally {
-            setResetting(false);
-            setReset(null);
-        }
-    }
 
     return (
         <Page>
@@ -195,46 +173,13 @@ export function DeviceInfoPage() {
                 <Row title="Open source licenses" chevron onClick={() => setLicenses(true)} testId="licenses" />
             </Group>
 
-            <Group label="Reset options">
-                <div className="reset-buttons">
-                    <Button variant="negative" onClick={() => setReset("settings")} data-testid="reset-settings">Reset All Settings</Button>
-                    <Button variant="negative" onClick={() => setReset("erase")} data-testid="erase-data">Erase Apps &amp; Data</Button>
-                    <Button variant="negative" onClick={() => setReset("full")} data-testid="full-erase">Full Erase</Button>
-                </div>
+            <Group label="Reset">
+                <Row title="Reset" subtitle="Reset settings, or erase apps, data and files" chevron testId="reset-options"
+                     onClick={() => setReset(true)} />
             </Group>
-            {done && <div className="pui-note">{done}</div>}
-            {error && <ErrorText>{error}</ErrorText>}
-
-            <Dialog open={!!reset} onClose={resetting ? undefined : () => setReset(null)} testId="reset-dialog"
-                    title={RESETS[reset ?? "settings"].title}
-                    message={RESETS[reset ?? "settings"].message}>
-                <Button variant="negative" busy={resetting} onClick={() => reset && void doReset(reset)} data-testid="reset-confirm">
-                    {RESETS[reset ?? "settings"].action}
-                </Button>
-                <Button variant="dark" disabled={resetting} onClick={() => setReset(null)}>Cancel</Button>
-            </Dialog>
         </Page>
     );
 }
-
-// As legacy webOS put them.
-const RESETS: Record<Reset, { title: string; message: string; action: string }> = {
-    settings: {
-        title: "Reset all settings?",
-        message: "Wi-Fi networks, Bluetooth devices, sounds, screen and region settings go back to their defaults. Your data is kept.",
-        action: "Reset",
-    },
-    erase: {
-        title: "Erase apps & data?",
-        message: "This removes every app you installed and all your data: accounts, memos, messages, settings. The files on the USB drive (pictures, music, documents) are kept. It cannot be undone.",
-        action: "Erase",
-    },
-    full: {
-        title: "Full erase?",
-        message: "This erases everything: every app, all your data and every file on the USB drive (pictures, music, videos, documents). It cannot be undone.",
-        action: "Erase Everything",
-    },
-};
 
 function Licenses() {
     return (

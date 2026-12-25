@@ -18,10 +18,11 @@
         "launcherTab": 0
     },
     "//universalSearch": "None on purpose: entries must never reach Just Type's index or any db8 kind (docs/SECURITY-APPS.md). Just Type finds the app by title and keywords only.",
-    "//requiredPermissions": "OSE access control groups for the services the app calls: filemanager.operation (apps/files/service) for the .kdbx files, systemmanager lock status for auto-lock, application launch for Open Website.",
+    "//requiredPermissions": "OSE access control groups for the services the app calls: filemanager.operation (apps/files/service) for the .kdbx files, systemmanager lock status for auto-lock, application launch for Open Website, the fingerprint approval (com.webosphoenix.biometric authenticate) to show or copy a password.",
     "requiredPermissions": [
         "application.launcher",
         "application.operation",
+        "biometric.authenticate",
         "filemanager.operation",
         "systemmanager.query"
     ]

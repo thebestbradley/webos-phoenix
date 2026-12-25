@@ -267,6 +267,34 @@ export const audio = {
 
 // ---- Device lock: com.palm.systemmanager (legacy webOS; Phoenix to provide on OSE) ----
 
+/**
+ * The device lock, read only: its mode, whether a passcode is the device's,
+ * whether the lock screen is up (api groups systemmanager.query and
+ * systemmanager.passcode.check). For an app that keeps its data behind the
+ * device passcode, Authenticator: it may check the passcode but never set
+ * it (the lead's decision, 30 November 2026; setting it is Settings' and
+ * First Use's, which hold systemmanager.passcode). An app importing this and
+ * not deviceLock has no setDevicePasscode in its build, so the device
+ * checker charges it none (tools/devicecheck/luna.py shared_luna_calls).
+ */
+export const deviceLockCheck = {
+    async mode(): Promise<LockMode> {
+        return (await call("luna://com.palm.systemmanager/getDeviceLockMode", {})).lockMode;
+    },
+    async matches(passCode: string): Promise<boolean> {
+        return (await call("luna://com.palm.systemmanager/matchDevicePasscode", { passCode })).succeeded;
+    },
+    /** getLockStatus {subscribe}: the lock screen is up (the shell says so when the screen locks and unlocks). */
+    watchLocked(cb: (locked: boolean) => void, onError?: OnError): Subscription {
+        return subscribe("luna://com.palm.systemmanager/getLockStatus", {}, (r) => cb(!!r.locked), onError);
+    },
+};
+
+/**
+ * The device lock with setting the passcode (systemmanager.passcode): Settings' Screen & Lock,
+ * First Use. Its calls are written out again, not borrowed from deviceLockCheck, so an app
+ * importing this is charged every one of them (tools/devicecheck/luna.py shared_luna_calls).
+ */
 export const deviceLock = {
     async mode(): Promise<LockMode> {
         return (await call("luna://com.palm.systemmanager/getDeviceLockMode", {})).lockMode;

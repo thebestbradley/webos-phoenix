@@ -57,23 +57,39 @@ var manager = sm.createSystemManager({
     },
     kdf: kdf,
     now: function () { return Date.now(); },
-    // Security::eraseDevice (Security.cpp:420-432): the storage service's
-    // erase, as the simulator's runtime asks it.
+    // Security::eraseDevice (Security.cpp:420-432): the reset service's
+    // Erase All Content and Settings, which wipes the OAuth tokens and the
+    // search index at once and the rest at the next boot (sm.eraseDevice).
     wipe: function () {
         console.error("[systemmanager] the security policy's last try failed: erasing the device");
-        // The OAuth service's sealed tokens and their key first (services/oauth/keystore.js),
-        // and the search index of the user's things (services/index).
-        service.call("luna://org.webosphoenix.service.oauth/wipe", {}, function () {});
-        service.call("luna://org.webosphoenix.service.index/wipe", {}, function () {});
-        service.call("luna://com.palm.storage/erase/Wipe", {}, function (m) {
-            if (!m.payload || m.payload.returnValue !== true)
-                console.error("[systemmanager] com.palm.storage/erase/Wipe failed: " + JSON.stringify(m.payload));
+        sm.eraseDevice(function (uri, params) {
+            return new Promise(function (resolve) {
+                service.call(uri, params, function (m) { resolve(m.payload || {}); });
+            });
+        }).then(function (r) {
+            if (!r || r.returnValue !== true)
+                console.error("[systemmanager] org.webosphoenix.service.reset/fullErase failed: " + JSON.stringify(r));
         });
+    },
+    // The fingerprint service (services/biometric) hears of the passcode.
+    biometric: function (event) {
+        service.call("luna://com.webosphoenix.biometric/phoenix/passcode", { event: event }, function () {});
     },
     startup: { write: function (obj) { writeAtomic(STARTUP, JSON.stringify(obj), 420); } },
     isShell: function (sender) { return SHELL_NAMES.indexOf(String(sender || "")) >= 0; },
     isKeyboard: function (sender) { return String(sender || "").indexOf(KEYBOARD_PREFIX) === 0; }
 });
+
+// Subscriptions by their message's uniqueToken: webos-service has no
+// per-message "cancel" event (message.on is not a function: the devmode
+// service died of it, N16; Codex on #163), a method's cancel callback, given
+// at register, is told which message went.
+var watching = {};
+function cancelled(message) {
+    var stop = watching[message.uniqueToken];
+    delete watching[message.uniqueToken];
+    if (stop) stop();
+}
 
 sm.METHODS.forEach(function (name) {
     service.register(name, function (message) {
@@ -84,12 +100,13 @@ sm.METHODS.forEach(function (name) {
                 var stop = manager.watch(name, function (r) { message.respond(Object.assign({ subscribed: true }, r)); });
                 if (stop) {
                     reply.subscribed = true;
-                    message.on("cancel", function () { stop(); });
+                    if (watching[message.uniqueToken]) watching[message.uniqueToken]();
+                    watching[message.uniqueToken] = stop;
                 }
             }
             message.respond(reply);
         });
-    });
+    }, cancelled);
 });
 
 // The shell's start-up preferences follow the system service's.

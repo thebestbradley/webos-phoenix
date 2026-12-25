@@ -37,6 +37,10 @@ IMAGE_INSTALL:append = " phoenix-shell phoenix-keyboard phoenix-apps phoenix-pty
 # geometry (docs/HARDWARE.md, "Device configuration").
 IMAGE_INSTALL:append = " phoenix-device-config"
 
+# Settings > Device Info > Reset's erases, done at the next boot
+# (org.webosphoenix.service.reset, phoenix-reset.service).
+IMAGE_INSTALL:append = " phoenix-reset"
+
 # Dev push (docs/DEV-PUSH.md): novad, the developer overlay at boot and
 # their configuration; at image time the build id, Developer Mode off as
 # built and the image's manifest stamped (phoenix-devpush.bbclass).

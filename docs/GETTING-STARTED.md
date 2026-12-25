@@ -120,12 +120,15 @@ resizes.
 ## Get the code
 
 ```sh
-git clone --recurse-submodules https://github.com/thebestbradley/webos-phoenix.git
+git clone --recurse-submodules --branch main https://github.com/thebestbradley/webos-phoenix.git
 cd webos-phoenix
 ```
 
-`main` has the current work. In a checkout from before October 2026, which
-used the `tbb/nice-maxwell-ps69wb` branch, switch back with
+`main` has the current work. Name it (`--branch main`): GitHub's default
+branch for this repository is still the old `tbb/nice-maxwell-ps69wb`, so a
+plain `git clone` checks out that branch, more than a hundred commits behind
+(`git branch` says which one you have). In such a checkout, or one from
+before October 2026, switch with
 `git checkout main && git pull && git submodule update --init`.
 
 ## On a Mac
@@ -221,6 +224,14 @@ Keyboard Shortcuts and the README have the full list). **On a Mac, F1 to F12
 need fn**, because macOS keeps them for itself (the menus and the shortcuts
 window say "fn F4"). You can change that in System Settings > Keyboard >
 "Use F1, F2, etc. keys as standard function keys".
+
+macOS keeps some keys for itself (⌘Tab, ⌘Space, ⌘H, Mission Control's).
+To give them to the device, for instance to try ⌘Tab between cards, choose
+**Device > Capture Keyboard** or press ⌃⌥ alone; ⌃⌥ again lets go, and so
+does bringing another app to the front. The first time, macOS asks for
+Accessibility access for the app you started the simulator from (Terminal,
+for example): turn it on in System Settings > Privacy & Security >
+Accessibility and choose Capture Keyboard again.
 
 The simulator keeps the device's data (apps' data, installed apps, media) in
 `~/Library/Application Support/webos-phoenix/phoenix-sim/` and its own
@@ -320,6 +331,12 @@ macOS asks for microphone access the first time. Without a microphone,
 - **Enact Notes:** built when Node is 22 or 24.
 
 ## On Ubuntu 24.04 (desktop, VM or a cloud container)
+
+Disk: about 6 GB free. A fresh clone is 1.2 GB and 4.2 GB once built
+(apps/ with its npm packages and builds 2.6 GB, build/ with the
+assistant's models 1.2 GB), and Qt 6.11.3 takes 2.3 GB in `/opt/Qt`.
+`./phoenix` stops before it installs anything when the checkout's disk has
+less than a first build needs, and `./phoenix check` says so.
 
 | Command | What it does |
 | --- | --- |

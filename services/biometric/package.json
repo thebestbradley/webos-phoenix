@@ -1,0 +1,8 @@
+{
+  "name": "com.webosphoenix.biometric",
+  "version": "0.1.0",
+  "private": true,
+  "description": "webOS Phoenix's fingerprint reader service on a device (Luna): enrolment names and ids only (matching stays in the reader or the TEE), the lock screen's finger with the passcode as its fallback, and the apps' approval sheet",
+  "license": "Apache-2.0",
+  "main": "service.js"
+}

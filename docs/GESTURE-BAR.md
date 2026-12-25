@@ -122,7 +122,7 @@ on.
 | GB3 | `setButton` API for apps; screen-reader labels | 1.x / 2.0 | S |
 | GB4 | 2.0 bar: thickness and follow on press and drag, the gesture glows, the no-op shake, accent colour | 2.0 | M (2 to 3 weeks) |
 | GB5 | Teaching: First Use lesson, hints, new-gesture replays | 2.0 | S |
-| GB6 | Real LEDs on devices that have them (nyx LED controller) | 1.x, device | S, when such a device runs Phoenix |
+| GB6 | Real LEDs on devices that have them (nyx LED controller) | 1.x, device | S, when such a device runs Phoenix. The notification light (the throbber) is done apart from the bar: `phoenix-devices` drives the LED class, not nyx (docs/CLICKS-COMMUNICATOR.md, 2); the bar's own effects on a real light bar are left |
 
 ## Open questions for you
 

@@ -10,8 +10,8 @@
 //       document event (detail = params), as WebAppMgr dispatches it; the
 //       Phoenix runtime does both (runtime/phoenix-runtime.js runtime.relaunch).
 //   Back: the shell sends the back gesture to the page as an Escape key
-//       (runtime.back; the webOS Back key, 461, goes on as Escape first on a
-//       device). A page that takes it prevents the key's default; one that
+//       (runtime.back; on a device the runtime gives the page Back as
+//       Escape before its own handlers). A page that takes it prevents the key's default; one that
 //       does not is minimized to card view, as LunaSysMgr did
 //       (SystemUiController.cpp:941-954).
 

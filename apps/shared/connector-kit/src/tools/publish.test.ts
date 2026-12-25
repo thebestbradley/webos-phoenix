@@ -18,6 +18,8 @@ const cp = require("child_process");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+// PHP's server ends with this test however it ends (tools/lib/owned-processes.cjs).
+const { spawnOwned } = require("../../../../../tools/lib/owned-processes.cjs");
 
 const REPO = path.resolve(__dirname, "../../../../..");
 const SERVER = path.join(REPO, "server/marketplace");
@@ -76,7 +78,7 @@ describe.skipIf(!hasPhp)("publishing to a development catalog", () => {
         url = "http://127.0.0.1:" + port + "/";
         php("init");
         php("developer");
-        server = cp.spawn("php", ["-S", "127.0.0.1:" + port, path.join(SERVER, "public/router.php")], {
+        server = spawnOwned("php", ["-S", "127.0.0.1:" + port, path.join(SERVER, "public/router.php")], {
             env: { ...process.env, MARKETPLACE_DATA: data, MARKETPLACE_DEV: "1", MARKETPLACE_BASE_URL: url + "v1/" }, stdio: "ignore"
         });
         for (let i = 0; i < 100; i++) {
@@ -85,8 +87,8 @@ describe.skipIf(!hasPhp)("publishing to a development catalog", () => {
         }
         throw new Error("the catalog service did not start");
     }, 30000);
-    afterAll(() => {
-        if (server) server.kill();
+    afterAll(async () => {
+        if (server) await server.stop();
         if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
     });
 

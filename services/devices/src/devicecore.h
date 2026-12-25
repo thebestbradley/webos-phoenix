@@ -10,9 +10,11 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace phoenix {
+class Json;
 namespace devices {
 
 // ---- com.palm.display ----------------------------------------------------------
@@ -161,6 +163,37 @@ std::string orientationJson(const std::string &orientation, bool subscribed);
 // The sysfs brightness for a level 0-100 on a panel of maxRaw steps: at
 // least 1 while on (MINIMUM_ON_BRIGHTNESS, DisplayManager.cpp:98).
 int backlightRaw(int percent, int maxRaw);
+
+// The keyboard's backlight, 0-100, as luna-sysmgr lit the Pre's keypad
+// (DisplayManager::getKeypadBrightness, DisplayManager.cpp:2098-2137): off
+// while the display is off, dimmed or in dock mode; else the display's
+// maximum brightness, less 5 below 30% battery, 5 more below 20% and 10
+// more below 10% when no charger is in; off outdoors (light region 4,
+// ALS_REGION_OUTDOOR), where it cannot be seen. The display dimming turns
+// it off too (displayDim: backlightOn(b, 0), :3539-3550).
+int keypadBrightness(const DisplayReport &display, int maximumBrightness, int batteryPercent, bool charging,
+                     int lightRegion);
+
+// The notification light's program, as the shell sends it
+// (com.palm.display/phoenix/light; the shell's NotificationLight.js):
+//   {entries: [{color: "#rrggbb", steps: [[level 0-1, ms], ...]}], brightness: 0-1}
+// Each entry once and then the next; one entry again and again; no steps:
+// steady; no entries: off. Bad entries are left out: a colour that is not
+// "#rrggbb" is white, a level is kept to 0-1, a step under 50 ms (the
+// pattern trigger's least, ledtrig-pattern.c) is 50, and at most 16
+// entries of 32 steps.
+struct LightEntry
+{
+    std::string color = "#ffffff";
+    std::vector<std::pair<double, int>> steps;  // level, ms
+    int cycleMs() const;
+};
+struct LightProgram
+{
+    std::vector<LightEntry> entries;
+    double brightness = 0;
+};
+LightProgram lightProgram(const Json &p);
 
 } // namespace devices
 } // namespace phoenix

@@ -17,7 +17,7 @@
 //   PWS_DIR=/path/to/Phoenix-Web-Services [PHP=php8.4] npx vitest run connectors/drives/service/relay-e2e.test.ts
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -32,6 +32,8 @@ import * as memdb from "@phoenix/synckit/src/test/memdb.js";
 
 const require = createRequire(__filename);
 const { createFakeDrives } = require("./test/fake-drives.cjs");
+const { spawnOwned } = require("../../../../tools/lib/owned-processes.cjs") as
+    { spawnOwned: (command: string, args: string[], options: object) => ChildProcess & { stop(): Promise<void> } };
 const oauthLib = require("../../../../services/oauth/oauthservice.js");
 const accountLib = require("../../../../services/account/accountservice.js");
 const platform = require("@phoenix/platform");
@@ -54,7 +56,7 @@ describe.skipIf(!PWS)("Phoenix's token relay against Phoenix-Web-Services and th
     const secret = "box-" + crypto.randomBytes(12).toString("hex");
     let tmp = "", api = "", phoenixToken = "", log = "", serversJson = "";
     let mint: () => string = () => "";
-    let php: ChildProcess | null = null;
+    let php: (ChildProcess & { stop(): Promise<void> }) | null = null;
     let fake: any;
 
     beforeAll(async () => {
@@ -81,7 +83,8 @@ describe.skipIf(!PWS)("Phoenix's token relay against Phoenix-Web-Services and th
         // A verified account, a registered device and a Phoenix token bound to it (what the device's sign-in leaves).
         mint = () => { const out = run([path.join(__dirname, "test", "relay-e2e-mint.php"), PWS]); try { return JSON.parse(out).token; } catch (e) { throw new Error("mint: " + out.slice(0, 1500)); } };
         phoenixToken = mint();
-        php = spawn(PHP, ["-S", "127.0.0.1:" + port, path.join(PWS, "vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php")],
+        // Ends with this test however it ends (tools/lib/owned-processes.cjs).
+        php = spawnOwned(PHP, ["-S", "127.0.0.1:" + port, path.join(PWS, "vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php")],
                     { cwd: path.join(PWS, "public"), env, stdio: ["ignore", "pipe", "pipe"] });
         php.stdout!.on("data", (d) => { log += d; });
         php.stderr!.on("data", (d) => { log += d; });
@@ -94,7 +97,7 @@ describe.skipIf(!PWS)("Phoenix's token relay against Phoenix-Web-Services and th
     }, 180000);
     afterEach(() => { fake.boxTokenAnswer = null; fake.boxSecret = secret; });
     afterAll(async () => {
-        if (php) php.kill();
+        if (php) await php.stop();
         if (fake) await fake.stop();
         if (tmp) fs.rmSync(tmp, { recursive: true, force: true });
     });

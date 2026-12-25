@@ -11,7 +11,8 @@
 //      errorText: "Denied method call \"m\" for category \"/c\""}), and the
 //      service never runs; a method in no api group is refused the same
 //      way; a legacy name is checked as the name it is on a device; an
-//      allowed call is answered;
+//      allowed call is answered; Authenticator is refused setDevicePasscode
+//      and answered matchDevicePasscode (systemmanager.passcode.check);
 //   2. a service outside its role's outbound list: "Not permitted to send
 //      to <service>."; each from a page's first call, a service's or the
 //      page's own;
@@ -160,6 +161,23 @@ async function main() {
         const st = await open(enforcing.origin, settings, []);
         r = await luna(st, "luna://com.webos.service.devmode/getDevMode", {});
         check(r.returnValue === true && r.enabled === false, "Settings may ask (phoenix.devmode.query): answered, and the refused setDevMode never ran (" + JSON.stringify(r) + ")");
+        // Authenticator checks the device passcode but may not set it (the
+        // lead's decision, 30 November 2026): systemmanager.passcode.check
+        // names matchDevicePasscode alone; setDevicePasscode stays
+        // systemmanager.passcode's, which only Settings and First Use hold.
+        const auth = "org.webosphoenix.authenticator";
+        check(groupsOf(auth).has("systemmanager.passcode.check") && !groupsOf(auth).has("systemmanager.passcode"),
+            "Authenticator holds systemmanager.passcode.check, not systemmanager.passcode (the table)");
+        check(JSON.stringify(TABLE.services["com.palm.systemmanager"].methods["setDevicePasscode"]) === JSON.stringify(["systemmanager.passcode"]),
+            "setDevicePasscode needs systemmanager.passcode alone");
+        const au = await open(enforcing.origin, auth, []);
+        r = await luna(au, "luna://com.palm.systemmanager/setDevicePasscode", { lockMode: "pin", passCode: "2468" });
+        check(r.returnValue === false && r.errorCode === -1 && r.errorText === "Denied method call \"setDevicePasscode\" for category \"/\"",
+            "setDevicePasscode from Authenticator: refused (" + JSON.stringify(r) + ")");
+        r = await luna(au, "luna://com.palm.systemmanager/getDeviceLockMode", {});
+        check(r.returnValue === true && r.lockMode === "none", "the refused setDevicePasscode never ran (" + JSON.stringify(r) + ")");
+        r = await luna(au, "luna://com.palm.systemmanager/matchDevicePasscode", { passCode: "2468" });
+        check(r.returnValue === true && "succeeded" in r, "matchDevicePasscode from Authenticator: answered (" + JSON.stringify(r) + ")");
         r = await luna(fl, "luna://com.webos.service.torch/toggle", {});
         check(!(r.errorText || "").startsWith("Denied"), "a service with no api files in the table is not checked");
         // The legacy names: checked as the name a device's hub sees.

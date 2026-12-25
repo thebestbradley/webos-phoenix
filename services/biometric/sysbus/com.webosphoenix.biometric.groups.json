@@ -1,0 +1,7 @@
+{
+    "allowedNames": ["com.webosphoenix.biometric"],
+    "biometric.authenticate": ["dev"],
+    "biometric.manage": ["oem"],
+    "biometric.shell": ["oem"],
+    "biometric.passcode": ["oem"]
+}

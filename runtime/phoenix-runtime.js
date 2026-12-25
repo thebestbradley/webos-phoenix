@@ -481,10 +481,11 @@
     //     $caller (as off the device, /launch below); the app it opens says
     //     whom to go back to (phoenixReturnTo), at its start and on each
     //     relaunch (WebAppMgr's webOSRelaunch event).
-    //   - Back: the webOS Back key (keyCode 461) reaches the page; Mojo,
-    //     Enyo 1.0 and @phoenix/ui know Back as Escape (with keyIdentifier
-    //     U+1200001), so a 461 the page does not take goes on as that (as
-    //     runtime.back does off the device), and one it still does not take
+    //   - Back: the shell's back gesture (Escape, LsmWindowSource.back) or
+    //     the webOS Back key (keyCode 461) is turned into Escape (with
+    //     keyIdentifier U+1200001) before the page's own handlers, as
+    //     runtime.back gives it off the device: Mojo, Enyo 1.0 and
+    //     @phoenix/ui know Back as Escape. One the page does not take
     //     is said to the shell (phoenixBack, a new value each time), which
     //     minimizes the card or returns to the caller, as LunaSysMgr did with
     //     a Back WebAppMgr handed back (SystemUiController.cpp:941-954).
@@ -674,19 +675,47 @@
             });
             return handled;
         }
+        // The back gesture delivered to the card. An app that takes Back
+        // itself (disableBackHistoryAPI) gets it as Escape, before any of its
+        // own handlers, as phoenix-sim's runtime.back gives it: Enyo 1.0
+        // takes Escape for its "back" event on its keyup (enyo-1.0 dom/Gesture.js:32-43),
+        // Mojo Escape with keyIdentifier U+1200001, @phoenix/sdk's useBack
+        // and app menu Escape. A Back the page does not take then goes to the
+        // shell (phoenixBack). N22 (2.0's Revision 10): the key reached the
+        // page as itself, after its handlers, and a handler that took keys it
+        // did not know (Enact's Spotlight, as a 5-way key) stopped it, so a
+        // menu, the Find bar or a field never closed.
+        // The shell sends the gesture as Escape (LsmWindowSource.back, as
+        // LuneOS's CardView did): the webOS Back key it sent before reached
+        // the page as nothing at all on 2.0's Revision 18 image. Since the
+        // shell takes the keyboard's own Esc for the gesture (SystemKeys), a
+        // trusted Escape is the gesture; the Escape legacyBack makes is not
+        // trusted, so it goes on to the page's handlers. 461 and BrowserBack
+        // stay Back too.
         var backs = 0;
-        runtime.deviceBack = function (e) {
-            if (!takesBack || e.defaultPrevented || legacyBack())
+        function isBackKey(e) {
+            return (e.isTrusted === true && e.key === "Escape") || e.keyCode === 461 || e.key === "GoBack" || e.key === "BrowserBack";
+        }
+        runtime.deviceBack = function () {
+            if (!takesBack || legacyBack())
                 return true;
             setWindowProperty("phoenixBack", Date.now() + "-" + (++backs));
             return false;
         };
         global.addEventListener("keydown", function (e) {
-            if (e.keyCode !== 461 && e.key !== "GoBack" && e.key !== "BrowserBack")
+            if (!takesBack || !isBackKey(e))
                 return;
-            // After the page's own handlers (they may stop it).
-            global.setTimeout(function () { runtime.deviceBack(e); }, 0);
-        }, false);
+            e.preventDefault();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            runtime.deviceBack();
+        }, true);
+        // Its keyup is the gesture's too: the page never sees it.
+        global.addEventListener("keyup", function (e) {
+            if (!takesBack || !isBackKey(e))
+                return;
+            e.preventDefault();
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        }, true);
 
         // The clipboard history: this page's copies go to the history's
         // service on the bus (services/clipboard runs this runtime's
@@ -919,6 +948,17 @@
         shim("updateActiveCallBanner", function (icon, message, startTime) {
             host.postToHost("activeCallBanner", { op: "update", icon: appPath(icon), message: String(message || ""), startTime: +startTime || 0 });
         });
+        // The notification light's requests (the simulator's PalmSystem's;
+        // WebAppMgr has no LunaSysMgr to send NewContentIndicatorEvent to).
+        var indicators = 0;
+        override("addNewContentIndicator", function () {
+            var id = "nci" + (++indicators) + "-" + Date.now();
+            host.postToHost("newContent", { op: "add", id: id });
+            return id;
+        });
+        override("removeNewContentIndicator", function (id) {
+            if (id) host.postToHost("newContent", { op: "remove", id: String(id) });
+        });
         shim("runTextIndexer", function (text, options) { return runtime.textIndexer(text, options); });
         override("simulateMouseClick", simulateMouseClick);
         // Scene transitions: the shell snapshots the card (its surface).
@@ -1054,6 +1094,7 @@
     var activated = true;
 
     var bannerSerial = 0;   // addBannerMessage ids, unique within the app
+    var contentIndicatorSerial = 0;   // addNewContentIndicator ids
     var PalmSystem = {
         identifier: appIdFromLocation() + " 1000",
         appIdentifier: appIdFromLocation(),
@@ -1212,8 +1253,21 @@
         },
         removeBannerMessage: function (id) { host.postToHost("removeBanner", { id: id }); },
         clearBannerMessages: function () { host.postToHost("clearBanners", {}); },
-        addNewContentIndicator: function () { return "nci"; },
-        removeNewContentIndicator: function () {},
+        // The notification light (LunaSysMgr's LED throbber): this window
+        // has new content until it takes it back. Enyo's dashboards ask
+        // while they have unread layers (DashboardContent.js:141-152) and
+        // enyo.windows.openPopup(..., throb) for a popup alert (windows.js:
+        // 186-188), as WebAppMgr sent NewContentIndicatorEvent Add/Remove
+        // to LunaSysMgr (WebAppMgrProxy.cpp:380-393). The shell's
+        // NotificationLight.qml keeps them.
+        addNewContentIndicator: function () {
+            var id = "nci" + (++contentIndicatorSerial) + "-" + Date.now();
+            host.postToHost("newContent", { op: "add", id: id });
+            return id;
+        },
+        removeNewContentIndicator: function (id) {
+            if (id) host.postToHost("newContent", { op: "remove", id: String(id) });
+        },
         // The phone's active-call banner (ActiveCallBanner.cpp): who the call
         // is with, timed from startTime (seconds since 1970); a tap
         // relaunches the app with {action: "activecall"}.
@@ -1419,6 +1473,16 @@
 
     function fail(code, text) {
         return { returnValue: false, errorCode: code, errorText: text };
+    }
+    // What the Communicator's kill switch holds on now, as the shell said
+    // (keysAndSwitch.held: "dnd", "airplane", ""): while it is set the
+    // switch wins, and a call that would undo it is refused (DeviceKeys).
+    function killSwitchHeld() {
+        var k = store.get("keysAndSwitch", {}) || {};
+        return k.held === "dnd" || k.held === "airplane" ? k.held : "";
+    }
+    function heldBySwitch() {
+        return fail("HELD_BY_SWITCH", "On because of the kill switch");
     }
 
     // services["com.palm.db"]["/find"] = function (params, reply, ctx) { ... }
@@ -2320,7 +2384,27 @@
         // again every `minutes` until it is seen, for every app but those
         // set false in `apps`.
         notificationRepeat: { enabled: false, minutes: 2, apps: {} },
+        // The notification light (LunaSysMgr's conf/defaultPreferences.txt:
+        // LEDThrobberEnabled and BlinkNotifications, both true; only the
+        // second was ever read, Preferences.cpp:577-582). Phoenix: the
+        // first is the light at all, the second whether notifications
+        // light it; notificationLight is Phoenix's own (Settings >
+        // Notifications > Light; the shell's NotificationLight.js settings).
+        LEDThrobberEnabled: true,
+        BlinkNotifications: true,
+        // Settings' key before BlinkNotifications, still written beside it
+        // (NotificationLight.tsx): Reset All Settings puts it back with it
+        // (services/reset). prefs() reads a saved one only when no
+        // BlinkNotifications was saved.
         blinkNotifications: true,
+        notificationLight: { patterns: {}, appColors: {}, quietHours: { enabled: false, start: "22:00", end: "07:00" },
+                             followDnd: false, chargedColor: "green" },
+        // The Clicks Communicator's keys and switch (docs/CLICKS-COMMUNICATOR.md
+        // 4; Settings > Screen & Lock > Keys and Switch; the shell's
+        // DeviceKeys.qml): the Clicks Key's shortcut ({kind: "flashlight" |
+        // "app" | "action" | "none", appId, params, title}) and the kill
+        // switch's job ("dnd", "airplane" or "light").
+        deviceKeys: { clicksKey: { kind: "flashlight" }, killSwitch: "dnd" },
         // Screen & Lock: seconds until the screen turns off (Phoenix's key
         // for the original's com.palm.display timeout), and how long it
         // stays locked before the PIN or password is asked for ("Lock
@@ -2407,7 +2491,23 @@
         // DropShare (Phoenix): files to and from other devices on the
         // network, off until the user allows it (Settings > DropShare).
         dropShareEnabled: false,
-        firstUse: false
+        firstUse: false,
+        // First Use is done (the app sets it as it ends).
+        firstUseComplete: false,
+        // Settings > Emergency Info (First Use's, the lock screen's).
+        emergencyInfo: {},
+        // Settings > Accessibility.
+        accessibility: { reduceMotion: false, highContrast: false, boldText: false, monoAudio: false, captions: false, textSize: 100 },
+        // Settings > Date & Time: the zone from the network.
+        useNetworkTimeZone: true,
+        // Settings' Developer Mode shown (Just Type's Konami code).
+        devModeUnlocked: false,
+        // Settings > Text Assist > Hardware Keyboard: its layout and remapped keys.
+        hardwareKeyboard: { layout: "auto", remap: {} },
+        // The on-screen keyboard's preferences and settings, JSON strings
+        // (LunaSysMgr VirtualKeyboardPreferences.cpp): none set.
+        x_palm_virtualkeyboard_prefs: "{}",
+        x_palm_virtualkeyboard_settings: "{}"
     };
 
     // Settings > Sounds & Ringtones > Repeat alerts, checked.
@@ -2591,11 +2691,21 @@
         return { ui: ui, region: String(region).toLowerCase(), phoneRegion: String(phone).toLowerCase() };
     }
 
+    // Every saved preference's default: the one table Reset All Settings
+    // goes back to, here and on a device (services/reset's
+    // default-preferences.json, tools/gen-reset-defaults.cjs).
+    runtime.defaultPreferences = function () { return JSON.parse(JSON.stringify(defaultPrefs)); };
+
     function prefs() {
         var p = store.get("prefs", {});
         var out = {};
         for (var k in defaultPrefs) out[k] = defaultPrefs[k];
         for (k in p) out[k] = p[k];
+        // Screen & Lock wrote blinkNotifications before the light took the
+        // original's key (BlinkNotifications): a profile that saved only the
+        // old one keeps its choice over the new key's default.
+        if (typeof p.BlinkNotifications !== "boolean" && typeof p.blinkNotifications === "boolean")
+            out.BlinkNotifications = p.blinkNotifications;
         return out;
     }
 
@@ -3632,6 +3742,91 @@
     // Ids unique across pages, so the shell finds the view a picture is of.
     var webViewPrefix = "wv" + Math.random().toString(36).slice(2, 8) + "-";
 
+    // The iframe engine's pages opened for a new card (a link with a target):
+    // identifier -> {url, at}, handed to the new card's page. A normal
+    // card's goes through the store, which the new card's page reads too;
+    // a Private Browsing card's never touches storage: it waits in memory,
+    // in the app's root window (enyo.windows opens every card from it,
+    // enyo-1.0 windows.js:103-123, so it is the new card's opener and the
+    // root of every card), where the new card's page takes it. The record
+    // leaves the store or the root once a card takes it; the page that took
+    // it keeps it in its own memory for a minute, since the card's page
+    // view connects again when Enyo renders it again (a new <object>, a new
+    // adapter). One no card takes goes after a minute, or with the card
+    // that parked it.
+    var FRAME_PENDING_MS = 60000, FRAME_KEY = "webViewPending";
+    runtime.framePrivate = {};   // the root's: private handoffs, in memory only
+    var frameParked = {};        // identifier -> private, the ones this page parked
+    var frameTaken = {};         // identifier -> {url, at}, the ones this page took
+    function frameRoot() {
+        var w = global;
+        try {
+            for (var i = 0; i < 16; i++) {
+                var o = w.opener;
+                if (!o || o === w || o.closed || !o.__phoenixRuntime || !o.__phoenixRuntime.framePrivate) break;
+                w = o;
+            }
+        } catch (e) { /* an opener of another origin: this window is the root */ }
+        return w === global ? runtime.framePrivate : w.__phoenixRuntime.framePrivate;
+    }
+    function framePrune(all, now) {
+        Object.keys(all).forEach(function (k) { if (!(all[k] && now - all[k].at < FRAME_PENDING_MS)) delete all[k]; });
+    }
+    // The stored ones (normal cards'): changed by fn, and gone when none is left.
+    function frameStored(fn) {
+        var all = store.get(FRAME_KEY, null);
+        if (!all) return;
+        var before = toJson(all);
+        fn(all);
+        framePrune(all, Date.now());
+        if (!Object.keys(all).length) store.remove(FRAME_KEY);
+        else if (toJson(all) !== before) store.set(FRAME_KEY, all);
+    }
+    function frameDrop(id) {
+        if (!frameParked.hasOwnProperty(id)) return;
+        var priv = frameParked[id];
+        delete frameParked[id];
+        if (priv) { try { delete frameRoot()[id]; } catch (e) { /* the root is gone, and its records */ } }
+        else frameStored(function (all) { delete all[id]; });
+    }
+    function framePark(url, priv) {
+        var id = "phoenix-frame-" + Date.now().toString(36) + "-" + (nextWebView++);
+        var now = Date.now(), rec = { url: String(url), at: now };
+        if (priv) {
+            var reg = frameRoot();
+            framePrune(reg, now);
+            reg[id] = rec;
+        } else {
+            var all = store.get(FRAME_KEY, null) || {};
+            framePrune(all, now);
+            all[id] = rec;
+            store.set(FRAME_KEY, all);
+        }
+        frameParked[id] = !!priv;
+        setTimeout(function () { frameDrop(id); }, FRAME_PENDING_MS);
+        return id;
+    }
+    function framePending(id) {
+        if (!id) return "";
+        id = String(id);
+        var t = frameTaken[id];
+        if (!t) {
+            var reg = frameRoot();
+            if (reg[id]) { t = reg[id]; delete reg[id]; }
+            else frameStored(function (all) { if (all[id]) { t = all[id]; delete all[id]; } });
+            if (t) {
+                frameTaken[id] = t;
+                setTimeout(function () { delete frameTaken[id]; }, Math.max(0, FRAME_PENDING_MS - (Date.now() - t.at)));
+            }
+        }
+        return t && Date.now() - t.at < FRAME_PENDING_MS ? t.url : "";
+    }
+    // Left over from a page that went before its minute was up.
+    frameStored(function () {});
+    if (global.addEventListener) global.addEventListener("pagehide", function () {
+        Object.keys(frameParked).forEach(frameDrop);
+    });
+
     function WebViewAdapter(node) {
         this.node = node;
         this.id = webViewPrefix + (nextWebView++);
@@ -3674,15 +3869,21 @@
             if (this.connected) return;
             this.connected = true;
             if (nativeWebViews) {
-                this.post("create", { "private": !!this.privateMode });
+                // The identifier: a page another page opened for this card
+                // (createPage; WebAppWindow.qml hands it to this view).
+                this.post("create", { "private": !!this.privateMode, identifier: String(this.pageIdentifier || "") });
                 this.track();
             } else {
+                var opened = framePending(this.pageIdentifier);
                 var frame = this.frame = global.document.createElement("iframe");
                 frame.style.cssText = "border:0;width:100%;height:100%;display:block;background:white";
                 frame.addEventListener("load", function () { self.frameLoaded(); });
                 this.node.appendChild(frame);
             }
-            setTimeout(function () { self.listener("serverConnected"); }, 0);
+            setTimeout(function () {
+                self.listener("serverConnected");
+                if (opened) self.frameNavigate(opened);
+            }, 0);
         },
         // Keep the native view on the object's rectangle, and out of the way
         // while the object is hidden or an Enyo popup (menu, dialog) or the
@@ -3812,7 +4013,16 @@
                 var a = e.target && e.target.closest && e.target.closest("a[href]");
                 if (!a) return;
                 var cookie = self.redirectFor(a.href);
-                if (cookie === null) return;
+                if (cookie === null) {
+                    // A link with a target: a new card (BrowserAdapter's
+                    // createPage), its page waiting for the card's view
+                    // (connect with the identifier: framePending).
+                    var t = String(a.getAttribute("target") || "").toLowerCase();
+                    if (!t || t === "_self" || t === "_parent" || t === "_top") return;
+                    e.preventDefault();
+                    self.listener("createPage", framePark(a.href, !!self.privateMode));
+                    return;
+                }
                 e.preventDefault();
                 self.listener("urlRedirected", a.href, cookie);
             }, false);
@@ -3922,7 +4132,13 @@
             pageFocused: function () {},
             interrogateClicks: function () {},
             setShowClickedLink: function () {},
-            setBlockPopups: function () {},
+            // (block): a script opens a window only from a tap (WebKit's
+            // JavaScriptCanOpenWindowsAutomatically off); BasicWebView sets
+            // it as it connects (BasicWebView.js:171, 244-246).
+            setBlockPopups: function (block) {
+                this.blockPopups = block !== false;
+                if (nativeWebViews) this.post("blockPopups", { on: this.blockPopups });
+            },
             setAcceptCookies: function () {},
             setEnableJavaScript: function () {},
             setMinFontSize: function () {},
@@ -3962,7 +4178,23 @@
             selectAll: function () { this.edit("selectAll"); },
             insertStringAtCursor: function () {},
             selectPopupMenuItem: function () {},
-            sendDialogResponse: function () {},
+            // ("1" accept, "2" accept once, "0" refuse): the answer to the
+            // SSL dialog (dialogSSLConfirm). Chromium shows the page's own
+            // alerts, confirms and prompts, which never reach the app, so
+            // that is the only dialog asked here. Trust Always ("1") keeps
+            // the certificate for the host in the certificate store; in a
+            // Private Browsing card it lets it through for the private
+            // profile's life, as Trust Once does, and keeps nothing.
+            sendDialogResponse: function (response) {
+                var c = this.pendingCert;
+                if (!c) return;
+                this.pendingCert = null;
+                response = String(response);
+                if (response === "1" && this.privateMode) response = "2";
+                if (response === "1" && runtime.certificates && runtime.certificates.trustSite)
+                    runtime.certificates.trustSite(c.host, c.pem);
+                if (nativeWebViews) this.post("dialogResponse", { response: response });
+            },
             inspectUrlAtPoint: function () {},
             getImageInfoAtPoint: function () {},
             saveImageAtPoint: function () {},
@@ -4047,6 +4279,20 @@
             return;
         }
         if (name === "phoenixFindResult") return a.findResult && a.findResult((args || [])[0] || 0, (args || [])[1] || 0);
+        // Whether the page at an address is secure (https, its certificate
+        // not one the user let through): the browser's padlock
+        // (webViewSecure).
+        if (name === "phoenixSecurity") { a.security = { url: String(args[0]), secure: args[1] === null ? null : !!args[1] }; return; }
+        // A certificate Chromium refused, (host, code, pem, sha256): the
+        // browser asks with BrowserServer's callback, dialogSSLConfirm(host,
+        // code, certFile), its file one the certificate manager reads
+        // (getcertificatedetails: View Certificate).
+        if (name === "phoenixCertificateError") {
+            a.pendingCert = { host: String(args[0]), pem: String(args[2]) };
+            var file = runtime.certificates && runtime.certificates.siteFile ? runtime.certificates.siteFile(a.pendingCert.pem) : "";
+            a.listener("dialogSSLConfirm", a.pendingCert.host, args[1], file);
+            return;
+        }
         if (name === "urlTitleChanged") { a.url = args[0]; a.title = args[1]; }
         // A picture of the page as the native view stepped aside for a
         // popup or the share sheet (WebAppWindow.qml): shown in its place
@@ -4061,6 +4307,21 @@
             return;
         }
         a.listener.apply(a, [name].concat(args || []));
+    };
+
+    // Whether the page view showing url says it is secure: true or false
+    // (false for a page whose certificate the user let through: Trust Once,
+    // Trust Always), null while no view shows it (loading, refused);
+    // undefined with the iframe engine, which cannot tell (the address
+    // decides, as it did on webOS: isis-browser AddressInput.js:84).
+    runtime.webViewSecure = function (url) {
+        if (!nativeWebViews) return undefined;
+        var ids = Object.keys(webViews);
+        for (var i = 0; i < ids.length; i++) {
+            var s = webViews[ids[i]].security;
+            if (s && s.url === String(url)) return s.secure;
+        }
+        return null;
     };
 
     // A page view nobody sees, showing some HTML: what Email prints its
@@ -4457,6 +4718,7 @@
             "/usr/palm/public/accounts/com.palm.othermail/com.palm.othermail.json",
             "/usr/palm/public/accounts/com.palm.imap/com.palm.imap.json",
             "/usr/palm/public/accounts/com.palm.pop/com.palm.pop.json",
+            "/usr/palm/public/accounts/com.palm.google/com.palm.google.json",
             "/usr/palm/public/accounts/com.webosphoenix.dav/com.webosphoenix.dav.json",
             "/usr/palm/public/accounts/com.webosphoenix.webcal/com.webosphoenix.webcal.json",
             "/usr/palm/public/accounts/com.webosphoenix.icloud/com.webosphoenix.icloud.json"
@@ -4681,6 +4943,9 @@
                 account._rev = put.results[0].rev;
                 credentials.set(account._id, p.credentials || (p.password ? { common: { password: p.password } } : undefined));
                 reply(ok({ result: account }));
+                // The transports are told in the background (handlers/create.js:226-234).
+                dispatch("palm://com.palm.service.accounts/notifyAccountCreated", { accountId: account._id, config: p.config },
+                         function () {}, { cancelled: function () { return false; } });
             },
             "/modifyAccount": function (p, reply) {
                 var account = getAccount(p.accountId), changes = p.object || {};
@@ -4710,11 +4975,26 @@
                 var account = getAccount(p.accountId);
                 if (!account || account.beingDeleted) return reply(fail(-1, "Unable to find account"));
                 callNow("palm://com.palm.db/merge", { objects: [{ _id: account._id, beingDeleted: true }] });
+                // Each of its capability providers is told first (the template's
+                // onDelete: the mail transports remove the account's mail, its
+                // folders and their account), then its objects and credentials go.
+                var template = templateFor(account.templateId);
+                var ids = (account.capabilityProviders || []).map(function (c) { return c.id; });
+                var calls = ((template && template.capabilityProviders) || []).filter(function (cp) { return cp.onDelete && ids.indexOf(cp.id) >= 0; })
+                    .map(function (cp) { return cp.onDelete; }).filter(function (uri, i, all) { return all.indexOf(uri) === i; });
                 setTimeout(function () {
-                    callNow("palm://com.palm.db/del", { query: { where: [{ prop: "accountId", op: "=", val: account._id }] } });
-                    callNow("palm://com.palm.db/del", { ids: [account._id] });
-                    credentials.set(account._id, undefined);
-                    reply(ok({}));
+                    (function next(i) {
+                        if (i < calls.length) {
+                            return dispatch(calls[i], { accountId: account._id }, function (r) {
+                                if (!r || r.returnValue === false) console.warn("[phoenix-runtime] " + calls[i] + " failed: " + toJson(r));
+                                next(i + 1);
+                            }, { cancelled: function () { return false; } });
+                        }
+                        callNow("palm://com.palm.db/del", { query: { where: [{ prop: "accountId", op: "=", val: account._id }] } });
+                        callNow("palm://com.palm.db/del", { ids: [account._id] });
+                        credentials.set(account._id, undefined);
+                        reply(ok({}));
+                    })(0);
                 }, 300);
             },
             "/readCredentials": function (p, reply) {
@@ -4728,10 +5008,48 @@
                 if (p.name) c[p.name] = p.credentials; else c = p.credentials;
                 credentials.set(p.accountId, c);
                 reply(ok({}));
+                // handlers/credentials.js:89-98: the template's onCredentialsChanged and each
+                // enabled capability's, not waited for. (suppressNotifications: Phoenix's own
+                // createAccount and modifyAccount below, which tell them themselves, as the
+                // original's write the key store directly.)
+                var account = !p.suppressNotifications && getAccount(p.accountId), template = account && templateFor(account.templateId);
+                if (!template) return;
+                var enabled = (account.capabilityProviders || []).map(function (cp) { return cp.id; });
+                var calls = [template.onCredentialsChanged].concat((template.capabilityProviders || []).filter(function (cp) {
+                    return enabled.indexOf(cp.id) >= 0;
+                }).map(function (cp) { return cp.onCredentialsChanged; })).filter(Boolean);
+                calls.forEach(function (uri) {
+                    dispatch(uri, { accountId: p.accountId }, function (r) {
+                        if (!r || r.returnValue === false) console.warn("[phoenix-runtime] " + uri + " failed: " + toJson(r));
+                    }, { cancelled: function () { return false; } });
+                });
             },
             "/hasCredentials": function (p, reply) { reply(ok({ value: !!credentials.get(p.accountId) })); },
             "/setApplication": function (p, reply) { reply(ok({})); },
-            "/notifyAccountCreated": function (p, reply) { reply(ok({})); },
+            // handlers/notify-created.js: a second after, each of the account's
+            // capability providers' onCreate with the wizard's config (the
+            // mail transports make their account from it), then onEnabled.
+            "/notifyAccountCreated": function (p, reply) {
+                reply(ok({}));
+                setTimeout(function () {
+                    var account = getAccount(p.accountId), template = account && templateFor(account.templateId);
+                    if (!template) return;
+                    var ids = (account.capabilityProviders || []).map(function (c) { return c.id; });
+                    var cps = (template.capabilityProviders || []).filter(function (cp) { return ids.indexOf(cp.id) >= 0; });
+                    var calls = cps.filter(function (cp) { return cp.onCreate; })
+                        .map(function (cp) { return [cp.onCreate, { accountId: p.accountId, config: p.config }]; })
+                        .concat(cps.filter(function (cp) { return cp.onEnabled; }).map(function (cp) {
+                            return [cp.onEnabled, { accountId: p.accountId, capabilityProviderId: cp.id, enabled: true }];
+                        }));
+                    (function next(i) {
+                        if (i >= calls.length) return;
+                        dispatch(calls[i][0], calls[i][1], function (r) {
+                            if (!r || r.returnValue === false) console.warn("[phoenix-runtime] " + calls[i][0] + " failed: " + toJson(r));
+                            next(i + 1);
+                        }, { cancelled: function () { return false; } });
+                    })(0);
+                }, 1000);
+            },
             "/notifyAccountDeleted": function (p, reply) { reply(ok({})); }
         });
 
@@ -5423,14 +5741,112 @@
             callNow("palm://com.palm.db/merge", { objects: [email] });
             // "Send" at once: the compose card closes as soon as this
             // returns, taking any timer in this page with it.
-            if (!isDraft && account.sentFolderId) {
+            var refused = !isDraft && smtpRefusal(account, email);
+            if (refused) {
+                // The SMTP server refused it: the email stays in the Outbox with
+                // the server's line (mojomail's sendStatus.error; fatalError:
+                // not tried again, a message too large), and a refused login is
+                // the account's error too (its smtpConfig.error, which Email's
+                // EmailAccount.getErrorCode reads) until a send logs in again.
+                callNow("palm://com.palm.db/merge", { objects: [{ _id: id, sendStatus: { error: refused.error, fatalError: refused.fatal,
+                    retryCount: 1 } }] });
+                if (refused.login) callNow("palm://com.palm.db/merge", { objects: [{ _id: account._id,
+                    smtpConfig: Object.assign({}, account.smtpConfig || {}, { error: refused.error }) }] });
+            } else if (!isDraft && account.sentFolderId) {
                 callNow("palm://com.palm.db/merge", { objects: [{ _id: id, folderId: account.sentFolderId,
                     sendStatus: { error: null, fatalError: false, retryCount: 0, sent: true } }] });
+                if (account.smtpConfig && account.smtpConfig.error) callNow("palm://com.palm.db/merge", { objects: [{ _id: account._id,
+                    smtpConfig: Object.assign({}, account.smtpConfig, { error: null }) }] });
             }
             reply(ok({ _id: id, emailId: id }));
         }
 
+        // ---- The stand-ins for mail servers (tools/test-email.cjs: Gmail's) ----
+        // "mailServerStandIns": {"<host>": {logins: {"<user>": "<password>"},
+        // refusals: {"<password>": "<line>"}, refusal: "<line>", disabled:
+        // "<line>" or {"<user>": "<line>"} (every login, or that user's,
+        // refused so: Gmail's IMAP turned off), ports: {"<port>": "ssl" |
+        // "tls" | "none"} (how each port speaks),
+        // maxMessageBytes, tooLarge: "<line>" (SMTP: a message over the
+        // server's SIZE)}}. A host without one takes any login.
+        function standInOf(server) {
+            return store.get("mailServerStandIns", {})[String(server || "").toLowerCase()] || null;
+        }
+        // The server's line refusing this login, or null when it is taken.
+        function loginRefusal(standIn, user, password) {
+            if (!standIn) return null;
+            user = String(user || "").toLowerCase();
+            if (typeof standIn.disabled === "string") return standIn.disabled;
+            if (standIn.disabled && standIn.disabled[user]) return standIn.disabled[user];
+            var logins = standIn.logins || {};
+            if (Object.prototype.hasOwnProperty.call(logins, user) && logins[user] === password) return null;
+            return (standIn.refusals || {})[password] || standIn.refusal || "Invalid credentials";
+        }
+        function storedPassword(accountId, name) {
+            var r = callNow("palm://com.palm.service.accounts/readCredentials", { accountId: accountId, name: name });
+            return r && r.credentials ? r.credentials.password : undefined;
+        }
+        // An email to send, as the account's SMTP server (its stand-in) takes
+        // it: null, or {error: {errorCode, errorText}, fatal, login}. The SMTP
+        // password is the account's "smtp" credentials, else its "common"
+        // (mojomail SmtpAccountAdapter: the same login unless set apart).
+        function smtpRefusal(account, email) {
+            var smtp = account.smtpConfig || {}, standIn = standInOf(smtp.server);
+            if (!standIn) return null;
+            var password = storedPassword(account.accountId, "smtp");
+            if (password === undefined) password = storedPassword(account.accountId, "common");
+            var line = loginRefusal(standIn, smtp.username || account.username, password);
+            if (line) return { error: { errorCode: 1000, errorText: line }, fatal: false, login: true };
+            if (standIn.maxMessageBytes) {
+                var size = 0;
+                (email.parts || []).forEach(function (part) {
+                    if (part.path && part.path.indexOf(FILE_CACHE) !== 0 && runtime.fileManager && runtime.fileManager.sizeNow) size += Math.max(0, runtime.fileManager.sizeNow(part.path));
+                    else if (part.path) size += String(store.get("fileCache", {})[part.path] || "").length;
+                });
+                // Attachments go base64 encoded: 4 bytes for every 3.
+                if (size * 4 / 3 > standIn.maxMessageBytes)
+                    return { error: { errorCode: 6000, errorText: standIn.tooLarge || "552 Message size exceeds fixed maximum message size" }, fatal: true };
+            }
+            return null;
+        }
+
+        // ---- validateAccount (the account wizard's check of a server and login) ----
+        // Answered as mojomail's validators answer: the settings and the
+        // credentials to keep ({common} for IMAP and POP, {smtp} for SMTP;
+        // ImapValidator.cpp:150-200, SmtpValidator.cpp:110-140), or a failure
+        // with the transport's error and the server's own line
+        // (ImapValidator.cpp:283-310: errorCode, mailErrorCode, errorText).
+        // There is no mail server here, so a login is taken as given, unless
+        // the store has a stand-in for the server ("mailServerStandIns":
+        // {"<host>": {logins: {"<user>": "<password>"}, refusals:
+        // {"<password>": "<line>"}, refusal: "<line>"}}, which
+        // tools/test-email.cjs sets for Gmail's servers): then only its
+        // logins are taken, and any other is refused as the server refuses
+        // it, BAD_USERNAME_OR_PASSWORD (1000, "401_UNAUTHORIZED") with that
+        // server's line (mojomail LoginCommand.cpp:86-103 does so for any NO
+        // to LOGIN). The user name logged in with is the config's, as the
+        // transports use it (the wizard tries the address, then the part
+        // before the @: AccountWizard.js:309-343).
+        function validateAccount(credentialsName) {
+            return function (p, reply) {
+                var config = (p && p.config) || {};
+                var standIn = standInOf(config.server);
+                // A server's ports each speak one way ("ports": {"465": "ssl", "587": "tls"}:
+                // Gmail's SMTP): SSL to the STARTTLS port, or the other way, does not connect.
+                var speaks = standIn && standIn.ports && config.port !== undefined && standIn.ports[String(config.port)];
+                if (standIn && standIn.ports && config.port !== undefined && speaks !== String(config.encryption || "none"))
+                    return reply({ returnValue: false, errorCode: "CONNECTION_FAILED", mailErrorCode: 3099,
+                                   errorText: "No " + String(config.encryption || "plain").toUpperCase() + " connection to " + config.server + " on port " + config.port });
+                var line = loginRefusal(standIn, config.username || p.username, p.password);
+                if (line) return reply({ returnValue: false, errorCode: "401_UNAUTHORIZED", mailErrorCode: 1000, errorText: line });
+                var credentials = {};
+                credentials[credentialsName] = { password: p.password };
+                reply(ok({ protocolSettings: clone(p), credentials: credentials }));
+            };
+        }
+
         register(["com.palm.smtp"], {
+            "/validateAccount": validateAccount("smtp"),
             "/sendMail": function (p, reply) { saveEmail(p, !!p.draft, reply); },
             "/saveDraft": function (p, reply) { saveEmail(p, true, reply); },
             "*": function (p, reply) { reply(ok({})); }
@@ -5456,7 +5872,7 @@
         // itself) goes and the new one comes; the transport's capability
         // provider and bus address say whose it is (SyncSession.cpp:144-156).
         var SYNC_STATE_KIND = "com.palm.account.syncstate:1";
-        function setSyncState(transport, accountId, collectionId, state) {
+        function setSyncState(transport, accountId, collectionId, state, error) {
             var where = [{ prop: "capabilityProvider", op: "=", val: transport + ".mail" },
                          { prop: "accountId", op: "=", val: accountId },
                          { prop: "collectionId", op: "=", val: collectionId }];
@@ -5465,8 +5881,14 @@
                 { method: "del", params: { query: { from: SYNC_STATE_KIND, where: where }, purge: true } },
                 { method: "put", params: { objects: [{ _kind: SYNC_STATE_KIND, capabilityProvider: transport + ".mail",
                     busAddress: transport, accountId: accountId, collectionId: collectionId, syncState: state,
-                    errorCode: "", errorText: "", metadata: null }] } }
+                    errorCode: (error && error.errorCode) || "", errorText: (error && error.errorText) || "", metadata: null }] } }
             ] });
+        }
+        function accountSyncState(transport, accountId) {
+            var found = (callNow("palm://com.palm.tempdb/find", { query: { from: SYNC_STATE_KIND, where: [
+                { prop: "capabilityProvider", op: "=", val: transport + ".mail" }, { prop: "accountId", op: "=", val: accountId },
+                { prop: "collectionId", op: "=", val: null }] } }).results || [])[0];
+            return found && found.syncState;
         }
         // A sync of the account's folder (or, initial, the whole account):
         // INITIAL_SYNC or INCREMENTAL_SYNC while it runs, IDLE when done
@@ -5475,11 +5897,32 @@
         // local changes (as SyncLocalChangesCommand runs in a folder's sync).
         var SYNC_MS = 1000;
         function sync(transport, accountId, folderId, initial) {
+            // The login first, as mojomail's sync session (LoginCommand): a
+            // stand-in's server refusing the password kept (an app password
+            // revoked at Google) is the account's error, error {errorCode
+            // 1000 BAD_USERNAME_OR_PASSWORD, errorText: the server's line}
+            // (Email's dashboard and account list show it), and the sync's
+            // state ERROR (401_UNAUTHORIZED: Accounts asks to sign in again);
+            // a login taken again clears it.
+            var account = mailAccount(accountId);
+            var line = account && loginRefusal(standInOf(account.server), account.username, storedPassword(accountId, "common"));
+            if (line) {
+                callNow("palm://com.palm.db/merge", { objects: [{ _id: account._id, error: { errorCode: 1000, errorText: line } }] });
+                setSyncState(transport, accountId, null, "ERROR", { errorCode: "401_UNAUTHORIZED", errorText: line });
+                return;
+            }
+            if (account && account.error) callNow("palm://com.palm.db/merge", { objects: [{ _id: account._id, error: null }] });
+            // ... and the account's ERROR state the refusal wrote (Accounts' warning): a
+            // folder's sync or the account's after it logs in, not only a first sync
+            // (which writes the account's state itself).
+            if (!initial && accountSyncState(transport, accountId) === "ERROR") setSyncState(transport, accountId, null, "IDLE");
             var state = initial ? "INITIAL_SYNC" : "INCREMENTAL_SYNC";
             if (initial) setSyncState(transport, accountId, null, state);
             if (folderId) setSyncState(transport, accountId, folderId, state);
             localChanges();
             setTimeout(function () {
+                // (The account removed meanwhile: its sync ended with it, no state left behind.)
+                if (!mailAccount(accountId)) return;
                 if (folderId) setSyncState(transport, accountId, folderId, "IDLE");
                 if (initial) setSyncState(transport, accountId, null, "IDLE");
             }, SYNC_MS);
@@ -5789,8 +6232,62 @@
             }, { cancelled: function () { return true; }, onCancel: null });
         }
 
+        // ---- A new account (the account wizard's), as the transports make it ----
+        // mojomail's IMAP transport, told an account was created (its
+        // template's onCreate, with the wizard's config), stores its
+        // com.palm.imap.account:1 from that config and the account's user name
+        // (ImapBusDispatcher.cpp:192-205 and 405-490,
+        // ImapAccountAdapter::GetImapAccountFromPayload: server, port,
+        // encryption, the login's user name; sync every 15 minutes and 7 days
+        // of mail unless the config says otherwise), and the SMTP transport
+        // adds the smtpConfig (SmtpBusDispatcher::AccountCreated). The
+        // account's Inbox and Outbox are made at once
+        // (CreateDefaultFoldersCommand.cpp:112-145), its other folders come
+        // from the server's list on the first sync. There is no server here:
+        // the folders are those a stand-in for the server lists
+        // ("mailServerStandIns" {"<host>": {folders: [{name, special}]}},
+        // Gmail's "[Gmail]/Sent Mail" and so on), or else the usual Drafts,
+        // Sent and Trash. POP keeps them all on the device (Inbox, Drafts,
+        // Outbox, Sent, Trash: PopAccountEnableCommand.cpp:143-174).
+        var SPECIAL_FOLDERS = { drafts: "draftsFolderId", sent: "sentFolderId", trash: "trashFolderId" };
+        function createMailAccount(transport, p) {
+            var owner = getObject(p.accountId);
+            var config = p.config || {};
+            if (!owner || !config.server) return null;
+            var pop = transport === "com.palm.pop", kind = pop ? "com.palm.pop" : "com.palm.imap";
+            var standIn = store.get("mailServerStandIns", {})[String(config.server).toLowerCase()] || {};
+            var serverFolders = !pop && standIn.folders || [{ name: "Drafts", special: "drafts" }, { name: "Sent", special: "sent" },
+                                                            { name: "Trash", special: "trash" }];
+            var smtp = clone(config.smtpConfig || {});
+            delete smtp.password;
+            var account = { _kind: kind + ".account:1", accountId: p.accountId, templateId: owner.templateId,
+                            username: config.username || owner.username, email: config.email || owner.username,
+                            server: config.server, port: Number(config.port) || (pop ? 995 : 993), encryption: config.encryption || "ssl",
+                            syncFrequencyMins: config.syncFrequencyMins !== undefined ? config.syncFrequencyMins : 15,
+                            syncWindowDays: config.syncWindowDays !== undefined ? config.syncWindowDays : 7,
+                            smtpConfig: smtp };
+            var folders = [{ name: "INBOX", displayName: "Inbox", special: "inbox", favorite: true }]
+                .concat(serverFolders.map(function (f) {
+                    return { name: f.name, displayName: f.name.slice(f.name.lastIndexOf("/") + 1), special: f.special };
+                }))
+                .concat([{ name: "Outbox", displayName: "Outbox", special: "outbox", local: true }]);
+            var ids = callNow("palm://com.palm.db/reserveIds", { count: folders.length }).ids;
+            folders.forEach(function (f, i) {
+                f._id = ids[i];
+                if (f.special) account[SPECIAL_FOLDERS[f.special] || f.special + "FolderId"] = f._id;
+            });
+            callNow("palm://com.palm.db/put", { objects: [account].concat(folders.map(function (f) {
+                var o = { _id: f._id, _kind: kind + ".folder:1", accountId: p.accountId, parentId: null, displayName: f.displayName,
+                          favorite: !!f.favorite, delimiter: "/", selectable: true };
+                if (!f.local && !pop) o.serverFolderName = f.name;
+                return o;
+            })) });
+            return mailAccount(p.accountId);
+        }
+
         function transportMethods(transport) {
             return {
+                "/validateAccount": validateAccount("common"),
                 "/downloadMessage": function (p, reply) { reply(fail(-1, "The mail server is not available in the Phoenix simulator")); },
                 "/downloadAttachment": function (p, reply) { reply(fail(-1, "The mail server is not available in the Phoenix simulator")); },
                 // A folder's sync (the app opening it, pull to refresh), the
@@ -5804,12 +6301,43 @@
                     var account = p.accountId && mailAccount(p.accountId);
                     if (account) sync(transport, p.accountId, account.inboxFolderId, false);
                 },
-                "/accountCreated": function (p, reply) {
+                // New credentials (Accounts' writeCredentials or modifyAccount): the account
+                // synced again, as mojomail's UpdateAccountCommand queues it
+                // (imap/src/commands/UpdateAccountCommand.cpp:134-140), its login with them.
+                "/credentialsChanged": function (p, reply) {
                     reply(ok({}));
                     var account = p.accountId && mailAccount(p.accountId);
+                    if (account) sync(transport, p.accountId, account.inboxFolderId, false);
+                },
+                "/accountCreated": function (p, reply) {
+                    var account = p.accountId && (mailAccount(p.accountId) || createMailAccount(transport, p));
+                    reply(ok({}));
                     if (account) sync(transport, p.accountId, account.inboxFolderId, true);
                 },
-                // accountEnabled, accountUpdated, credentialsChanged, ...: nothing to do.
+                // The account removed: its mail (and the files of it kept on
+                // the device), its folders, its sync states and the transport's
+                // account go, as mojomail's DeleteAccountCommand does them.
+                "/accountDeleted": function (p, reply) {
+                    var account = p.accountId && mailAccount(p.accountId);
+                    if (!account) return reply(ok({}));
+                    var folders = callNow("palm://com.palm.db/find", { query: { from: "com.palm.folder:1",
+                        where: [{ prop: "accountId", op: "=", val: p.accountId }] } }).results || [];
+                    var cache = store.get("fileCache", {}), cacheChanged = false;
+                    folders.forEach(function (f) {
+                        var emails = callNow("palm://com.palm.db/find", { query: { from: "com.palm.email:1",
+                            where: [{ prop: "folderId", op: "=", val: f._id }] } }).results || [];
+                        emails.forEach(function (e) {
+                            Object.keys(cache).forEach(function (k) { if (k.indexOf(FILE_CACHE + e._id + "/") === 0) { delete cache[k]; cacheChanged = true; } });
+                        });
+                        if (emails.length) callNow("palm://com.palm.db/del", { ids: emails.map(function (e) { return e._id; }), purge: true });
+                    });
+                    if (cacheChanged) store.set("fileCache", cache);
+                    if (folders.length) callNow("palm://com.palm.db/del", { ids: folders.map(function (f) { return f._id; }), purge: true });
+                    callNow("palm://com.palm.db/del", { ids: [account._id], purge: true });
+                    callNow("palm://com.palm.tempdb/del", { query: { from: SYNC_STATE_KIND, where: [{ prop: "accountId", op: "=", val: p.accountId }] }, purge: true });
+                    reply(ok({}));
+                },
+                // accountEnabled, accountUpdated, ...: nothing to do.
                 "*": function (p, reply) { reply(ok({})); }
             };
         }
@@ -7247,6 +7775,16 @@
                 showAlertsWhenLocked: p.showAlertsWhenLocked !== false,
                 lockScreenPreviews: p.lockScreenPreviews !== false,
                 notificationRepeat: notificationRepeat(p.notificationRepeat),
+                // The notification light (the shell's NotificationLight.js
+                // settings): Phoenix's preferences with the original's two.
+                // (prefs() carries a saved blinkNotifications, Settings'
+                // key before, into BlinkNotifications.)
+                notificationLight: Object.assign({}, p.notificationLight || {}, {
+                    enabled: p.LEDThrobberEnabled !== false,
+                    blink: p.BlinkNotifications !== false
+                }),
+                // The Clicks Communicator's keys and switch (DeviceKeys.qml).
+                deviceKeys: p.deviceKeys || {},
                 // What the volume keys adjust, as audiod's scenarios
                 // (NativeAlertManager::actOnChanged): the shell's volume
                 // indicator draws the phone, ringtone or music picture.
@@ -7644,6 +8182,8 @@
             "/getstatus": function (p, reply, ctx) { watch(p, reply, ctx, cmStatus); },
             "/getStatus": function (p, reply, ctx) { watch(p, reply, ctx, cmStatus); },
             "/setstate": function (p, reply) {
+                if (p.offlineMode === "disabled" && killSwitchHeld() === "airplane")
+                    return reply(heldBySwitch());
                 var s = load();
                 if (p.offlineMode) setOffline(s, p.offlineMode === "enabled");
                 if (p.wifi) setWifi(s, p.wifi === "enabled");
@@ -7839,6 +8379,8 @@
                 reply(ok({ volume: s.audio.volume, soundOutput: p.soundOutput || "alsa" }));
             },
             "/master/muteVolume": function (p, reply) {
+                if (!p.mute && killSwitchHeld() === "dnd")
+                    return reply(heldBySwitch());
                 var s = load();
                 s.audio.muted = !!p.mute;
                 save(s);
@@ -8041,6 +8583,8 @@
             }
         };
         sys["/setPreferences"] = function (p, reply, ctx) {
+            if ("airplaneMode" in p && !p.airplaneMode && killSwitchHeld() === "airplane")
+                return reply(heldBySwitch());
             baseSetPreferences(p, reply, ctx);
             // The airplaneMode preference turns the radios off and on, as
             // LunaSysMgr did when it changed (Preferences
@@ -8053,7 +8597,7 @@
                     save(st);
                 }
             }
-            if (["rotationLock", "wallpaper", "timeFormat", "showAlertsWhenLocked", "lockScreenPreviews", "notificationRepeat", "screenTimeout", "lockTimeout", "enableALS", "sysUiEnableNextPrevGestures", "appRelaunch", "keyboardShortcuts", "systemSounds", "ringtone", "alerttone",
+            if (["rotationLock", "wallpaper", "timeFormat", "showAlertsWhenLocked", "lockScreenPreviews", "notificationRepeat", "LEDThrobberEnabled", "BlinkNotifications", "blinkNotifications", "notificationLight", "deviceKeys", "screenTimeout", "lockTimeout", "enableALS", "sysUiEnableNextPrevGestures", "appRelaunch", "keyboardShortcuts", "systemSounds", "ringtone", "alerttone",
                  "notificationtone", "x_palm_virtualkeyboard_prefs", "x_palm_virtualkeyboard_settings", "x_palm_textinput", "accessibility", "hardwareKeyboard",
                  "dockwallpaper", "dockModeSoundPref", "exhibition", "browserContentBlocker", "browserUserAgent",
                  "networkProxy", "devModeUnlocked"].concat(TWEAK_KEYS).some(function (k) { return k in p; })) {
@@ -8184,7 +8728,8 @@
         // a passcode the device does not have (or one too weak for it) is
         // "pending" until one is set, then "active": each wrong passcode then
         // costs one of its maxRetries, and the last wipes the device
-        // (com.palm.storage/erase/Wipe). Without a policy, three wrong
+        // (org.webosphoenix.service.reset/fullErase; the original's
+        // com.palm.storage/erase/Wipe). Without a policy, three wrong
         // passcodes in a row hold the next try off for 15 s
         // (Security.cpp:43-44, s_defaultMaxRetries, s_deviceLockOutDuration).
 
@@ -8330,6 +8875,9 @@
             return l.lockMode === "pin" && l.traits && l.traits.mode === "pin" && l.traits.length > 0 ? l.traits.length : 0;
         }
 
+        // For the fingerprint service: a policy waiting for a new passcode
+        // stops a finger (services/biometric).
+        runtime.devicePolicyState = function () { return policyState(lockState(load())); };
         var stub = runtime.services["com.palm.systemmanager"] || { "*": function (p, reply) { reply(ok()); } };
         register(["com.palm.systemmanager"], {
             // takeScreenShot {file} (SystemService.cpp cbTakeScreenShot): the
@@ -8366,7 +8914,7 @@
                     // Assist shows the keyboard's options by it.
                     return ok({ ime: { visible: !!store.get("imeVisible", false) }, orientation: { ui: o.ui || "up", device: o.device || "up" },
                                 gestureArea: !!store.get("gestureArea", false), learnedWords: store.get("learnedWords", []),
-                                formFactor: store.get("formFactor", "") });
+                                formFactor: store.get("formFactor", ""), keysAndSwitch: store.get("keysAndSwitch", {}) });
                 });
             },
             "/getDeviceLockMode": function (p, reply, ctx) {
@@ -8408,6 +8956,10 @@
                 }
                 save(s);
                 reply(ok());
+                // The fingerprint service hears of it (services/biometric:
+                // a changed passcode is asked for before a finger counts
+                // again; none set takes the fingers away).
+                if (runtime.biometricPasscode) runtime.biometricPasscode(mode === "none" ? "removed" : "changed");
             },
             "/matchDevicePasscode": function (p, reply) {
                 var s = load(), st = lockState(s), l = s.lock, now = Date.now();
@@ -8439,9 +8991,20 @@
                     l.traits = traits("pin", String(p.passCode || ""));
                 save(s);
                 reply(good ? ok({ succeeded: true }) : ok({ succeeded: false, lockedOut: false, retriesLeft: l.numRetries }));
-                // Boom (Security::eraseDevice, :420-432).
-                if (wipe)
-                    dispatch("palm://com.palm.storage/erase/Wipe", {}, function () {}, { cancelled: function () { return false; } });
+                // The passcode entered: a finger counts again for 48 hours
+                // (services/biometric's fallback rules).
+                if (good && l.lockMode !== "none" && runtime.biometricPasscode) runtime.biometricPasscode("matched");
+                // Boom (Security::eraseDevice, :420-432, which asked
+                // com.palm.storage/erase/Wipe at once): the reset service's
+                // fullErase, its token passed straight back (the policy is
+                // the confirmation), as services/systemmanager does.
+                if (wipe) {
+                    var never = { cancelled: function () { return false; } };
+                    dispatch("luna://org.webosphoenix.service.reset/fullErase", {}, function (r) {
+                        if (r && r.errorCode === 1 && r.token)
+                            dispatch("luna://org.webosphoenix.service.reset/fullErase", { token: r.token }, function () {}, never);
+                    }, never);
+                }
             },
             "*": stub["*"]
         });
@@ -8493,15 +9056,46 @@
             }
         });
 
-        // ---- Phoenix: erase (no OSE equivalent yet) ---------------------------------
+        // ---- org.webosphoenix.service.reset: reset and erase, by level ---------------
         //
-        // Device Info's reset options, as legacy webOS had them: eraseUserData
-        // ("Erase Apps & Data") removes the apps' data, accounts and settings
-        // but keeps the user's files (the USB drive: /media/internal, its
-        // index); fullErase ("Full Erase") removes those files too. First Use
-        // runs at the next start either way.
+        // The device's service (services/reset/reset.js; docs/APP-RUNTIME.md,
+        // "Reset and erase"), simulated with the same methods, levels, token
+        // and calls, so Settings > Device Info > Reset works in phoenix-sim.
+        // iOS's resets (the owner, 29 November 2026) and webOS's erases:
+        //   resetKeyboardDictionary  x_palm_virtualkeyboard_prefs ForgetWords now;
+        //                            x_palm_textinput's userWords and
+        //                            removedWords empty; shortcuts kept
+        //   resetHomeScreen          the launcher's layout built afresh (a
+        //                            "launcherLayout" host message, "null")
+        //   resetLocationPrivacy     every app's location answer forgotten
+        //   resetNetworkSettings     Wi-Fi profiles, VPN profiles, com.palm.wan's
+        //                            data and roaming, the telephony's roaming
+        //                            and network type, the proxy
+        //   resetSettings            all of those, and the preferences (but the
+        //                            language, region, time zone, wallpapers,
+        //                            First Use's, the keyboards added),
+        //                            brightness and volumes
+        //   eraseUserData            "Erase Apps & Data": the apps' data,
+        //                            accounts and settings; the user's files
+        //                            (the USB drive: /media/internal, its
+        //                            index) kept
+        //   fullErase                "Full Erase" (iOS's Erase All Content and
+        //                            Settings): those files too
+        //   levels / describe        what each clears and keeps
+        // Each level answers errorCode 1 (CONFIRM_REQUIRED) with a token first,
+        // and does it when called again with {token} (one use, that caller,
+        // that level, a minute). Who may call is the hub's (here the bus
+        // permissions: phoenix.reset.management). First Use runs at the next
+        // start after an erase; Full Erase restarts phoenix-sim at once with
+        // nothing on it (SimProcess::eraseAndRestart).
 
         // The user's files: the file manager's tree and the media index.
+        // Everything else of the device's goes, the enrolled fingerprints
+        // with it, as an iPhone's erase takes Touch ID's: the fake reader's
+        // prints ("biometric:reader", the sensor's storage on a device:
+        // /var/lib/fprint, services/reset/erase-at-boot.sh) and the
+        // fingerprint service's names ("biometric:state"). Reset All
+        // Settings keeps them (tools/test-reset.cjs).
         var USER_FILE_KEYS = ["phoenix:files:vfs", "phoenix:media:index"];
         function eraseStore(keepFiles) {
             try {
@@ -8515,18 +9109,6 @@
             } catch (e) { /* ignore */ }
             save(load());
         }
-        register(["org.webosphoenix.service.reset"], {
-            "/eraseUserData": function (p, reply) {
-                eraseStore(true);
-                reply(ok());
-            },
-            "/fullErase": function (p, reply) {
-                fullErase().then(function () {
-                    reply(ok());
-                    restartErased();
-                }, function (e) { reply(fail(-1, "Could not erase the files: " + e)); });
-            }
-        });
         function fullErase() {
             eraseStore(false);
             var media = runtime.mediaFiles;
@@ -8539,6 +9121,226 @@
             if (!/^https?:$/.test(global.location.protocol))
                 host.postToHost("erase", {});
         }
+
+        var RESET_STORES = {
+            preferences: "Preferences (sounds, screen and lock timing, gestures, Just Type, accessibility)",
+            systemSettings: "System settings (brightness)",
+            wifi: "Wi-Fi networks and their passwords", vpn: "VPN profiles",
+            cellular: "Cellular data, data roaming and the network type",
+            keyboard: "Words the keyboard learned and words added to the dictionary",
+            launcher: "The launcher's pages, tabs and dock", location: "Apps' location permissions",
+            accounts: "Accounts and their sign-ins", apps: "Apps you installed",
+            appData: "Apps' data (contacts, messages, memos, calendars)", passcode: "The device's PIN or password, and its fingerprints",
+            files: "Files on the USB drive (pictures, music, videos, documents)",
+            language: "Language, region and time zone", wallpaper: "Wallpaper", system: "webOS Phoenix itself and its updates"
+        };
+        var ALL_RESETS = ["preferences", "systemSettings", "wifi", "vpn", "cellular", "keyboard", "launcher", "location"];
+        var ERASED = ALL_RESETS.concat(["accounts", "apps", "appData", "passcode", "language", "wallpaper"]);
+        var RESET_LEVELS = [
+            { id: "keyboard", method: "resetKeyboardDictionary", title: "Reset Keyboard Dictionary",
+              summary: "Forgets the words the keyboard learned and the ones you added. Your text shortcuts are kept.", clears: ["keyboard"] },
+            { id: "homeScreen", method: "resetHomeScreen", title: "Reset Home Screen Layout",
+              summary: "Puts the launcher's pages, tabs and dock back as they first were. No app is removed.", clears: ["launcher"] },
+            { id: "locationPrivacy", method: "resetLocationPrivacy", title: "Reset Location & Privacy",
+              summary: "Forgets which apps may use your location; each one asks again.", clears: ["location"] },
+            { id: "network", method: "resetNetworkSettings", title: "Reset Network Settings",
+              summary: "Forgets Wi-Fi networks and passwords, VPN profiles and cellular settings.", clears: ["wifi", "vpn", "cellular"] },
+            { id: "settings", method: "resetSettings", title: "Reset All Settings",
+              summary: "Puts every setting back to its default, network and keyboard settings included. Your data, files, apps, accounts and added keyboards are kept.",
+              clears: ALL_RESETS },
+            { id: "eraseUserData", method: "eraseUserData", title: "Erase Apps & Data",
+              summary: "Erases your apps, accounts, data and settings, then restarts. The files on the USB drive are kept.",
+              clears: ERASED, erases: true },
+            { id: "fullErase", method: "fullErase", title: "Erase All Content and Settings",
+              summary: "Erases everything, the files on the USB drive too, then restarts as new (webOS's Full Erase).",
+              clears: ERASED.concat(["files"]), erases: true }
+        ];
+        function describeLevel(l) {
+            return { id: l.id, method: l.method, title: l.title, summary: l.summary, clears: l.clears.slice(),
+                     keeps: Object.keys(RESET_STORES).filter(function (s) { return l.clears.indexOf(s) < 0; }),
+                     erases: !!l.erases, restarts: !!l.erases };
+        }
+        // services/reset/reset.js KEPT_PREFERENCES: what iOS keeps, and data.
+        var KEPT_PREFS = ["locale", "region", "timeZone", "useNetworkTimeZone", "wallpaper", "dockwallpaper",
+                          "firstUse", "firstUseComplete", "emergencyInfo"];
+        // services/reset/reset.js KEPT_KEYBOARD_PREFS: the keyboards the user
+        // added, in their order (x_palm_virtualkeyboard_prefs keyboards and
+        // installed), kept by Reset All Settings as iOS keeps them; only an
+        // erase clears them (the owner, 30 November 2026: "Reset does not
+        // clear keyboards; the full reset option does. Like iOS."). The
+        // keyboards' other settings go back to their defaults.
+        var KEPT_KEYBOARD_PREFS = ["keyboards", "installed"];
+        runtime.keptKeyboardPrefs = KEPT_KEYBOARD_PREFS.slice();
+        // x_palm_virtualkeyboard_prefs' default with the user's keyboards, or
+        // null when there are none to keep (services/reset/reset.js
+        // withKeptKeyboards).
+        function keptKeyboards(saved) {
+            if (saved === undefined) return null;
+            var cur = keyboardPrefs({ x_palm_virtualkeyboard_prefs: saved }), out = keyboardPrefs(defaultPrefs), any = false;
+            KEPT_KEYBOARD_PREFS.forEach(function (k) {
+                if (Array.isArray(cur[k]) && cur[k].length) { out[k] = cur[k]; any = true; }
+            });
+            return any ? JSON.stringify(out) : null;
+        }
+        var RESET_TOKEN_MS = 60000, resetTokens = {};
+        // What Settings writes to other services than the preferences, put
+        // back by each level through the same service, with a new device's
+        // values (services/reset/reset.js SERVICE_RESETS, which
+        // shared/luna reset.test.ts holds this to).
+        var RESET_SERVICE_CALLS = [
+            {"level":"network","uri":"luna://org.webosphoenix.tethering/setWifi","params":{"enabled":false}},
+            {"level":"network","uri":"luna://org.webosphoenix.tethering/setUsb","params":{"enabled":false}},
+            {"level":"network","uri":"luna://com.palm.certificatemanager/restorecertificates","params":{}},
+            {"level":"locationPrivacy","uri":"luna://com.webos.service.location/setState","params":{"Handler":"gps","state":true}},
+            {"level":"locationPrivacy","uri":"luna://com.webos.service.location/setState","params":{"Handler":"network","state":true}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/master/setVolume","params":{"soundOutput":"alsa","volume":60}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/master/muteVolume","params":{"soundOutput":"alsa","mute":false}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"pringtones","volume":80}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"palerts","volume":70}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"pmedia","volume":60}},
+            {"level":"settings","uri":"luna://com.webos.service.audio/setInputVolume","params":{"streamType":"pfeedback","volume":50}},
+            {"level":"settings","uri":"luna://com.webos.service.connectionmanager/setstate","params":{"offlineMode":"disabled"}},
+            {"level":"settings","uri":"luna://com.webos.service.wifi/setstate","params":{"state":"enabled"}},
+            {"level":"settings","uri":"luna://com.webos.service.bluetooth2/adapter/setState","params":{"powered":false}},
+            {"level":"settings","uri":"luna://org.webosphoenix.clipboard/setSettings","params":{"enabled":true,"keyboardKey":true,"maxItems":100,"keepFor":"week","clearOnLock":false,"sensitive":"mask","detectSecrets":true,"excludedApps":[],"prune":false}},
+            {"level":"settings","uri":"luna://org.webosphoenix.trackers/setEnabled","params":{"enabled":true}},
+            {"level":"settings","uri":"luna://org.webosphoenix.trackers/setSensitivity","params":{"sensitivity":"medium"}},
+            {"level":"settings","uri":"luna://org.webosphoenix.trackers/setScanMode","params":{"mode":"balanced"}},
+            {"level":"settings","uri":"luna://com.palm.update/setPreferences","params":{"autoDownload":true}},
+            {"level":"settings","uri":"luna://org.webosphoenix.hardware/setPreferences","params":{"reportEnabled":false}}
+        ];
+        runtime.resetServiceCalls = clone(RESET_SERVICE_CALLS);
+        function resetServices(level) {
+            RESET_SERVICE_CALLS.forEach(function (c) {
+                if (c.level === level) callNow(c.uri, clone(c.params));
+            });
+        }
+
+        // The words added go from x_palm_textinput (its shortcuts stay); the
+        // keyboard forgets what it learned before x_palm_virtualkeyboard_prefs'
+        // ForgetWords (Settings' Forget Learned Words; textAssist forgetWords).
+        function resetKeyboard() {
+            var p = prefs(), ti = clone(p.x_palm_textinput || {});
+            ti.userWords = [];
+            ti.removedWords = {};
+            var kb = keyboardPrefs(p);
+            kb.ForgetWords = Date.now();
+            callNow("luna://com.webos.service.systemservice/setPreferences", { x_palm_textinput: ti, x_palm_virtualkeyboard_prefs: JSON.stringify(kb) });
+        }
+        function resetLauncher() {
+            store.remove("shell:launcherLayout");
+            host.postToHost("launcherLayout", { json: "null" });
+        }
+        function resetLocation() {
+            var P = "luna://org.webosphoenix.service.location/";
+            (callNow(P + "getPermissions", {}).permissions || []).forEach(function (perm) {
+                callNow(P + "removePermission", { appId: perm.appId });
+            });
+            store.remove("location:ignored");
+            resetServices("locationPrivacy");
+        }
+        function resetNetwork() {
+            var W = "luna://com.webos.service.wifi/", V = "luna://com.webos.service.vpn/";
+            (callNow(W + "getprofilelist", {}).profileList || []).forEach(function (e) {
+                callNow(W + "deleteprofile", { profileId: e.wifiProfile.profileId });
+            });
+            (callNow(V + "getProfileList", {}).vpnProfiles || []).forEach(function (e) {
+                callNow(V + "deleteProfile", { vpnProfileName: e.vpnProfileName });
+            });
+            callNow("luna://com.palm.wan/set", { disablewan: "off", roamguard: "enable" });
+            callNow("luna://com.palm.telephony/roamModeSet", { mode: "automatic" });
+            callNow("luna://com.palm.telephony/ratSet", { mode: "automatic" });
+            callNow("luna://com.webos.service.systemservice/setPreferences", { networkProxy: clone(defaultPrefs.networkProxy) });
+            resetServices("network");
+        }
+        // The preferences the user set go (their defaults then answer), but
+        // what iOS keeps too; Text Assist's shortcuts are kept. Every page
+        // and the shell hear the defaults.
+        function resetPreferences() {
+            var saved = store.get("prefs", {}), kept = {}, changed = {};
+            Object.keys(saved).forEach(function (k) {
+                if (KEPT_PREFS.indexOf(k) >= 0) kept[k] = saved[k];
+                else changed[k] = k in defaultPrefs ? clone(defaultPrefs[k]) : null;
+            });
+            // The keyboards the user added are kept; their settings go back.
+            var keyboards = keptKeyboards(saved.x_palm_virtualkeyboard_prefs);
+            if (keyboards) {
+                kept.x_palm_virtualkeyboard_prefs = keyboards;
+                changed.x_palm_virtualkeyboard_prefs = keyboards;
+            }
+            var shortcuts = saved.x_palm_textinput && saved.x_palm_textinput.shortcuts;
+            if (shortcuts) {
+                kept.x_palm_textinput = clone(defaultPrefs.x_palm_textinput);
+                kept.x_palm_textinput.shortcuts = shortcuts;
+                changed.x_palm_textinput = kept.x_palm_textinput;
+            }
+            store.set("prefs", kept);
+            // The kill switch on, holding Do Not Disturb or airplane mode
+            // (keysAndSwitch.held): what it puts back when it goes off
+            // becomes the reset's default for that setting, not the state
+            // from before the reset (the shell's killSwitchPrior: sim.qml,
+            // SimSystemStatus.killSwitchPriorReported; the device's reset
+            // service writes the preference, services/reset/reset.js). Its
+            // held effect stays: the services refuse to undo it.
+            var held = killSwitchHeld();
+            if (held)
+                changed.killSwitchPrior = defaultPrefs[held === "dnd" ? "muteSound" : "airplaneMode"] ? "on" : "off";
+            if (Object.keys(changed).length) {
+                applyMotion();
+                prefWatchers.forEach(function (w) { w(changed); });
+                host.postToHost("preferences", changed);
+            }
+            // Brightness, as the device's settings service resets it.
+            callNow("luna://com.webos.settingsservice/resetSystemSettings", { category: "picture", keys: ["backlight"] });
+            // The volumes, Mute all sounds, the radios, ... through their services.
+            resetServices("settings");
+        }
+        var resetLive = {
+            keyboard: resetKeyboard, homeScreen: resetLauncher, locationPrivacy: resetLocation, network: resetNetwork,
+            settings: function () { resetPreferences(); resetNetwork(); resetKeyboard(); resetLauncher(); resetLocation(); }
+        };
+        function resetErase(l, reply) {
+            callNow("luna://org.webosphoenix.service.oauth/wipe", {});
+            callNow("luna://org.webosphoenix.service.index/wipe", {});
+            if (l.id === "eraseUserData") {
+                eraseStore(true);
+                resetLauncher();
+                // First Use at the next start (sim.qml keeps firstuse/done).
+                host.postToHost("preferences", { firstUseComplete: false });
+                return reply(ok({ level: l.id, restarting: true }));
+            }
+            fullErase().then(function () {
+                reply(ok({ level: l.id, restarting: true }));
+                restartErased();
+            }, function (e) { reply(fail(4, "Could not erase the files: " + e)); });
+        }
+        var resetMethods = {
+            "/levels": function (p, reply) { reply(ok({ levels: RESET_LEVELS.map(describeLevel), stores: clone(RESET_STORES) })); },
+            "/describe": function (p, reply) { reply(ok({ levels: RESET_LEVELS.map(describeLevel), stores: clone(RESET_STORES) })); }
+        };
+        RESET_LEVELS.forEach(function (l) {
+            resetMethods["/" + l.method] = function (p, reply, ctx) {
+                var caller = String((ctx && ctx.caller) || PalmSystem.appIdentifier || ""), t = Date.now();
+                Object.keys(resetTokens).forEach(function (k) { if (resetTokens[k].until < t) delete resetTokens[k]; });
+                if (!p.token) {
+                    var token = Math.random().toString(16).slice(2) + t.toString(16);
+                    resetTokens[token] = { caller: caller, level: l.id, until: t + RESET_TOKEN_MS };
+                    var ask = fail(1, "Confirm " + l.title + ": call " + l.method + " again with this token");
+                    ask.token = token;
+                    ask.expiresIn = RESET_TOKEN_MS;
+                    ask.level = describeLevel(l);
+                    return reply(ask);
+                }
+                var held = resetTokens[String(p.token)];
+                if (!held || held.caller !== caller || held.level !== l.id)
+                    return reply(fail(2, "That confirmation is not for " + l.title + ", or it expired"));
+                delete resetTokens[String(p.token)];
+                if (l.erases) return resetErase(l, reply);
+                resetLive[l.id]();
+                reply(ok({ level: l.id, restarting: false, skipped: [] }));
+            };
+        });
+        register(["org.webosphoenix.service.reset"], resetMethods);
 
         // ---- com.palm.storage: erase and USB drive mode (storaged) -------------------
         //
@@ -9121,6 +9923,15 @@
             // the adaptive simulator's window resized.
             if (st.screen && toJson(st.screen) !== toJson(store.get("screen", null))) {
                 store.set("screen", { width: st.screen.width, height: st.screen.height });
+                changed();
+            }
+            // The Communicator's keys and switch (getSystemStatus keysAndSwitch).
+            if (st.keysAndSwitch && typeof st.keysAndSwitch === "object" && toJson(st.keysAndSwitch) !== toJson(store.get("keysAndSwitch", {}))) {
+                // held: what the kill switch holds on now ("dnd", "airplane",
+                // ""): the services below refuse to undo it (DeviceKeys.held).
+                store.set("keysAndSwitch", { promptKey: st.keysAndSwitch.promptKey === true, clicksKey: st.keysAndSwitch.clicksKey === true,
+                                             killSwitch: st.keysAndSwitch.killSwitch === true,
+                                             held: st.keysAndSwitch.held === "dnd" || st.keysAndSwitch.held === "airplane" ? st.keysAndSwitch.held : "" });
                 changed();
             }
             // The device has a gesture area (getSystemStatus gestureArea).
@@ -9789,16 +10600,30 @@
         // would drop a field of its own). "" for none: the notification tone.
         var CONTACT_TONE_KIND = "org.webosphoenix.contacttone:1";
         runtime.contactToneKind = CONTACT_TONE_KIND;
+        function contactToneFor(person) {
+            if (!person || !person._id) return null;
+            return (dbCall("/find", { query: { from: CONTACT_TONE_KIND, where: [{ prop: "personId", op: "=", val: person._id }] } }).results || [])[0] || null;
+        }
         function messageToneFor(person) {
-            if (!person || !person._id) return "";
-            var t = (dbCall("/find", { query: { from: CONTACT_TONE_KIND, where: [{ prop: "personId", op: "=", val: person._id }] } }).results || [])[0];
+            var t = contactToneFor(person);
             return t && t.messageTone && t.messageTone.location ? String(t.messageTone.location) : "";
         }
-        // The notification for a text from person: its own tone, if it has one.
+        // The person's notification light colour (Contacts' Light colour,
+        // kept in the same record: compat phoenix-tones.js), or "".
+        function lightColorFor(person) {
+            var t = contactToneFor(person);
+            return t && /^#[0-9a-fA-F]{6}$/.test(t.lightColor || "") ? String(t.lightColor) : "";
+        }
+        runtime.contactLightColor = lightColorFor;
+        // The notification for a text from person: its own tone, if it has
+        // one, and its light colour (the shell's NotificationLight.qml).
         function textNotification(fields, person) {
             var tone = messageToneFor(person);
+            var light = lightColorFor(person);
             fields.soundClass = "notifications";
+            fields.lightKind = "message";
             if (tone) fields.soundFile = tone;
+            if (light) fields.lightColor = light;
             return fields;
         }
 
@@ -11836,6 +12661,18 @@
                 if (runtime.mediaFiles && p) runtime.mediaFiles.remove(p);
                 if (n) { delete v.nodes[p]; delete v.mediaSeen[p]; save(v); }
                 return Promise.resolve();
+            },
+            // A folder and all in it (a drive account's copies of its files, when it is removed).
+            removeTree: function (path) {
+                var p = norm(path), v = load();
+                if (!p || p === "/") return Promise.reject(new Error("Not a folder to remove: " + path));
+                var gone = Object.keys(v.nodes).filter(function (k) { return k === p || k.indexOf(p + "/") === 0; });
+                gone.forEach(function (k) {
+                    if (runtime.mediaFiles && v.nodes[k].media) runtime.mediaFiles.remove(k);
+                    delete v.nodes[k]; delete v.mediaSeen[k];
+                });
+                if (gone.length) { touch(v, parentOf(p)); save(v); }
+                return Promise.resolve();
             }
         };
         function viaDrives(name) {
@@ -12110,6 +12947,11 @@
 
         var urls = {};
         runtime.fileManager = {
+            /** A file's size now, without waiting (-1: no such file): the mail transports' check of an attachment. */
+            sizeNow: function (path) {
+                var p = norm(path), n = p && load().nodes[p];
+                return n && n.t === "f" && n.size >= 0 ? n.size : -1;
+            },
             /** A URL to show a file: its rootfs path, a blob: URL or a data: URL. */
             url: function (path) {
                 var p = norm(path);
@@ -12504,10 +13346,11 @@
             var out = [];
             systemList().forEach(function (c) {
                 var o = st.system[c.certificateId] || {};
-                if (!o.removed) out.push({ certificateId: c.certificateId, der: c.der, trusted: o.trusted !== false, system: true });
+                if (!o.removed) out.push({ certificateId: c.certificateId, der: c.der, trusted: o.trusted !== false, system: true, sites: [] });
             });
             st.user.forEach(function (c) {
-                out.push({ certificateId: c.certificateId, der: b64Bytes(c.der), trusted: c.trusted !== false, system: false });
+                out.push({ certificateId: c.certificateId, der: b64Bytes(c.der), trusted: c.trusted !== false, system: false,
+                           sites: siteNames(c.sites) });
             });
             return out;
         }
@@ -12526,13 +13369,74 @@
             return { certificateId: c.certificateId, certificateFilename: filename(c),
                      commonname: p.subject.commonname || "", organization: p.subject.organization || "",
                      issuer: displayName(p.issuer), startdate: p.startdate, expiredate: p.expiredate,
-                     trusted: c.trusted, system: c.system, isCA: p.isCA };
+                     trusted: c.trusted, system: c.system, isCA: p.isCA, sites: c.sites || [] };
         }
         function find(p) {
-            return all().filter(function (c) {
+            var c = all().filter(function (c) {
                 return (p.certificateId !== undefined && String(c.certificateId) === String(p.certificateId))
                     || (p.certificateFilename && filename(c) === p.certificateFilename);
             })[0] || null;
+            if (!c && p.certificateFilename && siteCerts[p.certificateFilename])
+                c = { certificateId: "site-" + p.certificateFilename.replace(/^.*\//, "").replace(/\.pem$/, ""), der: siteCerts[p.certificateFilename],
+                      trusted: false, system: false, sites: [], site: true };
+            return c;
+        }
+
+        // ---- Sites' certificates (the browser's SSL dialog) ---------------------------------
+        // A site's certificate that the page view refused, shown by the
+        // browser's View Certificate (getcertificatedetails {certificateFilename},
+        // isis-browser CertificateDetail.js:198), and Trust Always: the
+        // certificate kept in the store, trusted for that host
+        // ({sites: [host]}), so the page view lets it through again for that
+        // host only, until the user distrusts or removes it in Settings >
+        // Certificate Manager.
+        var siteCerts = {};     // file -> der, for this page's life
+        function pemDer(pem) { return certsIn(new Uint8Array(String(pem).split("").map(function (ch) { return ch.charCodeAt(0) & 0xff; })))[0] || null; }
+        function siteFile(pem) {
+            var der = pemDer(pem);
+            if (!der) return "";
+            var file = "/var/luna/data/browser/certificates/" + sha(der, false).replace(/:/g, "").toLowerCase() + ".pem";
+            siteCerts[file] = der;
+            return file;
+        }
+        // A site is a host name, without the port: Chromium lets a
+        // certificate through for a host on every port of it (it keeps
+        // the exception by request_url().host(), ssl_manager.cc), so the
+        // store trusts it by host name too. A site kept with a port
+        // before is that host's.
+        function siteName(host) {
+            var m = /^(\[[^\]]*\]|[^:]*)/.exec(String(host || "").toLowerCase());
+            return m ? m[1] : "";
+        }
+        // A certificate's sites by host name, once each: what Settings
+        // lists, what the shell is told and what siteTrusted matches.
+        function siteNames(sites) {
+            var out = [];
+            (sites || []).forEach(function (h) { h = siteName(h); if (h && out.indexOf(h) < 0) out.push(h); });
+            return out;
+        }
+        function siteTrusted(host, sha256) {
+            host = siteName(host);
+            return !!host && all().some(function (c) {
+                return !c.system && c.trusted && c.sites.indexOf(host) >= 0 && sha(c.der, false) === String(sha256).toUpperCase();
+            });
+        }
+        function trustSite(host, pem) {
+            host = siteName(host);
+            var der = pemDer(pem);
+            if (!host || !der) return false;
+            try { parse(der); } catch (e) { return false; }
+            var st = load(), mine = null;
+            st.user.forEach(function (u) { if (!mine && sameDer(b64Bytes(u.der), der)) mine = u; });
+            if (!mine) {
+                mine = { certificateId: "user-" + st.nextId++, der: bytesB64(der), trusted: true, added: Date.now(), sites: [] };
+                st.user.push(mine);
+            }
+            mine.sites = siteNames(mine.sites);
+            if (mine.sites.indexOf(host) < 0) mine.sites.push(host);
+            mine.trusted = true;
+            save(st);
+            return true;
         }
         function sameDer(a, b) {
             if (a.length !== b.length) return false;
@@ -12543,6 +13447,17 @@
         function save(st) {
             store.set(KEY, st);
             watchers = watchers.filter(function (w) { return w(); });
+            // phoenix-sim's page views: Chromium keeps a certificate it was
+            // told to accept for its profile's life, so the shell has to
+            // know when the store stops trusting one for a site
+            // (WebAppWindow.qml _certificateGate).
+            var sites = [];
+            all(st).forEach(function (c) {
+                if (c.system || !c.trusted || !c.sites.length) return;
+                var fp = sha(c.der, false);
+                c.sites.forEach(function (h) { sites.push({ host: h, sha256: fp }); });
+            });
+            host.postToHost("certificateSites", { sites: sites });
         }
         function listReply() {
             var list = all().map(summary).sort(function (a, b) {
@@ -12567,6 +13482,7 @@
                 r.certificateFilename = filename(c);
                 r.trusted = c.trusted;
                 r.system = c.system;
+                r.sites = c.sites || [];
                 r.fingerprints = { sha256: sha(c.der, false), sha1: sha(c.der, true) };
                 r.pem = "-----BEGIN CERTIFICATE-----\n" + bytesB64(c.der).replace(/(.{64})/g, "$1\n").replace(/\n$/, "") + "\n-----END CERTIFICATE-----\n";
                 reply(r);
@@ -12624,7 +13540,8 @@
             }
         });
         runtime.certificates = { parse: function (der) { return parse(der); }, sha256: function (b) { return sha(b, false); },
-                                 sha1: function (b) { return sha(b, true); }, certsIn: certsIn };
+                                 sha1: function (b) { return sha(b, true); }, certsIn: certsIn,
+                                 siteFile: siteFile, siteTrusted: siteTrusted, trustSite: trustSite };
     })();
 
     // ================================================================================
@@ -12738,9 +13655,23 @@
 
         var ticketSeq = store.get("downloads:ticket", 0);
         var running = {};
-        function history() { return store.get(HISTORY_KEY, []); }
+        // A Private Browsing card's downloads (download {phoenixPrivate:
+        // true}, Phoenix's): in this page's list only, never stored, so
+        // their addresses go with the card. The file itself is saved, as
+        // the user asked.
+        var privateDownloads = [];
+        function stored() { return store.get(HISTORY_KEY, []); }
+        function history() {
+            return privateDownloads.concat(stored()).sort(function (a, b) { return b.ticket - a.ticket; });
+        }
         function remember(rec) {
-            var h = history().filter(function (x) { return x.ticket !== rec.ticket; });
+            if (rec.phoenixPrivate) {
+                privateDownloads = privateDownloads.filter(function (x) { return x.ticket !== rec.ticket; });
+                privateDownloads.unshift(rec);
+                privateDownloads = privateDownloads.slice(0, 50);
+                return;
+            }
+            var h = stored().filter(function (x) { return x.ticket !== rec.ticket; });
             h.unshift(rec);
             store.set(HISTORY_KEY, h.slice(0, 50));
         }
@@ -12792,6 +13723,7 @@
             store.set("downloads:ticket", ticketSeq);
             var rec = { ticket: ticket, url: url, target: path, destPath: dir + "/", destFile: name, mimetype: p.mime || "",
                         owner: PalmSystem.appIdentifier || "", amountReceived: 0, amountTotal: 0, completed: false };
+            if (p.phoenixPrivate === true) rec.phoenixPrivate = true;
             var job = running[ticket] = { aborted: false, progressId: "dl-" + Date.now().toString(36) + "-" + ticket };
             remember(rec);
             reply(ok({ ticket: ticket, url: url, target: path, subscribed: !!p.subscribe }));
@@ -12889,14 +13821,16 @@
                 });
             },
             "/clearHistory": function (p, reply) {
-                store.set(HISTORY_KEY, p.owner ? history().filter(function (h) { return h.owner !== p.owner; }) : []);
+                var others = function (h) { return h.owner !== p.owner; };
+                privateDownloads = p.owner ? privateDownloads.filter(others) : [];
+                store.set(HISTORY_KEY, p.owner ? stored().filter(others) : []);
                 reply(ok());
             }
         };
         register(["com.webos.service.downloadmanager", "com.palm.downloadmanager"], dm);
         runtime.downloads = {
             list: history,
-            reset: function () { store.set(HISTORY_KEY, []); }
+            reset: function () { privateDownloads = []; store.set(HISTORY_KEY, []); }
         };
 
         // ---- Audio focus -------------------------------------------------------------------
@@ -15439,7 +16373,7 @@
             account._id = put.results[0].id;
             account._rev = put.results[0].rev;
             var creds = p.credentials || (p.password ? { common: { password: p.password } } : null);
-            if (creds) callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: creds });
+            if (creds) callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: creds, suppressNotifications: true });
             reply(ok({ result: account }));
             var ids = account.capabilityProviders.map(function (c) { return c.id; });
             setTimeout(function () {
@@ -15461,7 +16395,7 @@
             if (changes.capabilityProviders) merge.capabilityProviders = providersFor(template, changes.capabilityProviders);
             callNow("palm://com.palm.db/merge", { objects: [merge] });
             if (changes.credentials)
-                callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: changes.credentials });
+                callNow("palm://com.palm.service.accounts/writeCredentials", { accountId: account._id, credentials: changes.credentials, suppressNotifications: true });
             reply(ok({}));
             var calls = [];
             if (merge.capabilityProviders) {
@@ -16709,6 +17643,208 @@
             }, function (e) { reply(fail("UNKNOWN_ERROR", String(e && e.message || e))); });
         }
         register([SERVICE], serviceMethods);
+    })();
+
+    // ================================================================================
+    // Fingerprint (com.webosphoenix.biometric; services/biometric)
+    // ================================================================================
+    //
+    // The device's own service (biometric.js, loaded from
+    // /usr/palm/services/com.webosphoenix.biometric/), over the simulator's
+    // fake reader: phoenix-sim's Device > Fingerprint (sim.qml) touches it
+    // with an enrolled finger or an unknown one, and lifts. The reader is
+    // there when /usr/share/phoenix/host.json has "fingerprint" ({sensor}:
+    // phoenix-sim's, from the --device profile's device.json, or its own
+    // without --device). The reader keeps its "templates" (numbers standing
+    // for the prints the sensor's secure storage would hold) under
+    // "biometric:reader"; the service keeps only names, ids and those
+    // numbers under "biometric:state", as on a device. host.json's bootId
+    // is new each time phoenix-sim starts: the simulator's restart.
+    //
+    // The reader: "fingerprint" host messages ({op: "arm", mode: "enroll" |
+    // "verify"} | {op: "disarm"}) from the page using it; its touches come
+    // back through __phoenixRuntime.fingerprintEvent({touch: "enrolled" |
+    // "unknown"} | {lift: true}). Approvals wait in "biometric:prompts",
+    // which every page sees (storage events): the app's page asks, the
+    // shell's (the system UI's) shows the sheet and answers.
+    (function biometricService() {
+        var SERVICE = "com.webosphoenix.biometric";
+        var STAGES = 6;
+        var loadModule = nodeServiceLoader("/usr/palm/services/" + SERVICE + "/", "Biometric service");
+        var bio;
+        try { bio = loadModule("biometric.js"); }
+        catch (e) { return; }   // no rootfs behind the page (the runtime's unit tests)
+        var info = null;
+        function hostInfo() {
+            if (info === null) {
+                try { info = JSON.parse(PalmSystem.getResource("/usr/share/phoenix/host.json") || "{}") || {}; }
+                catch (e) { info = {}; }
+            }
+            return info;
+        }
+        function random() {
+            var b = global.crypto.getRandomValues(new Uint8Array(18)), out = "";
+            for (var i = 0; i < b.length; i++) out += ("0" + b[i].toString(16)).slice(-2);
+            return out;
+        }
+
+        // The fake reader (backends.js's interface).
+        var active = null;
+        function readerMemory() { return store.get("biometric:reader", null) || { templates: [], next: 1 }; }
+        function arm(mode, onEvent) {
+            var mine = { mode: mode, onEvent: onEvent, down: false, done: 0 };
+            active = mine;
+            host.postToHost("fingerprint", { op: "arm", mode: mode });
+            return {
+                // Free at once (backends.js: cancel's promise).
+                cancel: function () {
+                    if (active === mine) {
+                        active = null;
+                        host.postToHost("fingerprint", { op: "disarm" });
+                    }
+                    return Promise.resolve();
+                }
+            };
+        }
+        runtime.fingerprintEvent = function (ev) {
+            var a = active;
+            if (!a || !ev) return;
+            if (ev.lift) {
+                a.down = false;
+                return;
+            }
+            if (ev.touch !== "enrolled" && ev.touch !== "unknown") return;
+            if (a.mode === "enroll") {
+                if (a.down) {
+                    a.onEvent({ type: "retry", message: "Lift your finger, then touch again" });
+                    return;
+                }
+                a.down = true;
+                a.done++;
+                if (a.done < STAGES) {
+                    a.onEvent({ type: "progress", done: a.done, needed: STAGES });
+                    return;
+                }
+                var m = readerMemory(), ref = "t" + m.next;
+                m.next++;
+                m.templates.push(ref);
+                store.set("biometric:reader", m);
+                active = null;
+                host.postToHost("fingerprint", { op: "disarm" });
+                a.onEvent({ type: "done", ref: ref });
+                return;
+            }
+            if (a.down) return;
+            a.down = true;
+            var t = readerMemory().templates;
+            if (ev.touch === "enrolled" && t.length) a.onEvent({ type: "match", ref: typeof ev.ref === "string" && t.indexOf(ev.ref) >= 0 ? ev.ref : t[0] });
+            else a.onEvent({ type: "nomatch" });
+        };
+        var reader = {
+            info: function () {
+                var fp = hostInfo().fingerprint;
+                return Promise.resolve(fp ? { available: true, sensor: String(fp.sensor || ""), stages: STAGES }
+                                          : { available: false, sensor: "", reason: "No fingerprint reader" });
+            },
+            enroll: function (onEvent) { return arm("enroll", onEvent); },
+            verify: function (onEvent) { return arm("verify", onEvent); },
+            list: function () { return Promise.resolve(readerMemory().templates.slice()); },
+            remove: function (ref) {
+                var m = readerMemory();
+                m.templates = m.templates.filter(function (t) { return t !== ref; });
+                store.set("biometric:reader", m);
+                return Promise.resolve();
+            }
+        };
+
+        var promptListeners = [];
+        var broker = bio.createPromptBroker({
+            now: function () { return Date.now(); },
+            random: random,
+            setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+            store: {
+                get: function () { return store.get("biometric:prompts", null); },
+                set: function (v) { store.set("biometric:prompts", v); },
+                onChange: function (fn) { promptListeners.push(fn); }
+            }
+        });
+        function callerOf(sender) { return String(sender || ""); }
+        var core = bio.createBiometric({
+            state: {
+                load: function () { return store.get("biometric:state", null); },
+                save: function (o) { store.set("biometric:state", o); }
+            },
+            reader: reader,
+            passcode: {
+                verify: function (pass) {
+                    return new Promise(function (resolve) {
+                        dispatch("luna://com.palm.systemmanager/matchDevicePasscode", { passCode: pass }, function (r) {
+                            resolve(!!r && r.returnValue !== false && !!r.succeeded);
+                        }, { cancelled: function () { return false; }, caller: SERVICE });
+                    });
+                },
+                lockMode: function () {
+                    var st = store.get("settings:state", null);
+                    return Promise.resolve(st && st.lock && st.lock.lockMode ? st.lock.lockMode : "none");
+                },
+                // The device lock's security policy (the systemmanager block
+                // above: none, active or pending).
+                policy: function () {
+                    return Promise.resolve(runtime.devicePolicyState ? runtime.devicePolicyState() : "none");
+                }
+            },
+            now: function () { return Date.now(); },
+            bootId: function () { return String(hostInfo().bootId || "sim"); },
+            random: random,
+            setTimeout: function (fn, ms) { return setTimeout(fn, ms); },
+            // The shell's calls come from the system UI's page (its
+            // lunaCall). The simulator's pages are no security boundary:
+            // the device's hub is (sysbus/).
+            isShell: function (sender) { return callerOf(sender) === "com.palm.systemui"; },
+            isSystemManager: function (sender) { return callerOf(sender) === "com.palm.systemmanager"; },
+            appOf: callerOf,
+            prompts: broker,
+            log: function (m) { console.info("[biometric] " + m); }
+        });
+        runtime.biometricPasscode = function (ev) { core.passcodeEvent(ev); };
+        runtime.biometric = core;
+        // Another page changed the state (Settings enrolled, the shell
+        // counted a finger) or an approval came or went.
+        global.addEventListener("storage", function (e) {
+            if (e.key === "phoenix:biometric:state" || e.key === "phoenix:settings:state") core.notifyStatus();
+            if (e.key === "phoenix:biometric:prompts") promptListeners.forEach(function (fn) { fn(); });
+        });
+        // A page that goes away gives the reader back.
+        global.addEventListener("pagehide", function () {
+            if (active) { active = null; host.postToHost("fingerprint", { op: "disarm" }); }
+        });
+
+        var methods = {};
+        bio.METHODS.forEach(function (name) {
+            methods["/" + name] = function (p, reply, ctx) {
+                var sender = (ctx && ctx.caller) || PalmSystem.appIdentifier;
+                var streaming = bio.STREAMS.indexOf(name) >= 0 && !!p.subscribe;
+                var emit = null;
+                if (streaming) {
+                    emit = function (r) {
+                        if (ctx && ctx.cancelled && ctx.cancelled()) { core.unwatch(emit); return; }
+                        reply(r);
+                    };
+                    if (ctx) ctx.onCancel = function () {
+                        core.unwatch(emit);
+                        if (name === "enroll") core.methods.cancelEnroll({}, sender);
+                        if (name === "phoenix/verify") core.methods["phoenix/cancelVerify"]({ session: p.session }, sender);
+                    };
+                }
+                // An app's approval whose call is cancelled (its page went):
+                // the sheet stops asking.
+                if (name === "authenticate" && ctx) ctx.onCancel = function () { core.methods.cancelAuthenticate({}, sender); };
+                core.methods[name](p || {}, sender, emit).then(reply, function (e) {
+                    reply(fail("UNKNOWN_ERROR", String(e && e.message || e)));
+                });
+            };
+        });
+        register([SERVICE], methods);
     })();
 
     // ================================================================================
@@ -19983,7 +21119,9 @@
     //   addCategory {name} -> {category}, renameCategory {id, name},
     //   deleteCategory {id} (its clips stay, in no category),
     //   reorderCategories {ids}
-    //   getSettings {subscribe?} -> {settings}, setSettings {...some keys} -> {settings}
+    //   getSettings {subscribe?} -> {settings}, setSettings {...some keys, prune?} -> {settings}
+    //       (prune: false, Reset All Settings: the clips stay; the limits apply
+    //       to the clips copied from then on)
     //
     // Clip: {id, type: "text" | "link" | "image", text?, title?, image? (a
     // data: URL or a path), source (app id), time, pinned, category,
@@ -20093,11 +21231,17 @@
             return out;
         }
         // Expiry and the size limit, for the history only.
+        // Settings put back without touching the clips (setSettings {prune:
+        // false}: Reset All Settings, which keeps the user's data): the new
+        // limits apply to the clips copied from then on, and the older ones
+        // stay until the user changes a setting or clears them.
+        var PRUNE_FROM_KEY = "clipboard:pruneFrom";
         function prune(limit) {
             var s = settings(), now = Date.now(), keep = KEEP[s.keepFor], max = limit !== undefined ? limit : s.maxItems;
+            var from = store.get(PRUNE_FROM_KEY, 0) || 0;
             var n = 0, gone = 0;
             allClips().forEach(function (c) {
-                if (saved(c)) return;
+                if (saved(c) || (c.time || 0) < from) return;
                 if ((keep && now - (c.time || 0) > keep) || ++n > max) {
                     store.remove(CLIP + c.id);
                     gone++;
@@ -20410,6 +21554,12 @@
                 if (bad) return reply(fail(-1, bad));
                 store.set(SETTINGS_KEY, cur);
                 var s = settings();
+                if (p.prune === false) {
+                    store.set(PRUNE_FROM_KEY, Date.now());
+                    changed();
+                    return reply(ok({ settings: s }));
+                }
+                store.remove(PRUNE_FROM_KEY);
                 if (!s.enabled) {
                     // Off: the history goes (saved clips stay).
                     allClips().forEach(function (c) { if (!saved(c)) store.remove(CLIP + c.id); });
@@ -21999,10 +23149,6 @@
         var sys = runtime.services["com.webos.service.systemservice"];
         var sm = runtime.services["com.palm.systemmanager"];
         var setPrefs = sys["/setPreferences"];
-
-        defaultPrefs.firstUseComplete = false;
-        defaultPrefs.emergencyInfo = {};
-        defaultPrefs.accessibility = { reduceMotion: false, highContrast: false, boldText: false, monoAudio: false, captions: false, textSize: 100 };
 
         var nobody = { cancelled: function () { return false; } };
         function setPreferences(p) { setPrefs(p, function () {}, nobody); }

@@ -4,6 +4,57 @@ Ideation, not decisions. Written 29 September 2026 from the owner's
 first ideas and the discussion that followed. Nothing here is chosen, and no
 name is used publicly until it has been searched (see [Before choosing](#before-choosing)).
 
+## 30 November 2026: the owner's current proposal (not decided)
+
+The owner, 30 Nov: "the name for the operating system is going to be Ember OS 2.0
+(Phoenix) based on webOS OSE … 3.0 will be Aurora. 1.0 is Legacy." And, the
+same evening: "it is EmberOS and the version name was Aurora we could even
+distinguish it more by saying Aurora Sky or something."
+
+So **EmberOS is the operating system's name**, and each major version gets a
+version name, as macOS and Android name their releases. The owner is sleeping
+on it. **Nothing changes on the website or in the repositories yet.**
+
+| Version | Version name | What it is today |
+| --- | --- | --- |
+| 1.0 | **Legacy** | Phoenix 1.0, the core: classic, never deprecated, fixed first ([ROADMAP.md](ROADMAP.md#two-lines-1x-and-20)); "Classic" on the website |
+| EmberOS 2.0, based on webOS OSE | **Phoenix** | Phoenix 2.0 with the Ember Glass interface, in preview |
+| EmberOS 3.0 | **Aurora**, perhaps **Aurora Sky** | Not started |
+
+This is the newest idea; the PreOS table below stays as the earlier round.
+
+**Notes for the decision (local, 30 Nov):**
+
+1. **EmberOS fits.** It matches Ember Glass and the fire theme, and it was
+   already the fallback below ("Ember OS"). It takes "webOS" out of the
+   product name, as [LEGAL.md](LEGAL.md#name-and-trademarks) suggests, while
+   "based on webOS OSE" stays the descriptive use LEGAL.md allows. Pick one
+   spelling and keep it everywhere: the owner writes **EmberOS**.
+2. **"Legacy" reads as "deprecated".** 1.0 is the opposite: the core, fixed
+   first and never deprecated. **"Classic"**, which the website already uses
+   for 1.0, says the same without that. Open too: is 1.0 "EmberOS 1.0" or
+   stays "Phoenix 1.0"?
+3. **"Aurora" as a version name is low risk; "Aurora Sky" is lower.** Plain
+   "Aurora" is already used by operating systems: Aurora OS, Russia's
+   government mobile OS, a Sailfish OS fork by Open Mobile Platform
+   ([Wikipedia](https://en.wikipedia.org/wiki/Aurora_OS_(Russian_Open_mobile_platform))),
+   and Universal Blue's Aurora desktop Linux
+   ([getaurora.dev](https://getaurora.dev/),
+   [GitHub](https://github.com/ublue-os/aurora)). As "EmberOS 3.0 Aurora" it is
+   a release name, not a product name. A search found no operating system
+   called "Aurora Sky". This repository also has an "Aurora Glass" 2.0 design
+   direction (`docs/design-2.0/directions/aurora-glass`); its name would need
+   to change if 3.0 is Aurora.
+4. **"Ember OS" / "EmberOS" has only small uses found so far:** hobby kernels
+   (the Rust crate [ember_os](https://lib.rs/crates/ember_os), an exokernel
+   project on [SourceForge](https://sourceforge.net/projects/ember/)) and a
+   hobby OS built with AI help. No product, but the register searches below
+   still apply.
+5. **Phoenix as the project name.** The domain (webosphoenix.org), the
+   repositories, Phoenix Account and the services are all "Phoenix". With
+   Phoenix as 2.0's version name, decide whether it also stays the project
+   and community name.
+
 ## The idea: an OS name and a UI name
 
 Palm split the two: **webOS** was the operating system, **Luna** and the

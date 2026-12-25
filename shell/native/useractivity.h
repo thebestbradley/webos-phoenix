@@ -7,7 +7,9 @@
 // for the same reason, DisplayManager::updateLastEvent).
 //
 // While asleep (the screen is off) the touch panel and keyboard are off
-// too: their events stop here, except the keys in passKeys (Power, Home),
+// too: their events stop here, except the keys in passKeys (Power, Home)
+// and passScanCodes (a device's own keys Qt has no code for: the Clicks
+// Communicator's Prompt Key and Clicks Key),
 // which wake the screen.
 //
 // Only the device's own windows count, the Qt Quick ones; phoenix-sim's
@@ -30,6 +32,9 @@ class UserActivity : public QObject
     Q_PROPERTY(bool asleep READ asleep WRITE setAsleep NOTIFY asleepChanged)
     // Qt key codes that still go through while asleep.
     Q_PROPERTY(QVariantList passKeys READ passKeys WRITE setPassKeys NOTIFY passKeysChanged)
+    // Native scan codes (the XKB keycode: evdev + 8) that still go through
+    // while asleep, for keys known only by them (SystemKeys.scanCodes).
+    Q_PROPERTY(QVariantList passScanCodes READ passScanCodes WRITE setPassScanCodes NOTIFY passScanCodesChanged)
     // While asleep, a press or click asks to wake (wakeRequested) instead of
     // going nowhere: phoenix-sim's window, whose Power button (F3) a Mac
     // keyboard keeps for itself. A device's touch panel is off: false.
@@ -46,6 +51,8 @@ public:
     void setAsleep(bool asleep);
     QVariantList passKeys() const { return m_passKeys; }
     void setPassKeys(const QVariantList &keys);
+    QVariantList passScanCodes() const { return m_passScanCodes; }
+    void setPassScanCodes(const QVariantList &codes);
     bool tapToWake() const { return m_tapToWake; }
     void setTapToWake(bool on);
     qreal tapRadius() const { return m_tapRadius; }
@@ -56,6 +63,7 @@ signals:
     void activity();
     void asleepChanged();
     void passKeysChanged();
+    void passScanCodesChanged();
     void wakeRequested();
     void tapToWakeChanged();
     void tapRadiusChanged();
@@ -71,6 +79,7 @@ private:
 private:
     bool m_asleep = false;
     QVariantList m_passKeys;
+    QVariantList m_passScanCodes;
     bool m_tapToWake = false;
     qreal m_tapRadius = 25;
     QElapsedTimer m_lastMove;

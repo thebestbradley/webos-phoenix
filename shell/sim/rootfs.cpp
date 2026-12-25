@@ -412,6 +412,9 @@ void Rootfs::rescan()
         // (luna-sysmgr ApplicationDescription.cpp:464-469).
         entry[QStringLiteral("requestedWindowOrientation")] = app.value(QStringLiteral("requestedWindowOrientation")).toString();
         entry[QStringLiteral("main")] = main;
+        // appinfo.json's own "main", relative to the app's folder (a site's
+        // address as it is): what AppFramework.of reads for the shell.
+        entry[QStringLiteral("mainFile")] = mainFile;
         // A site's part of the web: its web app manifest's scope (the
         // marketplace's "phoenix": {"pwa": {"scope"}}), else its start
         // page's origin. Links to it from other apps open it, and its own

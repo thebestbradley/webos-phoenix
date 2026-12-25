@@ -295,6 +295,10 @@ export interface HostNotification {
      * their layers (the shell's NotificationStacks.js).
      */
     group?: string;
+    /** The notification light (the shell's NotificationLight.qml): the sender contact's colour, "#rrggbb". */
+    lightColor?: string;
+    /** The notification light's pattern for it: a missed call, a message, a reminder. */
+    lightKind?: "missedCall" | "message" | "reminder" | "other";
 }
 
 type HostGlobals = {

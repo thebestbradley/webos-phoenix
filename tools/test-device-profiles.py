@@ -25,7 +25,7 @@ TABLE = os.path.join(FILES, "device-profiles.json")
 PROFILES_PY = os.path.join(FILES, "device-profiles.py")
 SELECT = os.path.join(FILES, "phoenix-device-select")
 VM_SH = os.path.join(REPO, "scripts", "vm.sh")
-IDS = ["fairphone-fp6", "ayn-odin2portal", "pinephonepro", "pinetab2", "raspberrypi4-64"]
+IDS = ["clicks-communicator", "minimal-phone-2", "fairphone-fp6", "ayn-odin2portal", "pinephonepro", "pinetab2", "raspberrypi4-64"]
 
 failures = []
 checks = 0
@@ -54,7 +54,7 @@ def density_for(ppi):
 
 # ---- The table and the device.json files ----------------------------------
 profiles = json.load(open(TABLE))["profiles"]
-check("the five first targets, in order", [p["id"] for p in profiles] == IDS, str([p["id"] for p in profiles]))
+check("the first targets, in order", [p["id"] for p in profiles] == IDS, str([p["id"] for p in profiles]))
 for p in profiles:
     pid = p["id"]
     cfg_path = os.path.join(FILES, p["config"], "device.json")
@@ -86,6 +86,92 @@ fp6 = json.load(open(os.path.join(FILES, "fairphone-fp6", "device.json")))
 check("fairphone-fp6: the punch hole at the top centre", any(abs(c["x"] + c["width"] / 2 - 558) <= 1 and c["y"] < 70
                                                               for c in fp6.get("displayCutouts", [])))
 check("fairphone-fp6: its ringer (Moment) switch", "ringerSwitch" in fp6)
+# The Clicks Communicator (docs/CLICKS-COMMUNICATOR.md, 1): its keyboard is
+# always there, so the virtual keyboard never shows; Clicks' five layouts;
+# the key surface and the keyboard's backlight left to the device's own
+# names (unknown until units ship: empty, found or not used).
+cc = json.load(open(os.path.join(FILES, "clicks-communicator", "device.json")))
+cc_profile = [p for p in profiles if p["id"] == "clicks-communicator"][0]
+kb = cc.get("hardwareKeyboard", {})
+check("clicks-communicator: a built-in keyboard", kb.get("builtIn") is True)
+check("clicks-communicator: Clicks' layouts", kb.get("layouts") == ["qwerty", "qwertz", "azerty", "korean", "arabic"], str(kb.get("layouts")))
+check("clicks-communicator: Orange is the keyboard's Alt (the Pre's, WindowServer.cpp:619-621)", kb.get("orangeKey") == "alt")
+ks = cc.get("keySurface", {})
+check("clicks-communicator: a key surface, its kind wheel, touch or auto", ks.get("kind") in ("auto", "wheel", "touch"), str(ks))
+check("clicks-communicator: the key surface's evdev name left to the device", isinstance(ks.get("name"), str))
+check("clicks-communicator: the keyboard backlight's LED name (empty: any *::kbd_backlight)", isinstance(cc.get("keyboardBacklight"), str))
+check("clicks-communicator: 12 GB and 8 cores", cc_profile["memoryMiB"] == 12288 and cc_profile["cpus"] == 8)
+check("clicks-communicator: no corners or cutout known, and the notes say so",
+      "displayCornerRadius" not in cc and "displayCutouts" not in cc and "cutout" in cc_profile.get("notes", ""))
+check("clicks-communicator: the keyboard drawn under the screen has a size",
+      cc_profile.get("keyboard", {}).get("width", 0) > 0 and cc_profile.get("keyboard", {}).get("height", 0) > 0)
+# The Minimal Phone 2 (the owner, 29 November 2026): the same SoC, a
+# built-in QWERTY keyboard; 3.92" 1080x1240 is ~420 ppi, density 2.25. Its
+# keys' touch, fingerprint reader and light are unconfirmed: no keySurface.
+mp = json.load(open(os.path.join(FILES, "minimal-phone-2", "device.json")))
+mp_profile = [p for p in profiles if p["id"] == "minimal-phone-2"][0]
+check("minimal-phone-2: a built-in QWERTY keyboard", mp.get("hardwareKeyboard", {}).get("builtIn") is True
+      and mp["hardwareKeyboard"].get("layouts") == ["qwerty"])
+check("minimal-phone-2: 1080x1240 at 3.92\", density 2.25", mp_profile["panel"] == {"width": 1080, "height": 1240}
+      and mp_profile["diagonal"] == 3.92 and mp.get("density") == 2.25)
+check("minimal-phone-2: no key surface until it is confirmed, and the notes say so",
+      "keySurface" not in mp and "keySurface" in mp_profile.get("notes", ""))
+check("minimal-phone-2: 8 GB (12 GB founders'), the Communicator's 8 cores", mp_profile["memoryMiB"] == 8192
+      and "12 GB" in mp_profile.get("notes", "") and mp_profile["cpus"] == cc_profile["cpus"])
+check("minimal-phone-2: no corners or cutout known", "displayCornerRadius" not in mp and "displayCutouts" not in mp
+      and "cutout" in mp_profile.get("notes", ""))
+# The notification light (docs/CLICKS-COMMUNICATOR.md, 2): the Communicator's
+# Signal Light, multicolour; its LED's name unknown until units ship (empty:
+# nothing driven, never guessed); drawn on the right side in the simulator.
+# The Minimal Phone 2's is unconfirmed: none.
+nl = cc.get("notificationLight", {})
+check("clicks-communicator: a multicolour notification light", nl.get("multicolor") is True)
+check("clicks-communicator: the light's LED name left to the device", nl.get("led") == "")
+check("clicks-communicator: the simulator draws the light on an edge",
+      cc_profile.get("light", {}).get("edge") in ("left", "right", "top", "bottom") and 0 <= cc_profile["light"].get("at", -1) <= 1)
+check("minimal-phone-2: no notification light until it is confirmed", "notificationLight" not in mp
+      and "light" not in mp_profile and "notification light" in mp_profile.get("notes", ""))
+# The fingerprint reader (docs/CLICKS-COMMUNICATOR.md, 3): the
+# Communicator's is in the space bar, Android's HAL through Halium; the
+# Minimal Phone 2's is unconfirmed: none.
+fp = cc.get("fingerprint", {})
+check("clicks-communicator: the fingerprint reader in the space bar, through Halium",
+      fp == {"backend": "halium", "sensor": "spacebar"}, str(fp))
+check("minimal-phone-2: no fingerprint reader until it is confirmed", "fingerprint" not in mp
+      and "fingerprint" in mp_profile.get("notes", ""))
+# The keys and the switch (docs/CLICKS-COMMUNICATOR.md, 4): the
+# Communicator's Prompt Key (KEY_ASSISTANT), Clicks Key (KEY_PROG1) and kill
+# switch (EV_SW SW_MUTE_DEVICE), the codes the shell expects until units
+# ship; the Minimal Phone 2 has none published.
+check("clicks-communicator: the Prompt Key sends KEY_ASSISTANT", cc.get("promptKey") == {"code": 583}, str(cc.get("promptKey")))
+check("clicks-communicator: the Clicks Key sends KEY_PROG1", cc.get("clicksKey") == {"code": 148}, str(cc.get("clicksKey")))
+check("clicks-communicator: the kill switch is EV_SW SW_MUTE_DEVICE, on at 1",
+      cc.get("killSwitch") == {"type": "EV_SW", "code": 14, "onValue": 1}, str(cc.get("killSwitch")))
+check("clicks-communicator: the simulator draws the switch on an edge",
+      cc_profile.get("switch", {}).get("edge") in ("left", "right", "top", "bottom") and 0 <= cc_profile["switch"].get("at", -1) <= 1)
+check("minimal-phone-2: no Prompt Key, Clicks Key or kill switch", not ({"promptKey", "clicksKey", "killSwitch"} & set(mp))
+      and "switch" not in mp_profile and "kill switch" in mp_profile.get("notes", ""))
+for p in profiles:
+    cfg = json.load(open(os.path.join(FILES, p["config"], "device.json")))
+    for k in ("promptKey", "clicksKey"):
+        if k in cfg:
+            check(p["id"] + ": " + k + " is {code}", set(cfg[k]) <= {"code"} and isinstance(cfg[k].get("code", 0), int), str(cfg[k]))
+    if "killSwitch" in cfg:
+        kw = cfg["killSwitch"]
+        check(p["id"] + ": killSwitch's keys are known ones", set(kw) <= {"type", "code", "onValue"}, str(kw))
+        check(p["id"] + ": killSwitch.type is EV_SW or EV_KEY", kw.get("type", "EV_SW") in ("EV_SW", "EV_KEY"), str(kw))
+    if "fingerprint" in cfg:
+        fpk = cfg["fingerprint"]
+        check(p["id"] + ": fingerprint's keys are known ones", set(fpk) <= {"backend", "sensor"}, str(fpk))
+        check(p["id"] + ": fingerprint.backend is fprintd or halium", fpk.get("backend") in ("fprintd", "halium"), str(fpk))
+        check(p["id"] + ": fingerprint.sensor is a name", isinstance(fpk.get("sensor", ""), str))
+    if "notificationLight" in cfg:
+        nlk = cfg["notificationLight"]
+        check(p["id"] + ": notificationLight's keys are known ones", set(nlk) <= {"led", "multicolor"}, str(nlk))
+        check(p["id"] + ": notificationLight.led is a name", isinstance(nlk.get("led", ""), str))
+    hk = cfg.get("hardwareKeyboard")
+    if hk is not None:
+        check(p["id"] + ": hardwareKeyboard's keys are known ones", set(hk) <= {"builtIn", "layouts", "orangeKey", "symKey", "alternates"}, str(hk))
 check("the PinePhone is gone", not os.path.exists(os.path.join(FILES, "pinephone")))
 
 # ---- device-profiles.py ------------------------------------------------------

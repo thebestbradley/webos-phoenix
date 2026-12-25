@@ -19,12 +19,12 @@
     },
     "//launchParams": "{otpauth: \"otpauth://totp/...\"} offers to add that code (after unlocking, with a confirmation); the QR scanner launches the app this way.",
     "//universalSearch": "None on purpose: accounts and codes must never reach Just Type's index or db8 (docs/SECURITY-APPS.md).",
-    "//requiredPermissions": "OSE access control groups: systemmanager passcode check and lock status (device lock), filemanager.operation (apps/files/service) for import and export files, application launch for Screen & Lock.",
+    "//requiredPermissions": "OSE access control groups: systemmanager.passcode.check (matchDevicePasscode: the device passcode checked, never set; setDevicePasscode is systemmanager.passcode's, which Authenticator does not hold) and systemmanager.query (the lock mode and status), filemanager.operation (apps/files/service) for import and export files, application launch for Screen & Lock.",
     "requiredPermissions": [
         "application.launcher",
         "application.operation",
         "filemanager.operation",
-        "systemmanager.passcode",
+        "systemmanager.passcode.check",
         "systemmanager.query"
     ]
 }

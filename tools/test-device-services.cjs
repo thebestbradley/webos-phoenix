@@ -102,7 +102,7 @@ async function main() {
 
         // 2. An alarm a minute from now, its activity, and time passing (as tools/test-alarm.cjs).
         const alarmDue = (key) => page.evaluate((k) => new Promise((resolve) => {
-            const at = new Date(Date.now() + 60000);
+            const at = new Date(Date.now() + 120000); // a whole minute ahead, rounded down: never due already at a minute boundary
             at.setSeconds(0, 0);
             const c = (url, params) => new Promise((r) => __phoenixRuntime.dispatch(url, params, r, { cancelled: () => false }));
             const when = enyo.application.utilities.getActivityDateString(at);

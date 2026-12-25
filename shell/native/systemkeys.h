@@ -41,6 +41,12 @@ class SystemKeys : public QObject
     // [{key, modifiers}]: they go on to the program's own shortcuts
     // (phoenix-sim's Shift+F3, Hold Power Button, beside F3, Power).
     Q_PROPERTY(QVariantList passChords READ passChords WRITE setPassChords NOTIFY passChordsChanged)
+    // Keys known by their native scan code (the XKB keycode: the evdev code
+    // + 8), for keys Qt has no code of its own for: the Clicks
+    // Communicator's Prompt Key and Clicks Key (device.json promptKey /
+    // clicksKey; DeviceKeys.qml). Taken whatever has the focus, with any
+    // modifiers: scanPressed / scanReleased.
+    Q_PROPERTY(QVariantList scanCodes READ scanCodes WRITE setScanCodes NOTIFY scanCodesChanged)
 
 public:
     explicit SystemKeys(QObject *parent = nullptr);
@@ -58,6 +64,8 @@ public:
     void setWatchKeys(const QVariantList &keys);
     QVariantList passChords() const { return m_passChords; }
     void setPassChords(const QVariantList &chords);
+    QVariantList scanCodes() const { return m_scanCodes; }
+    void setScanCodes(const QVariantList &codes);
 
 signals:
     void pressed(int key, bool autoRepeat);
@@ -67,6 +75,9 @@ signals:
     // A solo key pressed and let go on its own.
     void tapped(int key);
     void holding(int key, bool down);
+    void scanPressed(int scanCode, bool autoRepeat);
+    void scanReleased(int scanCode, bool autoRepeat);
+    void scanCodesChanged();
     void watchKeysChanged();
     void passChordsChanged();
     void keysChanged();
@@ -83,6 +94,7 @@ private:
     QVariantList m_soloKeys;
     QVariantList m_watchKeys;
     QVariantList m_passChords;
+    QVariantList m_scanCodes;
     QSet<int> m_down;           // keys whose press was taken, until let go
     int m_held = 0;
     bool m_enabled = true;

@@ -2,6 +2,7 @@
     "allowedNames": ["com.palm.systemmanager"],
     "systemmanager.query": ["dev"],
     "systemmanager.passcode": ["oem"],
+    "systemmanager.passcode.check": ["oem"],
     "systemmanager.shell": ["oem"],
     "systemmanager.keyboard": ["oem"]
 }

@@ -316,8 +316,8 @@ await app.open("https://example.com")   // applicationManager/open: the app for 
 await appInfo("com.palm.app.email")     // getAppInfo: installed? its appinfo
 ```
 
-**Back.** The shell gives the back gesture to the page as an Escape key (the
-webOS Back key, 461, on a device). `app.onBack` handlers run innermost
+**Back.** The shell gives the back gesture to the page as an Escape key (on a
+device too, before the page's own handlers). `app.onBack` handlers run innermost
 (last added) first; the first that returns `true` takes it. When none does,
 the system minimizes the card to card view, as webOS did at an app's top
 level, so an app only takes Back while something is open to close.

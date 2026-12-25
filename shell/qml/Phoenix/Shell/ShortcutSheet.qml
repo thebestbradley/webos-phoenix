@@ -15,7 +15,10 @@ ArtBorderImage {
     property string scheme: "ipad"
     property bool shown: false
     readonly property bool mac: Qt.platform.os === "osx"
-    readonly property var entries: KS.scheme(scheme).concat([
+    // The scheme's shortcuts in effect (the shell leaves out a built-in
+    // keyboard's Orange chords, which type).
+    property var shortcuts: KS.scheme(scheme)
+    readonly property var entries: shortcuts.concat([
         { label: qsTr("Just Type"), text: qsTr("Search key") },
         { label: qsTr("Card view"), text: mac ? qsTr("Card view key") : qsTr("Super, on its own") },
         { label: qsTr("Screen capture"), text: mac ? "⌘⌥P" : "Ctrl+Alt+P" }

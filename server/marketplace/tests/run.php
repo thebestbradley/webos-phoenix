@@ -27,6 +27,25 @@ function check(bool $ok, string $what): void
     }
 }
 
+// PHP's built-in server for a test, ended with this run however it ends: a
+// failed check that throws, a fatal error (the shutdown function), or this
+// process killed (tools/lib/run-owned.sh ends it once this process is gone;
+// test servers left running filled the owner's Mac, 1 December 2026). No
+// workers (PHP_CLI_SERVER_WORKERS), which only a process group would end.
+function serve(array $args, ?array $env = null)
+{
+    $env ??= getenv();
+    unset($env['PHP_CLI_SERVER_WORKERS']);
+    $proc = proc_open(['sh', __DIR__ . '/../../../tools/lib/run-owned.sh', (string) getmypid(), '--', PHP_BINARY, '-S', ...$args],
+                      [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, $env);
+    register_shutdown_function(function () use ($proc) {
+        if (proc_get_status($proc)['running']) {
+            proc_terminate($proc);
+        }
+    });
+    return $proc;
+}
+
 $tmp = sys_get_temp_dir() . '/phoenix-marketplace-test-' . bin2hex(random_bytes(4));
 mkdir($tmp);
 putenv("MARKETPLACE_DATA=$tmp/data");
@@ -608,7 +627,7 @@ $to = ["/to-metadata" => "http://169.254.169.254/latest/meta-data/", "/to-privat
        "/to-relative" => "/icon.png", "/loop" => "/loop", "/to-https-local" => "https://127.0.0.1:' . $port . '/icon.png"];
 if (isset($to[$p])) { header("Location: " . $to[$p], true, 302); return; }
 http_response_code(404);');
-$site = proc_open(['php', '-S', "127.0.0.1:$port", "$tmp/site.php"], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes);
+$site = serve(["127.0.0.1:$port", "$tmp/site.php"]);
 for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) {
     usleep(100000);
 }
@@ -1003,8 +1022,8 @@ check($s === 200 && $r['feed']['release'] === null && $r['feed']['withdrawn']['b
 
 // The router serves it (PHP's built-in server, as bin/serve.sh runs it).
 $port = 18000 + random_int(0, 999);
-$server = proc_open(['php', '-S', "127.0.0.1:$port", __DIR__ . '/../public/router.php'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes,
-                    null, ['MARKETPLACE_DATA' => getenv('MARKETPLACE_DATA'), 'PATH' => getenv('PATH')]);
+$server = serve(["127.0.0.1:$port", __DIR__ . '/../public/router.php'],
+                ['MARKETPLACE_DATA' => getenv('MARKETPLACE_DATA'), 'PATH' => getenv('PATH')] + (getenv('PHOENIX_TEST_RUN') ? ['PHOENIX_TEST_RUN' => getenv('PHOENIX_TEST_RUN')] : []));
 $get = function (string $path) use ($port): ?string {
     for ($i = 0; $i < 50; $i++) {
         $r = @file_get_contents("http://127.0.0.1:$port$path");

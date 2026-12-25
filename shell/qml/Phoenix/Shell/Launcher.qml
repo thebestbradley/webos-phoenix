@@ -13,6 +13,7 @@
 
 import QtQuick
 import "LauncherLayout.js" as LauncherLayout
+import "AppKind.js" as AppKind
 
 Item {
     id: launcher
@@ -521,6 +522,12 @@ Item {
         return null;
     }
 
+    // The app's kind (AppKind.js): its icon's highlight tint and the line
+    // heading its icon menu; "" for a folder or an id with no entry.
+    function kindOf(id) {
+        return AppKind.kindOf(entry(id));
+    }
+
     // What a page's icon shows of its entry; a group shows its first apps
     // (groupIcons, JSON: AppIcon.groupIcons) and its name.
     function _cellData(id) {
@@ -532,7 +539,7 @@ Item {
                          color: me ? String(me.color) : "#666666", glyph: me ? me.glyph : "" };
             });
             return { appId: id, title: g ? g.title : "", color: "#2A2D31", glyph: "", icon: "", largeIcon: "",
-                     removable: false, shortcut: false, installState: "", progress: -1,
+                     kind: "", removable: false, shortcut: false, installState: "", progress: -1,
                      isGroup: true, groupIcons: JSON.stringify(icons) };
         }
         var e = entry(id);
@@ -540,6 +547,7 @@ Item {
                  appId: id, title: e ? e.title : id, color: e ? String(e.color) : "#666666",
                  glyph: e ? e.glyph : "", icon: e ? String(e.icon || "") : "",
                  largeIcon: e ? String(e.largeIcon || "") : "",
+                 kind: AppKind.kindOf(e),
                  removable: e ? !!e.removable : false,
                  // A launch point an app added: the (x) remove decorator.
                  shortcut: e ? !!e.dynamic : false,
@@ -950,6 +958,7 @@ Item {
                     required property string glyph
                     required property string icon
                     required property string largeIcon
+                    required property string kind
                     required property bool removable
                     required property bool shortcut
                     required property string installState
@@ -983,19 +992,24 @@ Item {
                     // The dragged icon travels under the finger (the shell's drag proxy).
                     opacity: launcher.draggedId === appId ? 0 : 1
 
-                    // The keyboard's focus ring.
-                    Rectangle {
+                    // The highlight under the pointer, under a finger and
+                    // the keyboard's focus ring, tinted by the app's kind
+                    // (AppKindHighlight; a Phoenix addition). Not in edit
+                    // mode, where the icon sits on its edit tile, nor on a
+                    // dragged icon's way.
+                    AppKindHighlight {
                         objectName: "launcherFocusRing"
                         readonly property bool on: launcher.keyIndex === cell.index && page.index === launcher.currentPage
-                        visible: on
+                        readonly property bool usable: !launcher.editMode && !launcher.dragging
+                        kind: cell.kind
+                        focused: on
+                        hovered: usable && pageMouse.hoverIndex === cell.index
+                        pressed: usable && pageMouse.pressed && pageMouse.pressedId === cell.appId
+                                 && pageMouse.containsPress && pageMouse.heldId === ""
                         anchors.horizontalCenter: iconItem.horizontalCenter
                         y: iconItem.y - Theme.px(6)
                         width: Math.min(parent.width - Theme.px(4), Theme.launcherIconSize + Theme.px(36))
                         height: iconItem.height + Theme.px(10)
-                        radius: Theme.px(10)
-                        color: Theme.focusFill
-                        border.color: Theme.focusRing
-                        border.width: Theme.px(2)
                     }
 
                     // The icon a dragged one would join: the launcher's touch
@@ -1105,6 +1119,18 @@ Item {
                 pressAndHoldInterval: launcher.editMode ? Theme.tapAndHoldInterval : Theme.iconMenuHoldInterval
                 preventStealing: launcher.dragging || heldId !== ""
                 property string pressedId: ""
+                // The icon under a mouse or trackpad pointer (not a finger:
+                // the press shows that), -1 for none.
+                readonly property int hoverIndex: {
+                    if (!pageHover.hovered || pressed)
+                        return -1;
+                    var c = cellAt(pageHover.point.position.x, pageHover.point.position.y);
+                    return c ? c.index : -1;
+                }
+                HoverHandler {
+                    id: pageHover
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                }
                 // The icon whose menu the hold opened, while the finger is down.
                 property string heldId: ""
                 property point heldAt
