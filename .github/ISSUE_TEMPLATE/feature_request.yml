@@ -1,0 +1,45 @@
+name: Feature request
+description: Suggest something Phoenix should do, from the original webOS or new.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea. docs/spec/GAPS.md and docs/ROADMAP.md list what is already planned; please check them first.
+  - type: textarea
+    id: what
+    attributes:
+      label: What you would like
+      description: What it should do, and for whom.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: The problem it solves, or what you miss without it.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Something the original webOS (1.x-3.x) did that Phoenix lacks
+        - Something new, in the spirit of webOS
+        - An app
+        - Developer tools, building or documentation
+        - Device or hardware support
+    validations:
+      required: true
+  - type: textarea
+    id: original
+    attributes:
+      label: How the original did it (if it did)
+      description: Links, screenshots, videos or source references (file and line) to the original behaviour.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Helping
+      options:
+        - label: I would like to work on this myself.

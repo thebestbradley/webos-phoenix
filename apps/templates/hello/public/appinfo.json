@@ -1,0 +1,17 @@
+{
+    "id": "com.example.hello",
+    "version": "0.1.0",
+    "vendor": "Example",
+    "type": "web",
+    "main": "index.html",
+    "title": "Hello",
+    "icon": "icon.png",
+    "uiRevision": 2,
+    "//requiredPermissions": "The bus groups of the services the app calls (docs/SIM-PARITY.md, \"Bus permissions\"): time.query for time/getSystemTime.",
+    "requiredPermissions": ["time.query"],
+    "keywords": ["Hello", "Example"],
+    "phoenix": {
+        "//": "Phoenix launcher metadata (docs/APP-RUNTIME.md): launcherTab 0 = Apps, 1 = Downloads, 2 = Settings.",
+        "launcherTab": 1
+    }
+}

@@ -1,0 +1,6 @@
+// The paths are the ones this folder has once copied to apps/<name>
+// (docs/FIRST-APP.md); it is not typechecked where it is.
+{
+  "extends": "../tsconfig.base.json",
+  "include": ["src", "vite.config.ts"]
+}

@@ -371,7 +371,7 @@ cmake -S shell -B build -DCMAKE_BUILD_TYPE=Release -DPHOENIX_BUILD_APPS=OFF -DCM
 
 Adaptive is the default: the layout follows the window's size. Everything after the mode goes to phoenix-sim.
 
-Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/phoenix:11-15 · README.md:226-229`
+Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/phoenix:11-15 · docs/SIMULATOR.md:12-14`
 
 Adaptive:
 
@@ -521,7 +521,7 @@ Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/phoenix:16-20,15
 
 ### Orientation
 
-Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/shell/sim/main.cpp:199-200 · README.md:409-412`
+Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/shell/sim/main.cpp:199-200 · docs/SIMULATOR.md:234-240`
 
 Up, left, down or right:
 
@@ -557,7 +557,7 @@ The assistant, asked one or more questions separated by |:
 
 Repeat `--launch` for several apps.
 
-Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/shell/sim/main.cpp:197-198 · README.md:401,444-448`
+Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/shell/sim/main.cpp:197-198 · docs/SIMULATOR.md:274-278`
 
 ```sh
 ./build/phoenix-sim --launch com.palm.app.notes
@@ -641,7 +641,7 @@ A passcode policy; none turns it off:
 
 Also: `--host-shell PATH`, `--no-tcp-relay`, `--llama-server PATH`, `--speech-command CMD`, `--wake-model DIR`, `--vosk-library FILE`, `--wake-file FILE`, `--qml-dir DIR`, `--repo-dir DIR`. Environment: `PHOENIX_WHISPER_CLI`, `PHOENIX_WHISPER_MODEL`, `PHOENIX_TTS_PROGRAM`.
 
-Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/shell/sim/main.cpp:193-194,207-217 · README.md:358-359`
+Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/shell/sim/main.cpp:193-194,207-217 · docs/SIMULATOR.md:142-151`
 
 Start the catalog and open the Marketplace:
 
@@ -783,7 +783,7 @@ export QMLTEST=/opt/Qt/6.11.3/gcc_64/bin/qmltestrunner
 
 ### Run the QML tests
 
-Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/.github/workflows/ci.yml:175,189,193,548 · README.md:481`
+Run in `webos-phoenix` · Mac + Linux · Source: `webos-phoenix/.github/workflows/ci.yml:175,189,193,548 · docs/SIMULATOR.md:295`
 
 **Mac:** All of them, as CI runs them on the Mac (offscreen Metal stalls animations):
 
@@ -2557,7 +2557,7 @@ container volume delete webos-phoenix-work
 
 x86-64 Ubuntu with about 200 GB free. Naming several machines configures them all; `MCF_COMMAND=configure` only writes the configuration.
 
-Run in `webos-phoenix` · Linux · Source: `webos-phoenix/README.md:566-571 · scripts/setup-build.sh:7-17`
+Run in `webos-phoenix` · Linux · Source: `webos-phoenix/README.md:161-163 · scripts/setup-build.sh:7-17`
 
 ```sh
 scripts/setup-build.sh ../build-webos-phoenix qemux86-64 fairphone-fp6

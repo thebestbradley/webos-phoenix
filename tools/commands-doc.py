@@ -107,7 +107,7 @@ it("A release build without the npm step", "CMake switches: `PHOENIX_BUILD_SIM`,
    ["cmake -S shell -B build -DCMAKE_BUILD_TYPE=Release -DPHOENIX_BUILD_APPS=OFF -DCMAKE_PREFIX_PATH=\"$(brew --prefix qt)\""])
 
 sec("Simulator: start")
-it("Build if needed, then run", "Adaptive is the default: the layout follows the window's size. Everything after the mode goes to phoenix-sim.", B, WP, "webos-phoenix/phoenix:11-15 · README.md:226-229",
+it("Build if needed, then run", "Adaptive is the default: the layout follows the window's size. Everything after the mode goes to phoenix-sim.", B, WP, "webos-phoenix/phoenix:11-15 · docs/SIMULATOR.md:12-14",
    [("./phoenix run", "adaptive"), ("./phoenix run phone", ""), ("./phoenix run tablet", ""), ("./phoenix run tablet --scene cards", ""), ("./phoenix run --dry-run tablet", "show the command it would run")])
 it("Run without building", "", B, WP, "webos-phoenix/docs/GETTING-STARTED.md:182,192",
    [("./build/phoenix-sim", ""), ("./build/phoenix-sim --help", "every option")])
@@ -132,7 +132,7 @@ it("A custom screen", "", B, WP, "webos-phoenix/shell/sim/main.cpp:188,201,286-2
 it("Run as one of the target devices", "Device IDs: `fairphone-fp6`, `ayn-odin2portal`, `pinephonepro`, `pinetab2`, `raspberrypi4-64`. Don't add phone or tablet with it.", B, WP,
    "webos-phoenix/phoenix:16-20,159-166 · shell/sim/main.cpp:185,187",
    [("./phoenix run --device fairphone-fp6", ""), ("./build/phoenix-sim --device pinetab2 --zoom 0.5", "--zoom 0.1 to 1 shrinks the window")])
-it("Orientation", "", B, WP, "webos-phoenix/shell/sim/main.cpp:199-200 · README.md:409-412",
+it("Orientation", "", B, WP, "webos-phoenix/shell/sim/main.cpp:199-200 · docs/SIMULATOR.md:234-240",
    [("./build/phoenix-sim --size 320x480 --orientation left", "up, left, down or right"),
     ("./build/phoenix-sim --turn left --screenshot turn.png --delay 1450", "turns the device a second after start-up")])
 
@@ -141,7 +141,7 @@ it("Open a scene", "`./build/phoenix-sim --help` lists them all: `locked` `cards
    "webos-phoenix/shell/sim/main.cpp:189 · shell/qml/sim.qml:523-541,1345-1348,2124-2173",
    [("./build/phoenix-sim --tablet --scene dashboard --screenshot dash.png", ""),
     ("./build/phoenix-sim --scene 'assistant:@notified|what did I miss'", "the assistant, asked one or more questions separated by |")])
-it("Open apps at start-up", "Repeat `--launch` for several apps.", B, WP, "webos-phoenix/shell/sim/main.cpp:197-198 · README.md:401,444-448",
+it("Open apps at start-up", "Repeat `--launch` for several apps.", B, WP, "webos-phoenix/shell/sim/main.cpp:197-198 · docs/SIMULATOR.md:274-278",
    [("./build/phoenix-sim --launch com.palm.app.notes", ""),
     ("./build/phoenix-sim --launch org.webosphoenix.settings.wifi", ""),
     ("./build/phoenix-sim --launch 'com.palm.app.clock:{\"action\": \"edit\"}'", "with launch params, as the application manager's {id, params}"),
@@ -161,7 +161,7 @@ it("Simulated hardware and state", "Also: `--low-memory` `--stay-awake` `--quiet
     ("./build/phoenix-sim --touchstone", ""),
     ("./build/phoenix-sim --security-policy minLength=6,maxRetries=4,alphaNumeric,noSimple,inactivity=300", "a passcode policy; none turns it off")])
 it("Services and the assistant", "Also: `--host-shell PATH`, `--no-tcp-relay`, `--llama-server PATH`, `--speech-command CMD`, `--wake-model DIR`, `--vosk-library FILE`, `--wake-file FILE`, `--qml-dir DIR`, `--repo-dir DIR`. Environment: `PHOENIX_WHISPER_CLI`, `PHOENIX_WHISPER_MODEL`, `PHOENIX_TTS_PROGRAM`.", B, WP,
-   "webos-phoenix/shell/sim/main.cpp:193-194,207-217 · README.md:358-359",
+   "webos-phoenix/shell/sim/main.cpp:193-194,207-217 · docs/SIMULATOR.md:142-151",
    [("./phoenix run --marketplace", "start the catalog and open the Marketplace"),
     ("./phoenix run --no-marketplace", "no catalog this run"),
     ("./build/phoenix-sim --no-host-shell", "the Terminal app gets no shell on your computer"),
@@ -188,7 +188,7 @@ sec("Test: shell")
 it("Point QMLTEST at Qt's test runner", "Once per terminal.", B, WP, "webos-phoenix/CLAUDE.md:86-87 · docs/GETTING-STARTED.md:335-337",
    [("export QMLTEST=\"$(brew --prefix qt)/bin/qmltestrunner\"", "", {"os": M}),
     ("export QMLTEST=/opt/Qt/6.11.3/gcc_64/bin/qmltestrunner", "", {"os": L})])
-it("Run the QML tests", "", B, WP, "webos-phoenix/.github/workflows/ci.yml:175,189,193,548 · README.md:481",
+it("Run the QML tests", "", B, WP, "webos-phoenix/.github/workflows/ci.yml:175,189,193,548 · docs/SIMULATOR.md:295",
    [("QT_QUICK_BACKEND=software QT_QPA_PLATFORM=offscreen \"$QMLTEST\" -import shell/qml -import build/qml -input shell/tests", "all of them, as CI runs them on the Mac (offscreen Metal stalls animations)", {"os": M}),
     ("QT_QPA_PLATFORM=offscreen \"$QMLTEST\" -import shell/qml -import build/qml -input shell/tests", "all of them", {"os": L}),
     ("QT_QPA_PLATFORM=offscreen \"$QMLTEST\" -import shell/qml -import build/qml -input shell/tests/tst_launcher.qml", "one file"),
@@ -386,7 +386,7 @@ it("Copy images out, or start the build over", "", M, WP, "webos-phoenix/docs/BU
     ("cp /work/build-phoenix-luneos/tmp/deploy/images/raspberrypi4-64/*.wic* /src/webos-phoenix/out/", "the same, built with --stack luneos", {"r": "build container"}),
     ("container volume delete webos-phoenix-work", "deletes the whole build")])
 it("Build an image on Linux", "x86-64 Ubuntu with about 200 GB free. Naming several machines configures them all; `MCF_COMMAND=configure` only writes the configuration.", L, WP,
-   "webos-phoenix/README.md:566-571 · scripts/setup-build.sh:7-17",
+   "webos-phoenix/README.md:161-163 · scripts/setup-build.sh:7-17",
    ["scripts/setup-build.sh ../build-webos-phoenix qemux86-64 fairphone-fp6",
     ("cd ../build-webos-phoenix && . ./oe-init-build-env && bitbake webos-phoenix-image", ""),
     ("MACHINE=fairphone-fp6 bitbake webos-phoenix-image", "one machine", {"r": "build-webos-phoenix"})])

@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security problem privately
+    url: https://github.com/thebestbradley/webos-phoenix/security/advisories/new
+    about: Please don't report security problems in public issues (see SECURITY.md).
+  - name: Getting started and troubleshooting
+    url: https://github.com/thebestbradley/webos-phoenix/blob/main/docs/GETTING-STARTED.md
+    about: Installing, running the simulator, and fixes for common problems.
+  - name: Starter tasks
+    url: https://github.com/thebestbradley/webos-phoenix/blob/main/docs/GOOD-FIRST-ISSUES.md
+    about: Looking for something to work on? Start here.
